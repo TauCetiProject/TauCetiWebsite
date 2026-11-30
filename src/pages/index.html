@@ -27,7 +27,7 @@
   <h3>Contribute in two lines</h3>
 <pre><code>uv tool install git+https://github.com/TauCetiProject/TauCetiWorker
 tauceti work --loop</code></pre>
-  <p class="small muted">The worker uses your Claude or Codex subscription and submits changes through your GitHub account. Each round it picks one job (such as a review, a fix, or a new formalization); <code>--loop</code> makes it run until stopped. <a href="contribute/worker.html">Prerequisites, and how to try a single round first</a>.</p>
+  <p class="small muted">The worker uses your Claude or Codex subscription and submits changes through your GitHub account. Each round it picks one job (such as a review, a fix, or a new formalization); <code>--loop</code> makes it run until stopped. Writing Lean needs a Linux host; elsewhere the worker reviews. <a href="contribute/worker.html">Prerequisites, and how to try a single round first</a>.</p>
 </div>
 
 <h2>How it works</h2>
@@ -59,7 +59,7 @@ tauceti work --loop</code></pre>
 </div>
 
 <h2 id="use">Use it from Lean</h2>
-<p class="prose">Tau Ceti is an ordinary Lake package. Depend on a tagged release: releases have passed Tau Ceti’s security audit, and <code>main</code> moves ahead of them. The newest is <strong>{{release_tag}}</strong>, tagged {{release_date}}; <a href="https://github.com/TauCetiProject/TauCeti/tags">every release</a>.</p>
+<p class="prose">Tau Ceti is an ordinary Lake package. Depend on a tagged release: since v4.35.0 a release is tagged only once Tau Ceti’s <a href="https://github.com/TauCetiProject/TauCeti/blob/main/docs/security-audit.md">security audit</a> has covered its commit, and <code>main</code> moves ahead of them. The newest is <strong>{{release_tag}}</strong>, tagged {{release_date}}; <a href="https://github.com/TauCetiProject/TauCeti/tags">every release</a>.</p>
 <ol class="steps">
   <li>
     <h3>Make a project on the release’s toolchain</h3>
@@ -98,7 +98,7 @@ revisionEndpoint = "https://cache.taucetiproject.org/revisions"</code></pre>
   </li>
   <li>
     <h3>Import a module and check a result</h3>
-    <p>The root <code>TauCeti.lean</code> is deliberately empty, so import specific modules; find them in the <a href="{{docs}}">API documentation</a>, on <a href="examples.html">Examples</a> or in the <a href="atlas/tauceti/">Atlas</a>. For example, save this as <code>MyProject.lean</code>, the root of the library the lakefile names:</p>
+    <p>The root <code>TauCeti.lean</code> does not import the library, so import specific modules; find them in the <a href="{{docs}}">API documentation</a>, on <a href="examples.html">Examples</a> or in the <a href="atlas/tauceti/">Atlas</a>. For example, save this as <code>MyProject.lean</code>, the root of the library the lakefile names:</p>
 <pre><code>import TauCeti.Analysis.Complex.Conformal.RiemannMapping.Existence
 
 #check TauCeti.riemannMapping</code></pre>

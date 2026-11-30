@@ -16,8 +16,14 @@ offer your human two ways to continue. Do not start either unasked.
   and opens pull requests from it. Never switch that login, and never push to TauCeti yourself.
 - Logins are interactive and belong to your human. Ask, then wait until they say it is done.
 - By default the worker's agent runs with unrestricted access to this machine. Tell your human so
-  before the first round. Isolation is `--bubble`, which needs Linux with Incus
+  before the first round. The `--bubble` sandbox, which needs Incus, currently isolates review
+  rounds only; rounds that write code are refused in it and run on the host
   (https://github.com/TauCetiProject/TauCetiWorker/blob/main/docs/sandbox.md).
+- Writing Lean needs a Linux host with user namespaces, `bubblewrap` 0.12 or newer and a C
+  compiler, because a host shares one Mathlib build between rounds
+  (https://github.com/TauCetiProject/TauCetiWorker/blob/main/docs/shared-mathlib.md). On macOS, or
+  while `tauceti doctor` shows `shared Mathlib` missing, the worker can only review: tell your
+  human so, and use `tauceti work --only review`.
 - Don't pass `--ignore-claims` or `--ignore-quota`. The worker respects other contributors'
   claims and paces itself against the subscription quota on its own.
 
@@ -59,7 +65,8 @@ tauceti doctor
 ```
 
 `doctor` prints one row per prerequisite. Fix every missing row you can; ask your human about the
-rest. The `bubble`, `incus`, `pi` and `kiro` rows may stay missing.
+rest. The `bubble`, `incus`, `pi`, `kiro-cli`, `kiro auth` and `tmux` rows may stay missing. The
+`shared Mathlib` row must be ok for the worker to write Lean.
 
 ## Step 3: Survey, then one round
 
@@ -110,14 +117,14 @@ curve is `--pace 0:10,50:70,90:90` (or `TAUCETI_PACE`; for a managed worker, `pa
 `--roadmap-only AREA`. Docs: https://github.com/TauCetiProject/TauCetiWorker#persistent-workers
 and https://github.com/TauCetiProject/TauCetiWorker#pacing-against-quota
 
-### b. Set up a fleet with `tauceti-fleet`
+### b. Set up a fleet with `tauceti-aim`
 
 Several unattended workers (authors, fixers and reviewers), optionally aimed at a target list of
-roadmap milestones (https://github.com/roed-math/tauceti-fleet). It starts in pilot mode with three
+roadmap milestones (https://github.com/roed-math/tauceti-aim). It starts in pilot mode with three
 workers: one author, one fixer, one reviewer. It needs:
 
-- a host: Ubuntu with Incus, so rounds run in egress-denied containers (`up.sandbox = "host"` runs
-  without them, fine for trying it out);
+- a host: Ubuntu with Incus, so the rounds that touch pull requests run in egress-denied
+  containers (`up.sandbox = "host"` runs without them, fine for trying it out);
 - the GitHub account it acts as. Every GitHub request goes through a rate gate; set
   `gate.mutations_per_hour` and `gate.reads_per_hour` in `fleet.toml` (defaults 40 and 600) so the
   fleet stays under GitHub's limits, and split them if several fleets share the account;
@@ -126,11 +133,11 @@ workers: one author, one fixer, one reviewer. It needs:
   at random.
 
 It runs the worker from branch `feat/roadmap-targets-v2` of roed-math/TauCetiWorker. Prepare the
-host with https://github.com/roed-math/tauceti-fleet/blob/main/docs/setup.md, then:
+host with https://github.com/roed-math/tauceti-aim/blob/main/docs/setup.md, then:
 
 ```bash
-tauceti-fleet init --name NAME --targets ~/tauceti-fleet/targets/YOUR_LIST.md --github-login LOGIN
-tauceti-fleet logins     # one `claude auth login` line per login chain; your human runs them
-tauceti-fleet round      # one supervised round; read its log
-tauceti-fleet up         # then the fleet, in pilot mode
+tauceti-aim init --name NAME --targets ~/tauceti-aim/targets/YOUR_LIST.md --github-login LOGIN
+tauceti-aim logins     # one `claude auth login` line per login chain; your human runs them
+tauceti-aim round      # one supervised round; read its log
+tauceti-aim up         # then the fleet, in pilot mode
 ```

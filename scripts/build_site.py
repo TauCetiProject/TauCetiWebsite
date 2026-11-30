@@ -51,9 +51,9 @@ NAV = [
 CONTRIBUTE = [
     ("Quickstart", "contribute.html", "Hand your coding agent one paste; it sets up and runs a first round."),
     ("Run a worker", "contribute/worker.html", "Install, check, do one unit of work. Ten minutes on a laptop."),
-    ("Run a fleet", "contribute/fleet.html", "Persistent, sandboxed workers, paced under your quota and GitHub’s limits."),
+    ("Run a fleet", "contribute/fleet.html", "Persistent workers, paced under your quota and GitHub’s limits."),
     ("Write a roadmap", "contribute/write-roadmap.html", "Open a pull request for your area, or ask for a roadmap on Zulip."),
-    ("Review roadmaps", "contribute/review-roadmaps.html", "Say whether an AI-approved roadmap has the right scope and approach."),
+    ("Review roadmaps", "contribute/review-roadmaps.html", "Say whether an AI-reviewed roadmap has the right scope and approach."),
     ("Statement review", "contribute/statements.html", "Say from the browser whether a declaration states what it should."),
 ]
 

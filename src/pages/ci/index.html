@@ -22,8 +22,9 @@
           <h2>
             Understanding the fleet</h2>
           <p>
-            Every pull request is built in a sandbox. GitHub-hosted and Namespace runners provide cloud
-capacity; dedicated servers also run disposable CI guests and mathematics workers. The Runners
+            Every pull request is built in a sandbox. Dedicated servers run the pull-request builds in
+disposable CI guests, beside mathematics workers; GitHub-hosted runners run control jobs and are the
+fallback, and Namespace runners are currently off. The Runners
 tab shows every published host, including hosts with CI disabled. Routing and available slots
 change with the configured fleet policy. A requested cloud profile is not a measurement of
 physical utilization. Unobserved resource fields stay unknown.</p>
@@ -38,7 +39,7 @@ work and are reported separately from build silence.</p>
           <h2>
             Merge queue and staging runs</h2>
           <p>
-            How many pull requests are waiting to land, and how large are the batches bors tests?
+            How many pull requests are waiting to land, and how large are the batches the merge queue tests?
 These timelines show up to the last thirty days, including the current partial UTC day.
 The backlog counts distinct PRs in the recorded ready-to-merge snapshots, including PRs
 being tested. The label is a readiness hint; admission still checks the current head's CI,
@@ -47,9 +48,9 @@ Initial candidate scans after a bot restart are omitted when their incompletenes
 Older snapshots without that marker can briefly undercount.
 The latest complete count and its snapshot time appear below the chart. "Chart published"
 is when the chart was generated; its newest complete snapshot can be older, especially
-while a new scan is incomplete. During later scans, bors may reuse the previous complete
+while a new scan is incomplete. During later scans, the queue may reuse the previous complete
 snapshot. The ready-labelled backlog can differ from the active-batch total reported by
-<code>tauceti-fleet status</code>, which counts PRs already assigned to bors batches.</p>
+<code>tauceti-fleet status</code>, which counts PRs already assigned to batches.</p>
           <figure class="loc-figure loc-figure-wide"><img class="loc-graph" src="{{root}}static/ci-queue-size.svg" alt="Ready-to-merge pull-request backlog over time, with gaps where observations are missing" loading="lazy"><figcaption>Observed ready-to-merge PR backlog. Gaps indicate missing observations.</figcaption></figure><p>
             Each staging dot is placed at the run's creation time, with the number of distinct PRs in its
 batch on the vertical axis. The colour records the overall workflow result, including cache
@@ -83,8 +84,8 @@ size, pins), a timeout, or an infrastructure fault such as a cache download. The
 by pattern, so it is a guide rather than a verdict. Optional failure details are
 limited to recent builds; unavailable causes remain unknown.</p>
           <figure class="loc-figure loc-figure-wide"><img class="loc-graph" src="{{root}}static/ci-failures.svg" alt="Failed PR builds per day by cause, and the failure rate" loading="lazy"><figcaption>Failed PR builds by cause; the dashed line is the share of PR builds that failed.</figcaption></figure><p>
-            What does it cost? Namespace bills every minute; GitHub-hosted minutes cost nothing for a public
-repository. The eastanglia and leanfro servers contribute operator-provided capacity. The chart counts build-job
+            What does it cost? Namespace billed every minute while it was on; GitHub-hosted minutes cost nothing for a public
+repository. The dedicated servers (eastanglia, leanfro, yael and brett) contribute operator-provided capacity. The chart counts build-job
 minutes separately for each runner provider. A cancelled PR build is usually one that a
 newer push to the same pull request replaced before it finished, whose minutes bought nothing.</p>
           <figure class="loc-figure loc-figure-wide"><img class="loc-graph" src="{{root}}static/ci-runner-minutes.svg" alt="Build minutes per day by cloud runner and dedicated host, and cancelled PR builds" loading="lazy"><figcaption>Build minutes per day.</figcaption></figure><figure class="loc-figure loc-figure-wide"><img class="loc-graph" src="{{root}}static/ci-picker.svg" alt="Share of PR builds run on GitHub-hosted runners per day" loading="lazy"><figcaption>Share of PR builds the runner picker sent to GitHub-hosted runners.</figcaption></figure><p>

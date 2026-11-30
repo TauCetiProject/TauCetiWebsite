@@ -17,7 +17,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
   TC.live("pipeline-health.json").then(function (ph) {
     TC.$("#ph-meta").textContent = "Pipeline snapshot " + TC.ago(ph.generated_at) + " (" + ph.generated_at.replace("T", " ").slice(0, 16) + " UTC).";
-    // From schema 6 the counts cover GitHub and the Forgejo mirror; `by_forge` splits them.
+    // From schema 6 the counts cover GitHub and Forgejo; `by_forge` splits them.
     var forges = ph.by_forge || null;
     function split(text, field) {
       var by = forges ? "GitHub " + TC.fmt(forges.github[field]) + ", Forgejo " + TC.fmt(forges.forgejo[field]) : "GitHub only";
@@ -62,10 +62,10 @@ document.addEventListener("DOMContentLoaded", function () {
   }).catch(function (e) { TC.fail("#stages", e); });
 
   TC.live("pr-stats.json").then(function (s) {
-    // GitHub's open pull requests, and the Forgejo mirror's where pr-stats.json publishes them.
+    // GitHub's open pull requests, and Forgejo's where pr-stats.json publishes them.
     var forgejoAges = s.queue.forgejo_open_hours;
     var hrs = s.queue.total_open_hours.concat(forgejoAges || []);
-    TC.$("#age-scope").textContent = forgejoAges ? "on GitHub and the Forgejo mirror" : "on GitHub only";
+    TC.$("#age-scope").textContent = forgejoAges ? "on GitHub and Forgejo" : "on GitHub only";
     var buckets = [["under a day", 0, 24], ["1–3 days", 24, 72], ["3–7 days", 72, 168], ["1–2 weeks", 168, 336], ["2–4 weeks", 336, 672], ["over 4 weeks", 672, Infinity]];
     TC.bars("#age", buckets.map(function (b, i) {
       var n = hrs.filter(function (h) { return h >= b[1] && h < b[2]; }).length;

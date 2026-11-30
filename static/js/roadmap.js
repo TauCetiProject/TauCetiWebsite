@@ -113,10 +113,11 @@ document.addEventListener("DOMContentLoaded", function () {
     }
     function links(ref) {
       var blob = "https://github.com/TauCetiProject/TauCetiRoadmap/blob/" + ref + "/";
-      TC.$("#rm-readme-links").replaceChildren(
-        TC.el("a", { href: blob + r.readme, text: "Full README" }), dot(),
-        TC.el("a", { href: blob + dir + "/STATUS.md", text: "latest report" }), dot(),
-        TC.el("a", { href: "https://github.com/TauCetiProject/TauCetiRoadmap/tree/" + ref + "/" + dir, text: "the roadmap on GitHub" }));
+      var report = (r.status || {}).path;
+      TC.$("#rm-readme-links").replaceChildren(TC.el("a", { href: blob + r.readme, text: "Full README" }), dot());
+      // A roadmap has a report only once one is written, and a sub-roadmap's is its umbrella's file.
+      if (report) TC.$("#rm-readme-links").append(TC.el("a", { href: blob + report, text: "latest report" }), dot());
+      TC.$("#rm-readme-links").append(TC.el("a", { href: "https://github.com/TauCetiProject/TauCetiRoadmap/tree/" + ref + "/" + dir, text: "the roadmap on GitHub" }));
       // Maps and write-ups others have published about this roadmap.
       (r.links || []).forEach(function (l) {
         if (l && l.url) TC.$("#rm-readme-links").append(dot(), TC.el("a", { href: l.url, text: l.label || "more" }));

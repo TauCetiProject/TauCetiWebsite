@@ -75,6 +75,13 @@ document.addEventListener("DOMContentLoaded", function () {
     return p;
   }
 
+  function reportAge(iso) {
+    var days = (Date.now() - new Date(iso).getTime()) / 86400000;
+    if (!isFinite(days)) return "at an unknown time";
+    if (days < 21) return TC.ago(iso);
+    return days < 70 ? Math.round(days / 7) + " weeks ago" : Math.round(days / 30.44) + " months ago";
+  }
+
   function row(r, child) {
     var done = count(r, "done"), n = r.states.length;
     // A link inside <summary> navigates without toggling; the rest of the summary still toggles.
@@ -82,12 +89,17 @@ document.addEventListener("DOMContentLoaded", function () {
     if (r.completed) name.append(TC.el("span", { class: "badge", text: "complete" }));
     if (readmeChanged(r)) name.append(TC.el("span", { class: "badge readme", text: "README changed" }));
     name.append(TC.el("small", { text: r.title || "" }));
-    var meta = TC.el("div", { class: "rm-meta" }, [
-      document.createTextNode(n ? done + "/" + n + " layers" : r.completed ? "archived" : "no layers"),
-      TC.el("br"),
-      // Sub-roadmaps carry their umbrella's label, so their merges are counted on the umbrella.
-      document.createTextNode(r.activity ? TC.fmt(r.activity.total || 0) + " PRs" + (due(r) ? " · update due" : "") : r.parent ? "PRs under " + r.parent : ""),
-    ]);
+    var act = r.activity, since = act && r.status ? act.since_report : null;
+    var counts = [n ? done + "/" + n + " layers" : r.completed ? "archived" : "no layers"];
+    // Sub-roadmaps carry their umbrella's label, so their merges are counted on the umbrella.
+    if (act) counts.push(TC.fmt(act.total || 0) + " PRs");
+    var lag = null;
+    if (!act) lag = r.parent ? TC.el("span", { text: "PRs under " + r.parent, title: "Counted under " + r.parent }) : null;
+    else if (r.completed) lag = null;
+    else if (!r.status) lag = act.total ? TC.el("span", { text: "no report yet" }) : null;
+    else if (since) lag = TC.el("span", { class: prsDue(r) ? "due" : "", text: TC.fmt(since) + " since report", title: TC.fmt(since) + " pull request" + (since === 1 ? "" : "s") + " merged since the report, written " + reportAge(r.status.ts) + "; an update is due at " + data.update_due_prs });
+    else if (since === 0) lag = TC.el("span", { text: "report current", title: "No pull requests merged since the report, written " + reportAge(r.status.ts) });
+    var meta = TC.el("div", { class: "rm-meta" }, [TC.el("span", { text: counts.join(" · ") }), lag]);
     var body = TC.el("div", { class: "rm-body" });
     var st = r.status || {};
     if (st.glance) body.append(TC.el("p", null, [richText(st.glance)]));

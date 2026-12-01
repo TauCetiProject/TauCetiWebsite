@@ -251,7 +251,7 @@ document.addEventListener("DOMContentLoaded", function () {
       tile(act ? TC.fmt(act.open || 0) : umbrella ? under(umbrella) : "—", "open pull requests"),
       tile(umbrella ? under(umbrella) : mine ? TC.compact(mine.net_lines) : "—", "net lines landed", mine && !umbrella ? TC.fmt(mine.net_lines) + " added minus deleted" : null),
       tile(st.ts ? TC.ago(st.ts) : "none", "latest report",
-           st.ts ? (isDue ? TC.el("span", { class: "due", text: "update due" }) : document.createTextNode(TC.dayYear(st.ts) + (st.inherited ? ", the umbrella’s" : ""))) : null),
+           st.ts ? (isDue ? TC.el("span", { class: "due", text: act && act.since_report ? TC.fmt(act.since_report) + " PRs merged since" : "update due" }) : document.createTextNode(TC.dayYear(st.ts) + (st.inherited ? ", the umbrella’s" : ""))) : null),
     ];
     TC.$("#rm-tiles").replaceChildren.apply(TC.$("#rm-tiles"), tiles);
 

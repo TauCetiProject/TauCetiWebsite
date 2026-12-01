@@ -75,6 +75,13 @@ document.addEventListener("DOMContentLoaded", function () {
     return p;
   }
 
+  function reportAge(iso) {
+    var days = (Date.now() - new Date(iso).getTime()) / 86400000;
+    if (!isFinite(days)) return "at an unknown time";
+    if (days < 21) return TC.ago(iso);
+    return days < 70 ? Math.round(days / 7) + " weeks ago" : Math.round(days / 30.44) + " months ago";
+  }
+
   function row(r, child) {
     var done = count(r, "done"), n = r.states.length;
     // A link inside <summary> navigates without toggling; the rest of the summary still toggles.
@@ -82,12 +89,25 @@ document.addEventListener("DOMContentLoaded", function () {
     if (r.completed) name.append(TC.el("span", { class: "badge", text: "complete" }));
     if (readmeChanged(r)) name.append(TC.el("span", { class: "badge readme", text: "README changed" }));
     name.append(TC.el("small", { text: r.title || "" }));
-    var meta = TC.el("div", { class: "rm-meta" }, [
-      document.createTextNode(n ? done + "/" + n + " layers" : r.completed ? "archived" : "no layers"),
-      TC.el("br"),
-      // Sub-roadmaps carry their umbrella's label, so their merges are counted on the umbrella.
-      document.createTextNode(r.activity ? TC.fmt(r.activity.total || 0) + " PRs" + (due(r) ? " · update due" : "") : r.parent ? "PRs under " + r.parent : ""),
-    ]);
+    var act = r.activity, since = act && r.status ? act.since_report : null;
+    var counts = [n ? done + "/" + n + " layers" : r.completed ? "archived" : "no layers"];
+    // Sub-roadmaps carry their umbrella's label, so their merges are counted on the umbrella.
+    if (act) counts.push(TC.fmt(act.total || 0) + " PRs");
+    var lag = null;
+    if (!act) lag = r.parent ? TC.el("span", { text: "PRs under " + r.parent, title: "Counted under " + r.parent }) : null;
+    else if (r.completed) lag = null;
+    else if (!r.status) lag = act.total ? TC.el("span", { text: "no report yet" }) : null;
+    else if (since != null) {
+      // A README edited after the report makes it due whatever the count, so zero merges is not "current" then.
+      var stale = readmeChanged(r), written = ", written " + reportAge(r.status.ts);
+      var merged = (since ? TC.fmt(since) : "No") + " pull request" + (since === 1 ? "" : "s") + " merged since the report" + written;
+      lag = TC.el("span", {
+        class: due(r) ? "due" : "",
+        text: since ? TC.fmt(since) + " since report" : stale ? "update due" : "report current",
+        title: merged + (stale ? "; the README has changed since, so an update is due" : since ? "; an update is due at " + data.update_due_prs : ""),
+      });
+    }
+    var meta = TC.el("div", { class: "rm-meta" }, [TC.el("span", { text: counts.join(" · ") }), lag]);
     var body = TC.el("div", { class: "rm-body" });
     var st = r.status || {};
     if (st.glance) body.append(TC.el("p", null, [richText(st.glance)]));

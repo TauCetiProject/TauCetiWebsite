@@ -97,8 +97,16 @@ document.addEventListener("DOMContentLoaded", function () {
     if (!act) lag = r.parent ? TC.el("span", { text: "PRs under " + r.parent, title: "Counted under " + r.parent }) : null;
     else if (r.completed) lag = null;
     else if (!r.status) lag = act.total ? TC.el("span", { text: "no report yet" }) : null;
-    else if (since) lag = TC.el("span", { class: prsDue(r) ? "due" : "", text: TC.fmt(since) + " since report", title: TC.fmt(since) + " pull request" + (since === 1 ? "" : "s") + " merged since the report, written " + reportAge(r.status.ts) + "; an update is due at " + data.update_due_prs });
-    else if (since === 0) lag = TC.el("span", { text: "report current", title: "No pull requests merged since the report, written " + reportAge(r.status.ts) });
+    else if (since != null) {
+      // A README edited after the report makes it due whatever the count, so zero merges is not "current" then.
+      var stale = readmeChanged(r), written = ", written " + reportAge(r.status.ts);
+      var merged = (since ? TC.fmt(since) : "No") + " pull request" + (since === 1 ? "" : "s") + " merged since the report" + written;
+      lag = TC.el("span", {
+        class: due(r) ? "due" : "",
+        text: since ? TC.fmt(since) + " since report" : stale ? "update due" : "report current",
+        title: merged + (stale ? "; the README has changed since, so an update is due" : since ? "; an update is due at " + data.update_due_prs : ""),
+      });
+    }
     var meta = TC.el("div", { class: "rm-meta" }, [TC.el("span", { text: counts.join(" · ") }), lag]);
     var body = TC.el("div", { class: "rm-body" });
     var st = r.status || {};

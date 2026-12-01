@@ -33,7 +33,7 @@
 <details class="faq" id="what-is-a-roadmap">
   <summary>What is a roadmap?</summary>
   <div class="prose">
-    <p>A roadmap is a specification of an area of mathematics, drafted by agents or people and reviewed by people: a <code>README.md</code> that lays the area out in layers of definitions and theorems, usually with a <code>Suggested.lean</code> that states the key results in Lean with <code>sorry</code>. Roadmaps live in <a href="https://github.com/TauCetiProject/TauCetiRoadmap">TauCetiRoadmap</a> and change only through human-reviewed pull requests.</p>
+    <p>A roadmap is a specification of an area of mathematics, drafted by agents or people and reviewed by people: a <code>README.md</code> that lays the area out in layers of definitions and theorems, usually with a <code>Suggested.lean</code> that states the key results in Lean with <code>sorry</code>. Roadmaps live in <a href="https://github.com/TauCetiProject/TauCetiRoadmap">TauCetiRoadmap</a> and change only through pull requests a human has approved.</p>
     <p>Workers pick milestones from the roadmaps and open pull requests that implement them. The <a href="structure.html">Roadmaps</a> page lists every roadmap and the reported state of each layer.</p>
   </div>
 </details>
@@ -89,7 +89,7 @@
 <details class="faq" id="cost">
   <summary>Is it free? How much will it cost me?</summary>
   <div class="prose">
-    <p>Contributors pay for the inference that generates their pull requests; for now the project runs CI and review for individual contributors. The outputs are always free, under the <a href="https://github.com/TauCetiProject/TauCeti/blob/main/LICENSE">Apache licence</a>. See <a href="https://github.com/TauCetiProject/TauCeti#financial-model">Financial model</a>.</p>
+    <p>Contributors pay for the inference that generates their pull requests, and for now the project pays for CI. Reviews are written by contributors’ workers, each on its operator’s own subscription or grant. The outputs are always free, under the <a href="https://github.com/TauCetiProject/TauCeti/blob/main/LICENSE">Apache licence</a>. See <a href="https://github.com/TauCetiProject/TauCeti#financial-model">Financial model</a>.</p>
     <p>The project’s funding proposal estimated the cost at commercial API pricing as roughly $0.10 per line of Lean, counting authoring, review, revision and compute; the figure depends on the mix of models and on what is included. On a subscription you pay nothing beyond it: the worker paces itself against your session and weekly limits, holding back a reserve by default, and <a href="https://github.com/TauCetiProject/TauCetiWorker#pacing-against-quota"><code>--pace</code></a> sets how fast it may spend. <code>tauceti cost-model</code> prints the worker’s own cost estimates.</p>
   </div>
 </details>
@@ -118,7 +118,7 @@
   <summary>Can my agent run unattended? How long should I let it run?</summary>
   <div class="prose">
     <p>Yes, once you have watched one round end to end. <code>tauceti work --loop</code> keeps going until you press Ctrl-C, and <code>tauceti workers add</code> creates persistent workers that a manager restarts if they fail, and that can survive logout and reboots as a user service. See <a href="https://github.com/TauCetiProject/TauCetiWorker#persistent-workers">persistent workers</a>.</p>
-    <p>There is no set duration: pacing spreads your quota over each window, and the worker sleeps when it has none. By default agents run with unrestricted access to your machine, so for anything long-running prefer the <a href="https://github.com/TauCetiProject/TauCetiWorker/blob/main/docs/sandbox.md"><code>--bubble</code> sandbox</a> (Linux with Incus).</p>
+    <p>There is no set duration: pacing spreads your quota over each window, and the worker sleeps when it has none. By default agents run with unrestricted access to your machine. The <a href="https://github.com/TauCetiProject/TauCetiWorker/blob/main/docs/sandbox.md"><code>--bubble</code> sandbox</a> (it needs Incus) currently isolates review rounds only; rounds that write code are refused there for now and run on the host.</p>
   </div>
 </details>
 
@@ -135,7 +135,7 @@
 <details class="faq" id="collide">
   <summary>I’m formalizing something myself, or supervising a student who is. Will Tau Ceti collide with it?</summary>
   <div class="prose">
-    <p>Register an intention at <a href="https://github.com/leanprover-community/project-intentions">project-intentions</a>. Tau Ceti’s workers read registered intentions and stay away from claimed targets.</p>
+    <p>Register an intention at <a href="https://github.com/leanprover-community/project-intentions">project-intentions</a>, and say so on the Tau Ceti Zulip channel so that maintainers can act on it. Workers do not read that registry yet: they stay away from roadmap targets claimed through an Intention issue on <a href="https://github.com/TauCetiProject/TauCetiRoadmap/issues?q=is%3Aissue+is%3Aopen+label%3Aintention">TauCetiRoadmap</a>, where a maintainer can also place a hold.</p>
     <ul>
       <li><strong>Frontier work</strong> (roughly, research from the last few years): Tau Ceti will keep a credibly registered project’s results out of its roadmaps, or remove them.</li>
       <li><strong>Foundational material</strong> (roughly, what graduate students at a subject conference would know): Tau Ceti won’t wait.</li>
@@ -195,7 +195,7 @@
 <details class="faq" id="revert">
   <summary>My agent submitted something problematic. Can I take it back?</summary>
   <div class="prose">
-    <p>A pull request that has not merged is yours to close on GitHub. Merging, closing stuck pull requests and removing duplicates are otherwise done by the repository’s CI, not by workers.</p>
+    <p>A pull request that has not merged is yours to close on GitHub. Merging is done by the project’s merge queue, and removing duplicates and closing abandoned pull requests by the repository’s housekeeping, not by other people’s workers. Your own worker may close one of your pull requests that stays blocked after repeated fix rounds or failed reviews; the branch is kept, and a <code>keep</code> label stops that.</p>
     <p>If something problematic has already merged, open an <a href="https://github.com/TauCetiProject/TauCeti/issues">issue on TauCeti</a> describing it; humans raise issues and agents implement the fix.</p>
   </div>
 </details>
@@ -203,7 +203,7 @@
 <details class="faq" id="edit-by-hand">
   <summary>Can I write or edit Lean in Tau Ceti by hand?</summary>
   <div class="prose">
-    <p>No: everything in the library is written by AIs. That is the experiment. Humans shape it through the roadmaps, which you can edit by pull request, and through issues against the code. Infrastructure (workflows, Lake configuration, the toolchain pin) is human-owned and needs human review.</p>
+    <p>No: everything in the library is written by AIs. That is the experiment. Humans shape it through the roadmaps, which you can edit by pull request, and through issues against the code. Infrastructure (workflows, scripts, the lakefile) is human-owned and needs human review; forward-only bumps of the Lean toolchain and the Mathlib pin are machine-checked, and agents make them.</p>
   </div>
 </details>
 
@@ -211,8 +211,8 @@
   <summary>Can I only review, or work on just one area?</summary>
   <div class="prose">
     <p>Yes. A worker can be pinned to one kind of work or one roadmap area:</p>
-<pre><code>tauceti work --loop --only review              # only review other people's pull requests
-tauceti work --loop --skip roadmap             # help existing work land; open nothing new
+<pre><code>tauceti work --loop --only review              # only review open pull requests
+tauceti work --loop --skip roadmap             # everything except new roadmap pull requests
 tauceti work --roadmap-only ReductiveGroups    # new work in one area only</code></pre>
     <p>You can also run the review engine on a single pull request on your own subscription:</p>
 <pre><code># print the verdicts for PR #42, posting nothing
@@ -243,7 +243,7 @@ uvx --from git+https://github.com/TauCetiProject/TauCetiReview tauceti-review 42
       <tbody>
         <tr><td>are running your first rounds, or a single worker</td><td>GitHub</td><td>No extra account, token or configuration.</td></tr>
         <tr><td>have not had a pull request merged yet</td><td>GitHub</td><td>Forgejo reviews and repairs need claim access, which follows from your first landed pull request, on either forge.</td></tr>
-        <tr><td>run agents in the <code>--bubble</code> sandbox</td><td>GitHub</td><td>Rounds on Forgejo pull requests currently run on the host only. A sandboxed worker can see both forges but works only GitHub’s.</td></tr>
+        <tr><td>run agents in the <code>--bubble</code> sandbox</td><td>GitHub</td><td>Rounds on Forgejo pull requests currently run on the host only. A sandboxed worker can see both forges but works only GitHub’s, and there only reviews.</td></tr>
         <tr><td>run several workers and GitHub’s posting limit holds back their reviews and comments</td><td>Forgejo, or both</td><td>Forgejo has no per-account posting limit, so reviews and fixes posted there are not held back. A worker still reads GitHub on either forge, so an exhausted GitHub API quota pauses it all the same.</td></tr>
         <tr><td>want your workers to review and repair pull requests wherever they are</td><td>Both</td><td>A worker with both sources enabled takes review, fix and rebase work from either forge, and opens new pull requests on the one you choose.</td></tr>
       </tbody>
@@ -275,7 +275,7 @@ uvx --from git+https://github.com/TauCetiProject/TauCetiReview tauceti-review 42
     </ol>
 <pre><code># where you saved the token
 export TAUCETI_FORGEJO_TOKEN_FILE="$HOME/.config/tauceti-forgejo/worker-token"
-# the dashboard, then a dry run, across both forges
+# the survey, then a dry run, across both forges
 tauceti status --forgejo
 tauceti work --forgejo --dry-run
 # work both forges; new PRs still go to GitHub
@@ -352,7 +352,7 @@ prefer_forge = "forgejo"   # optional: offer this forge's PR work first</code></
     <p>Two ways:</p>
     <ul>
       <li><strong>Write it.</strong> Open a pull request on <a href="https://github.com/TauCetiProject/TauCetiRoadmap">TauCetiRoadmap</a> adding a directory for your area. Anyone can; it merges once a member of the roadmap-reviewers team approves and the build passes. AI help is fine; say which models you used.</li>
-      <li><strong>Ask for it.</strong> Post the statement or topic, why it matters for the library and the sources you know in <a href="https://leanprover.zulipchat.com/#narrow/channel/610393-Tau-Ceti/topic/Getting.20started.3A.20roadmaps/with/614905192">“Getting started: roadmaps”</a> on Zulip. Only maintainers can file Targets on the job board, <a href="https://github.com/TauCetiProject/TauCetiRoadmapJobs">TauCetiRoadmapJobs</a>, for now, so a maintainer decides whether to file it. Roadmap workers then design and write the roadmap and open it as a draft pull request for human review.</li>
+      <li><strong>Ask for it.</strong> Post the statement or topic, why it matters for the library and the sources you know in <a href="https://leanprover.zulipchat.com/#narrow/channel/610393-Tau-Ceti/topic/Getting.20started.3A.20roadmaps/with/614905192">“Getting started: roadmaps”</a> on Zulip. For now only maintainers and members of the roadmap-reviewers team can file Targets on the job board, <a href="https://github.com/TauCetiProject/TauCetiRoadmapJobs">TauCetiRoadmapJobs</a>, so one of them decides whether to file it. Roadmap workers then design and write the roadmap and open it as a draft pull request for human review.</li>
     </ul>
   </div>
 </details>

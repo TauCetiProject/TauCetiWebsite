@@ -107,13 +107,13 @@ document.addEventListener("DOMContentLoaded", function () {
         return li;
       })));
     }
-    var dir = r.readme.replace(/\/README\.md$/, "");
     var links = TC.el("p", { class: "small" }, [
       TC.el("a", { href: pageHref(r.id), text: "Roadmap page" }), document.createTextNode(" · "),
       TC.el("a", { href: blob() + r.readme, text: "README" }), document.createTextNode(" · "),
-      TC.el("a", { href: blob() + dir + "/STATUS.md", text: "latest report" }), document.createTextNode(" · "),
-      TC.el("a", { href: "https://github.com/TauCetiProject/TauCeti/pulls?q=" + encodeURIComponent("label:roadmap/" + (r.parent || r.name)), text: "pull requests" }),
     ]);
+    // A roadmap has a report only once one is written, and a sub-roadmap's is its umbrella's file.
+    if (st.path) links.append(TC.el("a", { href: blob() + st.path, text: "latest report" }), document.createTextNode(" · "));
+    links.append(TC.el("a", { href: "https://github.com/TauCetiProject/TauCeti/pulls?q=" + encodeURIComponent("label:roadmap/" + (r.parent || r.name)), text: "pull requests" }));
     if (st.ts) links.append(TC.el("span", { class: "muted", text: " · report " + TC.ago(st.ts) }));
     (r.links || []).forEach(function (l) {
       if (l && l.url) { links.append(document.createTextNode(" · ")); links.append(TC.el("a", { href: l.url, text: l.label || "more" })); }

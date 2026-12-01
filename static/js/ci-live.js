@@ -103,6 +103,8 @@
       namespace: "Namespace",
       eastanglia: "eastanglia",
       leanfro: "leanfro",
+      yael: "yael",
+      brett: "brett",
       "self-hosted": "Other self-hosted",
       unknown: "Unassigned",
     };

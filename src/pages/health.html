@@ -16,7 +16,7 @@
 <h2>Where pull requests wait</h2>
 <div class="panel">
   <h3>Open pull requests by lifecycle stage</h3>
-  <p class="sub">Current depth of each stage, with how long its pull requests have been waiting and how fast they move through it compared with the last fourteen days. GitHub pull requests only: those on the Forgejo mirror carry no lifecycle labels.</p>
+  <p class="sub">Current depth of each stage, with how long its pull requests have been waiting and how fast they move through it compared with the last fourteen days. GitHub pull requests only: those on Forgejo carry no lifecycle labels.</p>
   <div class="table-wrap" id="stages"><p class="muted">Loading…</p></div>
 </div>
 
@@ -36,12 +36,12 @@
 <div class="grid-2">
   <div class="panel">
     <h3>Merges, trailing seven days</h3>
-    <p class="sub">Pull requests merged on GitHub and the Forgejo mirror in each trailing seven-day window.</p>
+    <p class="sub">Pull requests merged on GitHub and Forgejo in each trailing seven-day window.</p>
     <div id="merges7"><p class="muted">Loading…</p></div>
   </div>
   <div class="panel">
     <h3>Time to merge</h3>
-    <p class="sub" id="latency-sub">Pull requests the merge queue landed, on GitHub and the Forgejo mirror: the median, with the 25th and 75th percentiles, in hours. <em>Approval</em> is the queue admitting the pull request after an all-green review; a pull request admitted more than once counts its first admission, so for each pull request opening to approval plus approval to land is its whole time from opening to land (their medians need not add up).</p>
+    <p class="sub" id="latency-sub">Pull requests the merge queue landed, on GitHub and Forgejo: the median, with the 25th and 75th percentiles, in hours. <em>Approval</em> is the queue admitting the pull request after an all-green review; a pull request admitted more than once counts its first admission, so for each pull request opening to approval plus approval to land is its whole time from opening to land (their medians need not add up).</p>
     <div id="latency-controls"></div>
     <p class="small" id="latency-now" aria-live="polite"></p>
     <div id="latency"><noscript><img src="{{root}}static/merge-latency.svg" alt="Median time from opening to merge for pull requests landed each day, with the 25th to 75th percentile band" style="width:100%"></noscript></div>
@@ -65,4 +65,4 @@
   <figure class="img"><img data-ci-asset="ci-build-wait.svg" src="{{root}}static/ci-build-wait.svg" alt="Median and 90th-percentile wait for a runner per day" loading="lazy"><figcaption>Wait for a runner per day.</figcaption></figure>
   <figure class="img"><img data-ci-asset="ci-queue-size.svg" src="{{root}}static/ci-queue-size.svg" alt="Ready-to-merge pull-request backlog over time" loading="lazy"><figcaption>Ready-to-merge backlog over time.</figcaption></figure>
 </div>
-<p class="small muted">CI charts are drawn by the CI service from <a href="https://github.com/TauCetiProject/TauCetiCI">TauCetiCI</a>, which has the full set and its methodology. Pipeline figures are regenerated every three hours.</p>
+<p class="small muted">CI charts are drawn by the CI service from <a href="https://github.com/TauCetiProject/TauCetiCI">TauCetiCI</a>, which has the full set and its methodology. Pipeline figures are regenerated a few times a day.</p>

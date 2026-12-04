@@ -29,12 +29,15 @@ fail() { echo "::warning::$1 failed; keeping its previous files"; failures+=("$1
 # Each is a commit or, since TauCeti moved to running both from main (2026-11-18), a branch.
 # Commented-out lines are skipped; a ref is a whole YAML scalar, quoted or not.
 ref_chars='[^[:space:]"'"'"'#]+'
-tools_ref=$(grep -vE '^[[:space:]]*#' "$tauceti/.github/workflows/pages.yml" \
-  | grep -ohE "TauCetiTools/\.github/actions/setup@$ref_chars" | head -1 | cut -d@ -f2)
+# TauCetiTools' ref is the one its post-merge ci.yml runs TauCetiTools' workflow at (pages.yml, which
+# named it until TauCeti's own site was retired, is still read first while it does).
+tools_ref=$(cat "$tauceti/.github/workflows/pages.yml" "$tauceti/.github/workflows/ci.yml" 2>/dev/null \
+  | grep -vE '^[[:space:]]*#' \
+  | grep -ohE "TauCetiTools/\.github/(actions/setup|workflows/ci\.yml)@$ref_chars" | head -1 | cut -d@ -f2)
 review_ref=$(grep -vE '^[[:space:]]*#' "$tauceti/.github/actions/checkout-merge-policy/action.yml" \
   | grep -A3 -E "repository:[[:space:]]*[\"']?TauCetiProject/TauCetiReview[\"']?[[:space:]]*(#.*)?$" \
   | sed -nE "s/^[[:space:]]*ref:[[:space:]]*[\"']?($ref_chars)[\"']?[[:space:]]*(#.*)?\$/\\1/p" | head -1)
-[ -n "$tools_ref" ] || { echo "no TauCetiTools ref in TauCeti's pages.yml" >&2; exit 2; }
+[ -n "$tools_ref" ] || { echo "no TauCetiTools ref in TauCeti's pages.yml or ci.yml" >&2; exit 2; }
 [ -n "$review_ref" ] || echo "::warning::no TauCetiReview ref in TauCeti's checkout-merge-policy action"
 
 # Every generator runs from this checkout, so failing to make it stops the run rather than letting

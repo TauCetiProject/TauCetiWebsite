@@ -9,6 +9,8 @@ Writes into data/ (or --out):
   roadmap-examples.json  one headline declaration per completed roadmap (examples/roadmaps.json),
                      its statement as the API docs show it
   ci-current.json    the CI fleet's running and queued jobs, copied from the live manifest
+  dependents.json    public GitHub repositories and Palomar registrations using Tau Ceti, by day,
+                     from the ledger TauCetiProject/TauCetiDependents keeps
 
 Everything else the pages show (progress.json, pr-stats.json, roadmap-completion.json,
 pipeline-health.json and the chart SVGs) is in data/static/, which build_static.sh writes first;
@@ -39,6 +41,7 @@ from urllib.parse import urljoin
 
 OWNER, NAME = "TauCetiProject", "TauCeti"
 CI_MANIFEST = "https://ci-data.taucetiproject.org/v1/ci/manifest.json"
+DEPENDENTS = "https://raw.githubusercontent.com/TauCetiProject/TauCetiDependents/main/dependents.json"
 BORS_PREFIX = "[Merged by Bors] - "
 
 PR_QUERY = """
@@ -457,6 +460,38 @@ def ci_current() -> dict:
                        for name, a in (m.get("assets") or {}).items() if a.get("url")}}
 
 
+def dependents(ledger: dict) -> dict:
+    """Who uses Tau Ceti, by day: the active repositories by kind and the Palomar registrations.
+
+    A repository counts from the day its Lake files first used Tau Ceti until the day a check found
+    they no longer do. The lists hold what is current, newest first.
+    """
+    repos = ledger.get("repos", {})
+    palomar = (ledger.get("palomar") or {}).get("entries", [])
+    end = dt.date.fromisoformat(ledger["updated"])
+    starts = [r["added"] for r in repos.values()] + [e["registered"] for e in palomar if e.get("registered")]
+    first = dt.date.fromisoformat(min(starts)) - dt.timedelta(days=1) if starts else end
+    dates = day_range(first, end)
+
+    def active(r, day):
+        return r["added"] <= day and not (r.get("status") == "dropped" and r.get("dropped_on", "9999") <= day)
+
+    out = {"generated_at": now_iso(), "updated": ledger["updated"], "dates": dates,
+           "dependency": [], "vendored": [], "palomar": []}
+    for day in dates:
+        for kind in ("dependency", "vendored"):
+            out[kind].append(sum(1 for r in repos.values() if r["kind"] == kind and active(r, day)))
+        out["palomar"].append(sum(1 for e in palomar if (e.get("registered") or "9999") <= day))
+    out["repos"] = sorted(({"name": name, "kind": r["kind"], "added": r["added"], "stars": r.get("stars", 0),
+                            "description": r.get("description") or "", "archived": bool(r.get("archived"))}
+                           for name, r in repos.items() if r.get("status") != "dropped"),
+                          key=lambda r: (r["added"], r["name"].lower()), reverse=True)
+    out["registrations"] = sorted(({"id": e["id"], "title": e.get("title") or e["id"], "registered": e.get("registered"),
+                                    "authors": e.get("authors", [])} for e in palomar),
+                                  key=lambda e: (e["registered"] or "", e["id"]), reverse=True)
+    return out
+
+
 def now_iso() -> str:
     return dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
@@ -490,6 +525,7 @@ def main() -> int:
         step("release", lambda: write(args.out, "release.json", latest_release(args.tauceti_repo)))
     step("roadmap-examples", lambda: write(args.out, "roadmap-examples.json", roadmap_examples()))
     step("ci-current", lambda: write(args.out, "ci-current.json", ci_current()))
+    step("dependents", lambda: write(args.out, "dependents.json", dependents(fetch_json(DEPENDENTS))))
     if not args.skip_prs:
         def topics():
             progress = json.loads((args.out / "static" / "progress.json").read_text())

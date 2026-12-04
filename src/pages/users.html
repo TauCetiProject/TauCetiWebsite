@@ -1,0 +1,19 @@
+<!-- {"title": "Who uses Tau Ceti", "description": "Every public GitHub repository and Palomar registration found using Tau Ceti.", "scripts": ["users.js"], "data": ["data/dependents.json"]} -->
+<p class="eyebrow">Growth</p>
+<h1>Who uses Tau Ceti?</h1>
+<p class="lede">Public GitHub repositories whose Lake configuration uses Tau Ceti, and Palomar registrations that build against it. The <a href="growth.html">growth page</a> charts them over time.</p>
+
+<div class="tiles">
+  <div class="tile loading" data-stat="repos"><div class="v">…</div><div class="k">repositories</div><div class="d"></div></div>
+  <div class="tile loading" data-stat="dependency"><div class="v">…</div><div class="k">as a git dependency</div></div>
+  <div class="tile loading" data-stat="vendored"><div class="v">…</div><div class="k">building a vendored copy</div></div>
+  <div class="tile loading" data-stat="palomar"><div class="v">…</div><div class="k">Palomar registrations</div></div>
+</div>
+
+<h2>Repositories</h2>
+<p class="prose">Found by GitHub code search for Tau Ceti in <code>lake-manifest.json</code>, <code>lakefile.toml</code> and <code>lakefile.lean</code>, then checked by reading those files. A <em>git dependency</em> names the Tau Ceti repository as a Lake package; a <em>vendored copy</em> builds Tau Ceti’s sources without one. Search covers default branches only and skips most forks, so this list is a lower bound. Private repositories and the project’s own are not listed. The record and its method are kept in <a href="https://github.com/TauCetiProject/TauCetiDependents">TauCetiDependents</a>.</p>
+<div class="panel"><div id="repos"><p class="muted">Loading…</p></div></div>
+
+<h2>Palomar registrations</h2>
+<p class="prose">Entries in the <a href="https://palomar-registry.org/">Palomar</a> registry whose build uses Tau Ceti.</p>
+<div class="panel"><div id="registrations"><p class="muted">Loading…</p></div></div>

@@ -58,7 +58,7 @@ CONTRIBUTE = [
 ]
 
 # A page reached through another one in the bar is shown as that one.
-SECTION = {"roadmap.html": "structure.html"}
+SECTION = {"roadmap.html": "structure.html", "users.html": "growth.html"}
 
 # Tau Ceti Review's data is built and published by the review data repository, on its own Pages.
 REVIEW_DATA = "https://taucetiproject.github.io/TauCetiReviewSite/data/"

@@ -64,6 +64,18 @@ document.addEventListener("DOMContentLoaded", function () {
     TC.timeChart("#topics", { dates: d.dates, updated: d.generated_at, series: series, stacked: true, label: "Net lines of Lean by area" });
   }).catch(function (e) { TC.fail("#topics", e); });
 
+  TC.local("dependents.json").then(function (d) {
+    var all = d.dependency.map(function (v, i) { return v + d.vendored[i]; });
+    TC.timeChart("#dependents", {
+      dates: d.dates, updated: d.generated_at, label: "Projects using Tau Ceti",
+      series: [
+        { name: "All repositories", values: all, color: S[0] },
+        { name: "Git dependency", values: d.dependency, color: S[2] },
+        { name: "Palomar registrations", values: d.palomar, color: S[1] },
+      ],
+    });
+  }).catch(function (e) { TC.fail("#dependents", e); });
+
   TC.live("pr-stats.json").then(function (s) {
     var r = s.rolling_seven_day, last = r[r.length - 1];
     TC.set("merges7", TC.fmt(last.merges));

@@ -49,3 +49,23 @@ class MathlibBaselineTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DependentsTests(unittest.TestCase):
+    def test_counts_by_day_and_lists_current_users(self):
+        ledger = {
+            "updated": "2026-12-04",
+            "repos": {
+                "a/dep": {"kind": "dependency", "added": "2026-12-01", "status": "active", "stars": 3, "description": "A"},
+                "b/vendored": {"kind": "vendored", "added": "2026-12-02", "status": "active"},
+                "c/gone": {"kind": "dependency", "added": "2026-12-01", "status": "dropped", "dropped_on": "2026-12-03"},
+            },
+            "palomar": {"entries": [{"id": "PALOMAR-1", "title": "x/y", "registered": "2026-12-03", "authors": ["Ann"]}]},
+        }
+        d = build_data.dependents(ledger)
+        self.assertEqual(d["dates"], ["2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"])
+        self.assertEqual(d["dependency"], [0, 2, 2, 1, 1])
+        self.assertEqual(d["vendored"], [0, 0, 1, 1, 1])
+        self.assertEqual(d["palomar"], [0, 0, 0, 1, 1])
+        self.assertEqual([r["name"] for r in d["repos"]], ["b/vendored", "a/dep"])
+        self.assertEqual(d["registrations"][0]["authors"], ["Ann"])

@@ -1,4 +1,4 @@
-<!-- {"title": "Growth", "description": "How fast Tau Ceti is growing: lines of Lean over time, by area, trailing seven-day merges, and roadmap layers completed.", "scripts": ["counts.js", "growth.js"], "data": ["data/library-counts.json", "data/library-loc.json", "data/loc-by-topic.json", "live:roadmap-completion.json", "live:pr-stats.json"]} -->
+<!-- {"title": "Growth", "description": "How fast Tau Ceti is growing: lines of Lean over time, by area, trailing seven-day merges, and roadmap layers completed.", "scripts": ["counts.js", "growth.js"], "data": ["data/library-counts.json", "data/library-loc.json", "data/loc-by-topic.json", "live:roadmap-completion.json", "live:pr-stats.json", "data/dependents.json"]} -->
 <p class="eyebrow">Growth</p>
 <h1>How fast is it growing?</h1>
 
@@ -56,4 +56,12 @@
     <p class="sub">Top-level roadmaps, active and archived as complete. A sub-roadmap of an umbrella adds layers to it, not a roadmap; proposed roadmaps are not counted.</p>
     <div id="roadmaps"><p class="muted">Loading…</p></div>
   </div>
+</div>
+
+<h2>Who uses Tau Ceti?</h2>
+<p class="prose">Projects that build on Tau Ceti: public GitHub repositories whose Lake configuration depends on it, or builds a vendored copy of its sources, and registrations in the <a href="https://palomar-registry.org/">Palomar</a> registry that build against it. Repositories are found by GitHub code search, which covers default branches and skips most forks, so the count is a lower bound. <a href="users.html">See every project</a>.</p>
+<div class="panel">
+  <h3>Projects using Tau Ceti</h3>
+  <p class="sub">A repository counts from the day its Lake files first used Tau Ceti; a registration from the day it was registered.</p>
+  <div id="dependents"><p class="muted">Loading…</p></div>
 </div>

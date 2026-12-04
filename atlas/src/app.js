@@ -1,6 +1,13 @@
 (function () {
 'use strict';
-const offlineDocument='<!doctype html>\n'+document.documentElement.outerHTML;
+// The page as it arrived, for the offline copy (downloadOffline), copied before this script changes anything. A copy
+// of the elements, not their text: Chromium and Firefox share a text node's string with its copy for as long as the
+// page keeps the node, so on a served page it costs next to nothing until a download asks for its text (in an offline
+// copy it alone keeps the embedded parts once the page has read and removed them, as the text did). It is a separate
+// tree, so nothing the page does later reaches it, and it belongs to a document with no window, so nothing in it loads
+// or runs. Such a document has scripting off, and there a <noscript>'s contents turn into text differently (escaped):
+// the page has no <noscript>; if one is ever added, the offline copy's would differ from the page's.
+const offlineCopy=document.implementation.createHTMLDocument('').importNode(document.documentElement,true);
 const DATA=JSON.parse(document.getElementById('atlas-data').textContent);
 // The page carries what the map draws. The roadmaps' READMEs are not in the atlas: each roadmap links to its
 // page instead (roadmapLink), and what the page drew and cited from them was made at build time (DATA.derived,
@@ -559,9 +566,9 @@ $('activity-filter').addEventListener('change',e=>navigate({activity:e.target.va
 $('catalogue-button').addEventListener('click',()=>{const open=document.body.classList.toggle('catalogue-open');$('catalogue-button').setAttribute('aria-expanded',String(open));if(open)$('search').focus();});
 $('stats-button').addEventListener('click',()=>{renderStats();$('stats-dialog').showModal();});$('close-stats').addEventListener('click',()=>$('stats-dialog').close());
 // The offline copy is the page as it arrived with every part written into it, so that it needs nothing beside it.
-function downloadOffline(){const name='TauCeti_Atlas.html';if(!lazy.enabled||lazy.inline){download(name,offlineDocument,'text/html');return Promise.resolve();}
+function downloadOffline(){const name='TauCeti_Atlas.html',text=()=>'<!doctype html>\n'+offlineCopy.outerHTML;if(!lazy.enabled||lazy.inline){download(name,text(),'text/html');return Promise.resolve();}
  if(!lazy.complete())toast('Preparing the offline atlas…');
- return lazy.all().then(()=>{const at=offlineDocument.indexOf('<script id="atlas-'+'data"');download(name,[offlineDocument.slice(0,at),...lazy.serialize(),offlineDocument.slice(at)],'text/html');},()=>toast('The offline atlas could not be prepared: some of its text could not be read. Reload the page to try again.'));}
+ return lazy.all().then(()=>{const offlineDocument=text(),at=offlineDocument.indexOf('<script id="atlas-'+'data"');download(name,[offlineDocument.slice(0,at),...lazy.serialize(),offlineDocument.slice(at)],'text/html');},()=>toast('The offline atlas could not be prepared: some of its text could not be read. Reload the page to try again.'));}
 $('download-offline').addEventListener('click',downloadOffline);
 $('close-inspector').addEventListener('click',()=>{state.selected=null;try{history.replaceState(null,'',routeHash(state));}catch{}renderInspector();renderCatalogue();graph.select(null);});
 $('zoom-in').addEventListener('click',()=>graph.zoomIn());$('zoom-out').addEventListener('click',()=>graph.zoomOut());$('fit-graph').addEventListener('click',()=>graph.zoomToView(viewTarget(),true));

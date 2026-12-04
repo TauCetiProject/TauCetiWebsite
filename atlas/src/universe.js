@@ -148,13 +148,22 @@
   }
 
   function placeSectors(galaxies, constellationsOf, span, rim) {
-    const cell = 200, grid = new Map(), key = (x, y) => Math.floor(x / cell) + ',' + Math.floor(y / cell);
+    // The grid by column, then row: the same cells as keys 'column,row' would give (a number and its string make the
+    // same key for every value, -0 and NaN included), without a string per look-up.
+    const cell = 200, grid = new Map(), cellAt = (column, row) => { const rows = grid.get(column); return rows && rows.get(row); };
     const crowding = (x, y, c) => {
       let worst = 0;
       const cx = Math.floor(x / cell), cy = Math.floor(y / cell);
-      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) (grid.get((cx + i) + ',' + (cy + j)) || []).forEach(o => {
-        worst = Math.max(worst, (c.wanted + o.wanted) * 1.25 + 24 - Math.hypot(o.x - x, o.y - y));
-      });
+      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+        const list = cellAt(cx + i, cy + j);
+        if (list) for (const o of list) {
+          const reach = (c.wanted + o.wanted) * 1.25 + 24, dx = o.x - x, dy = o.y - y;
+          // A roadmap clearly beyond reach (by 5 parts in a million, beyond any error of Math.hypot) adds a term below
+          // zero, which leaves worst (never below +0) as it is: decided without the hypot.
+          if (dx * dx + dy * dy >= reach * reach * 1.00001) continue;
+          worst = Math.max(worst, reach - Math.hypot(dx, dy));
+        }
+      }
       return worst;
     };
     const queue = [];
@@ -194,14 +203,16 @@
         }
       }
       Object.assign(c, { x: best.x, y: best.y, angle: best.angle, radius: best.radius });
-      const at = key(c.x, c.y);
-      if (!grid.has(at)) grid.set(at, []);
-      grid.get(at).push(c);
+      const column = Math.floor(c.x / cell), row = Math.floor(c.y / cell);
+      let rows = grid.get(column), list;
+      if (!rows) grid.set(column, rows = new Map());
+      if (!(list = rows.get(row))) rows.set(row, list = []);
+      list.push(c);
     });
     queue.forEach(([, c]) => {
       let nearest = Infinity;
       const cx = Math.floor(c.x / cell), cy = Math.floor(c.y / cell);
-      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) (grid.get((cx + i) + ',' + (cy + j)) || []).forEach(o => { if (o !== c) nearest = Math.min(nearest, Math.hypot(o.x - c.x, o.y - c.y)); });
+      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) (cellAt(cx + i, cy + j) || []).forEach(o => { if (o !== c) nearest = Math.min(nearest, Math.hypot(o.x - c.x, o.y - c.y)); });
       c.spacing = Number.isFinite(nearest) ? nearest : 2 * cell;
     });
     galaxies.forEach(galaxy => {
@@ -356,24 +367,46 @@
       star.lx = Math.cos(angle) * radius * 1.38 + (star.rank / maxRank - .5) * 190; star.ly = Math.sin(angle) * radius * .82;
       star.seedX = star.lx; star.seedY = star.ly;
     });
-    const byId = new Map(stars.map(star => [star.id, star]));
+    // The forces in arrays by star, in the same order of operations as one map of forces by id: a star shares its
+    // force with any star of the same id (slot, the last of them, as the map kept), and a link pulls the last star
+    // of each id.
+    const n = stars.length, slot = new Int32Array(n), last = new Map(stars.map((star, index) => [star.id, index]));
+    stars.forEach((star, index) => { slot[index] = last.get(star.id); });
+    const lx = new Float64Array(n), ly = new Float64Array(n), fx = new Float64Array(n), fy = new Float64Array(n);
+    const ends = new Int32Array(edges.length * 2);
+    edges.forEach((edge, k) => {
+      const a = last.get(edge.source), b = last.get(edge.target);
+      // As before, a link to a star that is not in the list is an error, not a pull on some other star.
+      if (a === undefined || b === undefined) throw new TypeError('placeStars: a link names a star that is not in the list');
+      ends[2 * k] = a; ends[2 * k + 1] = b;
+    });
+    for (let i = 0; i < n; i++) { lx[i] = stars[i].lx; ly[i] = stars[i].ly; }
     for (let step = 0; step < 140; step++) {
-      const force = new Map(stars.map(star => [star.id, { x: (star.seedX - star.lx) * .008, y: (star.seedY - star.ly) * .008 }]));
-      edges.forEach(edge => {
-        const a = byId.get(edge.source), b = byId.get(edge.target), dx = b.lx - a.lx, dy = b.ly - a.ly, length = Math.max(1, Math.hypot(dx, dy)), pull = (length - 300) * .016;
-        force.get(a.id).x += dx / length * pull; force.get(a.id).y += dy / length * pull; force.get(b.id).x -= dx / length * pull; force.get(b.id).y -= dy / length * pull;
-      });
-      stars.forEach((a, index) => stars.slice(index + 1).forEach(b => {
-        let dx = b.lx - a.lx, dy = b.ly - a.ly; if (!dx && !dy) dx = .01;
-        const length = Math.max(.01, Math.hypot(dx / 1.35, dy / .8)), push = Math.max(0, 255 - length) * .13;
-        force.get(a.id).x -= dx / length * push; force.get(a.id).y -= dy / length * push; force.get(b.id).x += dx / length * push; force.get(b.id).y += dy / length * push;
-      }));
-      stars.forEach(star => { star.lx += force.get(star.id).x; star.ly += force.get(star.id).y; });
+      for (let i = 0; i < n; i++) { fx[slot[i]] = (stars[i].seedX - lx[i]) * .008; fy[slot[i]] = (stars[i].seedY - ly[i]) * .008; }
+      for (let k = 0; k < edges.length; k++) {
+        const a = ends[2 * k], b = ends[2 * k + 1], dx = lx[b] - lx[a], dy = ly[b] - ly[a], length = Math.max(1, Math.hypot(dx, dy)), pull = (length - 300) * .016;
+        fx[a] += dx / length * pull; fy[a] += dy / length * pull; fx[b] -= dx / length * pull; fy[b] -= dy / length * pull;
+      }
+      for (let i = 0; i < n; i++) {
+        const a = slot[i], ax = lx[i], ay = ly[i];
+        for (let j = i + 1; j < n; j++) {
+          const b = slot[j];
+          let dx = lx[j] - ax, dy = ly[j] - ay; if (!dx && !dy) dx = .01;
+          const u = dx / 1.35, v = dy / .8;
+          // Stars farther apart than 255 do not push (push is +0), so each force only gains a zero with the sign of
+          // dx or dy, which is dx * 0 and dy * 0. Far enough past 255 (by 8 parts in a million, beyond any error of
+          // Math.hypot) that is decided without the hypot, the costliest step here; NaN and nearer pairs take the full path.
+          if (u * u + v * v >= 65026) { const zx = dx * 0, zy = dy * 0; fx[a] -= zx; fy[a] -= zy; fx[b] += zx; fy[b] += zy; continue; }
+          const length = Math.max(.01, Math.hypot(u, v)), push = Math.max(0, 255 - length) * .13;
+          fx[a] -= dx / length * push; fy[a] -= dy / length * push; fx[b] += dx / length * push; fy[b] += dy / length * push;
+        }
+      }
+      for (let i = 0; i < n; i++) { lx[i] += fx[slot[i]]; ly[i] += fy[slot[i]]; }
     }
-    const cx = stars.reduce((sum, star) => sum + star.lx, 0) / stars.length, cy = stars.reduce((sum, star) => sum + star.ly, 0) / stars.length;
-    const extent = Math.max(1, ...stars.map(star => Math.hypot(star.lx - cx, star.ly - cy)));
+    const cx = stars.reduce((sum, star, index) => sum + lx[index], 0) / stars.length, cy = stars.reduce((sum, star, index) => sum + ly[index], 0) / stars.length;
+    const extent = Math.max(1, ...stars.map((star, index) => Math.hypot(lx[index] - cx, ly[index] - cy)));
     const scale = stars.length === 1 ? 0 : constellation.r * .82 / extent;
-    stars.forEach(star => { star.x = constellation.x + (star.lx - cx) * scale; star.y = constellation.y + (star.ly - cy) * scale; delete star.lx; delete star.ly; delete star.seedX; delete star.seedY; });
+    stars.forEach((star, index) => { star.x = constellation.x + (lx[index] - cx) * scale; star.y = constellation.y + (ly[index] - cy) * scale; delete star.lx; delete star.ly; delete star.seedX; delete star.seedY; });
     stars.forEach(star => {
       let nearest = Infinity;
       stars.forEach(other => { if (other !== star) nearest = Math.min(nearest, Math.hypot(other.x - star.x, other.y - star.y)); });
@@ -391,15 +424,35 @@
   function figureOf(stars, edges) {
     if (stars.length < 2) return [];
     const real = new Set(edges.map(edge => [edge.source, edge.target].sort().join('\n')));
-    const connected = new Set(stars.slice(0, 1)), pending = new Set(stars.slice(1)), figure = [];
-    while (pending.size) {
-      let best = null, minimum = Infinity;
-      connected.forEach(source => pending.forEach(target => {
-        const isReal = real.has([source.id, target.id].sort().join('\n'));
-        const distance = Math.hypot(source.x - target.x, source.y - target.y) * (isReal ? .2 : 1);
-        if (distance < minimum) { minimum = distance; best = { source: source.id, target: target.id, real: isReal }; }
-      }));
-      figure.push(best); connected.add(stars.find(star => star.id === best.target)); pending.delete(stars.find(star => star.id === best.target));
+    // Which pairs are real, and the first star of each id (what stars.find gave), worked out once; the stars joined
+    // and those still to join as lists of indices, in the order the two sets kept them.
+    const n = stars.length, isReal = new Uint8Array(n * n), first = new Map();
+    stars.forEach((star, index) => { if (star.id === star.id && !first.has(star.id)) first.set(star.id, index); });  // find never matched NaN
+    // With no line break in any id, and none of them null or undefined (which a key writes as nothing), a pair's key
+    // is a link's key exactly when the pair's ids are the link's two ends.
+    if ([...stars.map(star => star.id), ...edges.flatMap(edge => [edge.source, edge.target])].some(id => id == null || String(id).includes('\n'))) {
+      // Each direction by itself: sort leaves two ids that compare equal as text (null and 'null') in the order given.
+      for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) if (i !== j && real.has([stars[i].id, stars[j].id].sort().join('\n'))) isReal[i * n + j] = 1;
+    } else {
+      const named = new Map();
+      stars.forEach((star, index) => { const id = String(star.id); if (!named.has(id)) named.set(id, []); named.get(id).push(index); });
+      edges.forEach(edge => (named.get(String(edge.source)) || []).forEach(i => (named.get(String(edge.target)) || []).forEach(j => { if (i !== j) isReal[i * n + j] = isReal[j * n + i] = 1; })));
+    }
+    const connected = [0], pending = Array.from({ length: n - 1 }, (_, index) => index + 1), figure = [];
+    while (pending.length) {
+      let from = -1, to = -1, minimum = Infinity;
+      for (const s of connected) {
+        const source = stars[s];
+        for (const t of pending) {
+          const target = stars[t], distance = Math.hypot(source.x - target.x, source.y - target.y) * (isReal[s * n + t] ? .2 : 1);
+          if (distance < minimum) { minimum = distance; from = s; to = t; }
+        }
+      }
+      const best = to < 0 ? null : { source: stars[from].id, target: stars[to].id, real: isReal[from * n + to] === 1 };
+      figure.push(best);
+      const joined = first.get(best.target), at = pending.indexOf(joined);
+      if (!connected.includes(joined)) connected.push(joined);
+      if (at >= 0) pending.splice(at, 1);
     }
     return figure;
   }
@@ -527,8 +580,11 @@
     });
     const populated = galaxies.filter(galaxy => galaxy.constellationIds.length);
     const galaxyLinks = new Map();
+    // The first roadmap of each id, as constellations.find gave it.
+    const firstById = new Map();
+    constellations.forEach(item => { if (item.id === item.id && !firstById.has(item.id)) firstById.set(item.id, item); });  // find never matched NaN
     input.constellationEdges.forEach(edge => {
-      const a = constellations.find(item => item.id === edge.source), b = constellations.find(item => item.id === edge.target);
+      const a = firstById.get(edge.source), b = firstById.get(edge.target);
       if (!a || !b || a.galaxyId === b.galaxyId) return;
       const key = [a.galaxyId, b.galaxyId].sort().join('\n');
       if (!galaxyLinks.has(key)) galaxyLinks.set(key, { source: [a.galaxyId, b.galaxyId].sort()[0], target: [a.galaxyId, b.galaxyId].sort()[1], weight: 0 });
@@ -546,9 +602,19 @@
     else placeGalaxies(populated, Array.from(galaxyLinks.values()), aspect);
     if (!sectored) populated.forEach(galaxy => (radial ? placeConstellationsRadial : placeConstellations)(galaxy, membersOf(galaxy)));
     const stars = [], planets = [];
-    constellations.forEach(constellation => {
+    // Each roadmap's layer links, in input order: one pass over the links, through the roadmaps that hold each layer.
+    const holders = new Map(), linksOf = constellations.map(() => []);
+    constellations.forEach((constellation, index) => constellation.starIds.forEach(id => {
+      const list = holders.get(id);
+      if (!list) holders.set(id, [index]); else if (list[list.length - 1] !== index) list.push(index);
+    }));
+    input.starEdges.forEach(edge => {
+      const from = holders.get(edge.source), to = holders.get(edge.target);
+      if (from && to) from.forEach(index => { if (to.includes(index)) linksOf[index].push(edge); });
+    });
+    constellations.forEach((constellation, index) => {
       const members = constellation.starIds.map(id => ({ ...input.stars.get(id), id, level: 'star', constellationId: constellation.id, planetIds: (input.planets.get(id) || []).map(planet => planet.id) }));
-      const edges = input.starEdges.filter(edge => constellation.starIds.includes(edge.source) && constellation.starIds.includes(edge.target));
+      const edges = linksOf[index];
       placeStars(constellation, members, edges);
       constellation.figure = figureOf(members, edges);
       members.forEach(star => {

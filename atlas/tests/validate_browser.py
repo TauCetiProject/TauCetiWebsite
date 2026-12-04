@@ -143,14 +143,28 @@ PLANET_MATH='.landmark-description, .blueprint-node .md-content'
 # A planet whose roadmap names it by a formula: typeset mathematics, drawn under a short plain name.
 FORMULA_JS=r"""item=>/\\|\$|\^|_\{/.test(item.title||'')&&item.description===item.sourceExcerpt
    &&/\\\(|\\\[|\$/.test(item.description||'')&&TauExplorer.presentation.landmarkTitle(item)!==item.title"""
+# A planet whose mathematics, set as the panel sets it, is large enough to read: its first formula over 30 px wide and
+# 10 px high, the bounds the formula checks hold the panel to.
+READABLE_MATH_JS=r"""item=>{const box=document.createElement('div');box.className='md-content landmark-description';
+   box.style.cssText='position:absolute;left:0;top:0;visibility:hidden';const panel=document.getElementById('inspector-content');(panel&&panel.getClientRects().length?panel:document.body).append(box);
+   box.append(TauMarkdown.render(item.description||''));const math=box.querySelector('math'),b=math&&math.getBoundingClientRect();box.remove();
+   return !!b&&b.width>30&&b.height>10}"""
+# A planet whose roadmap's README, as the build read it, is the one its citations' line numbers refer to; a roadmap
+# whose copy was not read from main (scripts/build.py, readmeLines) links citations to the README on main instead.
+LINED_JS=r"""item=>(TauExplorer.data.roadmaps.find(r=>r.id===item.roadmapId)||{}).readmeLines!==false"""
+# Every planet drawn for an accepted roadmap (not one proposed in a pull request) records its line of the README, and
+# there is one (27,903 on 2026-12-04).
+ACCEPTED_LINES_JS=r"""() => { const roadmaps=new Map(TauExplorer.data.roadmaps.map(r=>[r.id,r]));
+   const accepted=TauExplorer.landmarks.filter(item=>(roadmaps.get(item.roadmapId)||{}).origin!=='proposed');
+   return accepted.length>0&&accepted.every(item=>Number.isInteger(item.sourceLine)&&item.sourceLine>=1); }"""
 # A planet whose only reading is its roadmap's bibliography: nothing cited for the topic or its layer.
 ROADMAP_READING_JS=r"""item=>{const refs=TauExplorer.references.forLandmark(item);return !refs.direct.length&&!refs.layer.length&&refs.roadmap.length>0}"""
 
 
 def pick_planet(page, condition, pinned=None, preferred='()=>true'):
  """A planet the atlas draws that meets condition (a JavaScript predicate on a landmark): the pinned
- one while it lasts, else the first that also meets preferred, else the first; with whether it is a
- formula planet.
+ one while it lasts, else the first that also meets preferred (or the first of a list of preferences,
+ in order, that one meets), else the first; with whether it is a formula planet.
 
  Pinning one by id broke this suite the first time a reviewed blueprint took over its layer:
  the planet is still defined, the atlas simply stops drawing the excerpt planets of a
@@ -158,10 +172,12 @@ def pick_planet(page, condition, pinned=None, preferred='()=>true'):
  checks meaningful after a promotion.
  """
  return page.evaluate(r"""([pinned,condition,preferred,formula]) => {
-  const ok=eval(condition),better=eval(preferred),isFormula=eval(formula),drawn=TauExplorer.landmarks;
-  const chosen=drawn.find(x=>x.id===pinned&&ok(x))||drawn.find(x=>ok(x)&&better(x))||drawn.find(ok);
+  const ok=eval(condition),isFormula=eval(formula),drawn=TauExplorer.landmarks;
+  let chosen=drawn.find(x=>x.id===pinned&&ok(x));
+  for(const better of preferred.map(eval))chosen=chosen||drawn.find(x=>ok(x)&&better(x));
+  chosen=chosen||drawn.find(ok);
   return chosen?{id:chosen.id,stageId:chosen.stageId,roadmapId:chosen.roadmapId,formula:isFormula(chosen)}:null;
- }""", [pinned, condition, preferred, FORMULA_JS])
+ }""", [pinned, condition, preferred if isinstance(preferred, list) else [preferred], FORMULA_JS])
 
 
 def open_planet(page, planet_id, tap=False):
@@ -178,14 +194,31 @@ def first_planet(page, star):
 
 
 def pick_formula_planet(page):
- """A formula planet, one with roadmap-level reading only while there is one."""
- return pick_planet(page, FORMULA_JS, FORMULA_PLANET, ROADMAP_READING_JS)
+ """A formula planet whose mathematics is typeset large enough to read, one with roadmap-level reading only while
+ there is one. A short formula such as n ≤ m sets in a line 8 px high, under the bound for readable mathematics (the
+ only formula planets with reading were of that kind in 2026-12)."""
+ both='item=>(%s)(item)&&(%s)(item)'%(READABLE_MATH_JS,ROADMAP_READING_JS)
+ return pick_planet(page, FORMULA_JS, FORMULA_PLANET, [both, READABLE_MATH_JS, ROADMAP_READING_JS])
 
 
 def pick_reading_planet(page):
- """A planet with roadmap-level reading only, a formula planet while there is one. The promotions
- waiting from 2026-10-09 take over the campaign layers of the last formula planets that had it."""
- return pick_planet(page, ROADMAP_READING_JS, FORMULA_PLANET, FORMULA_JS)
+ """A planet with roadmap-level reading only: one whose roadmap's README has the lines the build read (readmeLines),
+ so that its citation links to its line, and a formula planet, while there is one; else the first of these two
+ kinds, the lined one first, as the link to the line is checked on it and the formula only where there is one. The
+ promotions waiting from 2026-10-09 take over the campaign layers of the last formula planets that had it."""
+ both='item=>(%s)(item)&&(%s)(item)'%(FORMULA_JS,LINED_JS)
+ return pick_planet(page, ROADMAP_READING_JS, FORMULA_PLANET, [both, LINED_JS, FORMULA_JS])
+
+
+# A Tau Ceti topic cited for itself, every citation of it at a line of a README the build read with its lines
+# (readmeLines), so that each opens at its line.
+LINED_TOPIC_JS=r"""item=>{const roadmaps=TauExplorer.data.roadmaps;if((roadmaps.find(r=>r.id===item.roadmapId)||{}).origin!=='tauceti')return false;
+   const direct=TauExplorer.references.forLandmark(item).direct;
+   return direct.length>0&&direct.every(e=>{const o=roadmaps.find(r=>r.sourcePath===e.sourcePath);
+    return !!o&&o.readmeLines!==false&&/^https:\/\/github\.com\//.test(o.readmeSource||'')&&Number.isInteger(e.sourceLine)&&e.sourceLine>=1;});}"""
+# The links a topic's own citations should have: their lines of their READMEs on GitHub.
+TOPIC_LINES_JS=r"""id=>{const roadmaps=TauExplorer.data.roadmaps,item=TauExplorer.landmarks.find(x=>x.id===id);
+   return TauExplorer.references.forLandmark(item).direct.map(e=>(roadmaps.find(r=>r.sourcePath===e.sourcePath)||{}).readmeSource+'?plain=1#L'+e.sourceLine);}"""
 
 
 def recorded_reading(page, planet_id):
@@ -207,6 +240,12 @@ def reference_sources_are_exact(page, planet_id):
    return !!doc&&!('readme' in doc)&&Number.isInteger(entry.sourceLine)&&entry.sourceLine>=1&&/^https:\/\/github\.com\//.test(doc.readmeSource||'');
   });
  }""",planet_id)
+def cites_readme(page,roadmap_id,href):
+ """Whether a citation's link is to its line of the roadmap's README on GitHub, or to the README where the roadmap's
+ line numbers are not that file's (readmeLines false, scripts/build.py)."""
+ owner=page.evaluate("id => { const r=TauExplorer.data.roadmaps.find(r => r.id === id) || {}; return {source:r.readmeSource||'',lined:r.readmeLines!==false}; }",roadmap_id)
+ if not owner['source']:return False
+ return re.fullmatch(re.escape(owner['source'])+(r'\?plain=1#L\d+' if owner['lined'] else ''),href) is not None
 def run_reference_checks(page,browser):
  global mp
  # This desktop fixture is independent of the preceding narrow-window check.
@@ -237,9 +276,9 @@ def run_reference_checks(page,browser):
  reading.locator('.reference-source').first.scroll_into_view_if_needed()
  page.screenshot(path=str(ROOT/'preview-planet-references.png'),animations='disabled')
  cited=reading.locator('a.reference-source').first.get_attribute('href') or ''
- # A citation is shown where it was written: at its line of the owning roadmap's README on GitHub.
- owner_source=page.evaluate("id => (TauExplorer.data.roadmaps.find(r => r.id === id) || {}).readmeSource",owner)
- record('A planet reference opens its owning roadmap source',bool(owner_source) and re.fullmatch(re.escape(owner_source)+r'\?plain=1#L\d+',cited) is not None and not page.locator('#reader[open]').count())
+ # A citation is shown where it was written: at its line of the owning roadmap's README on GitHub, or, where the
+ # build's copy of the README was not read from main (readmeLines false: 57 of 1,022 roadmaps on 2026-12-04), the README.
+ record('A planet reference opens its owning roadmap source',cites_readme(page,owner,cited) and not page.locator('#reader[open]').count())
 
  # An explicit paper in a TauCeti target belongs to that topic, not to every
  # target in the roadmap. Its public paper link and local source stay separate.
@@ -248,7 +287,18 @@ def run_reference_checks(page,browser):
  open_planet(page,topic)
  direct=page.locator('.planet-references [data-reference-scope="direct"]')
  record('A TauCeti mathematical target exposes its explicit topic reference',direct.locator('h4').inner_text()=='For this topic' and 'Milnor conjecture' in direct.inner_text() and direct.locator('a[href="https://arxiv.org/abs/1011.5265"]').count()==1 and reference_sources_are_exact(page,topic))
- record('TauCeti topic citation opens its preserved roadmap passage',re.search(r'/TauCetiRoadmap/CombinatorialHeegaardFloer/README\.md\?plain=1#L\d+$',direct.locator('a.reference-source').first.get_attribute('href') or '') is not None)
+ # This topic's roadmap's README was not read from main (readmeLines false, 2026-12), so its citation links to the README
+ # itself; the topic for the line is taken from the data: the first drawn Tau Ceti topic whose citations all have lines.
+ unlined=cites_readme(page,'tauceti:TauCetiRoadmap/CombinatorialHeegaardFloer',direct.locator('a.reference-source').first.get_attribute('href') or '')
+ lined=pick_planet(page,LINED_TOPIC_JS)
+ if not lined:print('No drawn Tau Ceti topic has its own citations at lines of a README the build read with its lines',flush=True)
+ else:
+  page.evaluate("id => TauExplorer.openStage(id)",lined['stageId']);page.wait_for_timeout(700)
+  open_planet(page,lined['id'])
+  want=page.evaluate(TOPIC_LINES_JS,lined['id'])
+  hrefs=page.locator('.planet-references [data-reference-scope="direct"] a.reference-source').evaluate_all('es=>es.map(e=>e.getAttribute("href")||"")')
+ record('TauCeti topic citation opens its preserved roadmap passage',unlined and bool(lined) and len(hrefs)>0
+        and all(re.fullmatch(r'https://github\.com/\S+\?plain=1#L[1-9]\d*',h) and h in want for h in hrefs))
 
  # Promotions take over the layers of pinned examples (AInfCohomology:AI.0 and AbelianSchemesAndArithmeticModuli:A1
  # in the wave waiting from 2026-10-09), so these two are chosen from what is drawn, the pinned ones first.
@@ -340,6 +390,17 @@ def legend_matches_map_encoding(page):
 def center_on(page,node_id):
  # Pan, without zooming, so that the node is in the middle of the chart.
  page.evaluate("id => { const g=TauExplorer.graph,n=TauExplorer.getUniverse().byId.get(id); g.svg.interrupt(); g.svg.call(g.zoom.translateTo,n.x,n.y); }",node_id);page.wait_for_timeout(400)
+# A roadmap's point brought within a reader's reach: centred at the overview's scale, then closer, half as much again
+# each time, while another mark is what lies at its point's centre, for as long as no roadmap resolves into its layers.
+# True when the point is on top there, and still a point.
+POINT_IN_REACH="""async id => { const g=TauExplorer.graph,n=TauExplorer.getUniverse().byId.get(id),settle=()=>new Promise(done=>setTimeout(done,400));
+ const on_top=()=>{const hit=document.querySelector('.tau-constellation[data-node-id="'+CSS.escape(id)+'"] .tau-hit');if(!hit)return false;
+  const b=hit.getBoundingClientRect(),top=document.elementFromPoint(b.left+b.width/2,b.top+b.height/2);return !!top&&top.closest('[data-node-id]')?.getAttribute('data-node-id')===id;};
+ for(let k=g.overviewTransform().k,i=0;i<8;i++,k*=1.5){
+  g.svg.interrupt();g.svg.call(g.zoom.transform,d3.zoomIdentity.translate(g.width/2-n.x*k,g.height/2-n.y*k).scale(k));await settle();
+  if(g.debugState().visible.resolved>0)return false;
+  if(on_top())return true;}
+ return false; }"""
 def fit_all(page,touch=False):
  if touch:page.locator('#fit-graph').tap()
  else:page.locator('#fit-graph').click()
@@ -348,10 +409,16 @@ def check_overview(page,scope,touch=False):
  page.evaluate("TauExplorer.navigate({view:'all',id:null,layer:null,selected:null,origin:'all',activity:'all',unmapped:true,references:false})");page.wait_for_timeout(700)
  d=debug(page)
  record(scope+' universe holds every galaxy, roadmap, layer and planet',d['layout']=='universe' and d['counts']['galaxies']==BUILD['areasWithRoadmaps'] and d['counts']['constellations']==BUILD['roadmaps'] and d['counts']['stars']==BUILD.get('mathematicalStars',1594)-BUILD.get('sourceRefinements',0) and (d['counts']['planets']>=3440-BUILD.get('hiddenPlanets',0) if PLANETS else d['counts']['planets']==0))
- record(scope+' overview resolves no stars or planets and stays light',d['visible']['resolved']==0 and d['visible']['stars']==0 and d['visible']['planets']==0 and d['rendered']<600)
+ # Light: the chart holds only what is in view, a point per roadmap and the names, nothing for the layers, planets or
+ # roadmaps out of view. A fixed count (600) stopped fitting once the atlas held more roadmaps than that (2026-12).
+ # The roadmaps the page counts as in view are those this suite finds in view itself (below), no more than the data
+ # holds, so that a page that drew everything would not pass by counting everything as in view.
+ in_view=page.evaluate("() => { const g=TauExplorer.graph,t=g.transform,k=t.k,r=g.visibleRect(.15); return TauExplorer.getUniverse().constellations.filter(c=>c.x+c.r+40/k>r.x&&c.x-c.r-40/k<r.x+r.w&&c.y+c.r+40/k>r.y&&c.y-c.r-40/k<r.y+r.h).length; }")
+ roadmaps=page.evaluate("TauExplorer.data.roadmaps.length")
+ record(scope+' overview resolves no stars or planets and stays light',d['visible']['resolved']==0 and d['visible']['stars']==0 and d['visible']['planets']==0
+        and d['visible']['constellations']==in_view and in_view<=roadmaps and d['rendered']<=d['visible']['constellations']+d['visible']['labels'])
  # A phone shows part of the map at desktop scale: every roadmap in view,
  # and none outside it, is drawn as a point.
- in_view=page.evaluate("() => { const g=TauExplorer.graph,t=g.transform,k=t.k,r=g.visibleRect(.15); return TauExplorer.getUniverse().constellations.filter(c=>c.x+c.r+40/k>r.x&&c.x-c.r-40/k<r.x+r.w&&c.y+c.r+40/k>r.y&&c.y-c.r-40/k<r.y+r.h).length; }")
  record(scope+' overview draws every roadmap in view as a point',page.locator('.tau-constellation').count()==in_view and in_view>0 and page.locator('.tau-unmapped-node').count()==0)
  sectors=page.evaluate("TauExplorer.getUniverse().layout")=='sectors'
  box=page.locator('#graph').bounding_box()
@@ -548,6 +615,10 @@ def check_paper_artefacts(page,scope):
    record(scope+' a paper fills from the bottom by the share of its layers done',abs(fill['share']-fill['progress']/100)<.03)
 def check_click_journey(page,scope):
  page.evaluate("TauExplorer.navigate({view:'all',id:null,layer:null,selected:null})");page.wait_for_timeout(600)
+ # The zoom journey ends with the whole map in view, where a roadmap's point is a pixel or so and a neighbour's beacon
+ # can lie over it (2026-12). A reader brings it closer first: the camera centres on it at the scale the overview
+ # opens at, closer still while something else is on top of its point, as long as it stays a point.
+ record(scope+' a roadmap point can be picked out on the chart',page.evaluate(POINT_IN_REACH,ROADMAP))
  page.locator('[data-node-id='+json.dumps(ROADMAP)+'] .tau-hit').click()
  page.wait_for_function("TauExplorer.getState().view==='roadmap' && TauExplorer.getState().id==="+json.dumps(ROADMAP)+"")
  # Wait for the zoom to arrive rather than a fixed half second: a GitHub runner draws a frame of the full atlas in
@@ -781,8 +852,14 @@ with sync_playwright() as p:
  }""",named['id']))
  record('Opening a named planet renders its preserved source formula',page.locator('.landmark-description math').count()>0 and page.locator('.landmark-description math').first.evaluate('(e)=>e.getBoundingClientRect().width>30 && e.getBoundingClientRect().height>10') and page.locator('.landmark-description .katex-error').count()==0 and page.evaluate(r"""id => {
   const item=TauExplorer.landmarks.find(x=>x.id===id),roadmap=TauExplorer.data.roadmaps.find(x=>x.id===item.roadmapId);
-  return /\\|\$|\^|_\{/.test(item.title)&&item.description===item.sourceExcerpt&&!('readme' in roadmap)&&Number.isInteger(item.sourceLine)&&item.sourceLine>=1;
+  // A proposed roadmap's README is read from its pull request's branch (src/live.js), so its landmarks record no line;
+  // an accepted roadmap's landmark records its line of the README.
+  const line=roadmap.origin==='proposed'?item.sourceLine==null:Number.isInteger(item.sourceLine)&&item.sourceLine>=1;
+  return /\\|\$|\^|_\{/.test(item.title)&&item.description===item.sourceExcerpt&&!('readme' in roadmap)&&line;
  }""",named['id']))
+ # Every formula planet was a proposed roadmap's in 2026-12, so the line an accepted roadmap's landmark records is held
+ # over the data: every planet the atlas draws for an accepted roadmap records its line.
+ record('Every planet of an accepted roadmap records its source line',page.evaluate(ACCEPTED_LINES_JS))
  page.screenshot(path=str(ROOT/'preview-formula-planet.png'),animations='disabled')
  # A layer with no recorded status: the example roadmap's if it has one, else the first such layer with planets of a
  # roadmap whose README the page carries (on the atlas a proposed roadmap's is read from GitHub, and this pass is offline).

@@ -2,7 +2,7 @@
 
 An interactive atlas of mathematical roadmaps: one universe with Mathlib at its centre, in which subjects are galaxies, roadmaps are constellations, layers are stars and the mathematics itself orbits them as planets.
 
-**[Open the interactive atlas](https://cbirkbeck.github.io/tauceti-explorer/)**
+**[Open the interactive atlas](https://taucetiproject.org/atlas/)**
 
 Since 21 October 2026 the atlas shows Tau Ceti's own roadmaps, with each layer's state from the website's [Roadmaps page](https://taucetiproject.github.io/TauCetiWebsite/structure.html), and every roadmap proposed in an open pull request to [TauCetiRoadmap](https://github.com/TauCetiProject/TauCetiRoadmap), whoever opened it, in place of the campaign's own planned roadmaps. A proposed roadmap's layers come from the README on its pull request's branch; they count as not started, and its panel links to the pull request. [The Tau Ceti atlas](https://cbirkbeck.github.io/tauceti-explorer/tauceti/) shows Tau Ceti's roadmaps alone. Both are rebuilt four times a day by `.github/workflows/tauceti-progress.yml`, which publishes only when the pages pass their checks; a run that fails opens the issue "Atlas: the scheduled update failed", and the next run that succeeds closes it.
 
@@ -139,7 +139,7 @@ The builder packages the checked-in snapshot. To update the published mathematic
 - `scripts/build.py`: portable offline builder. `scripts/galaxies.py` regroups roadmaps into the subject galaxies at build time.
 - `index.html`, `atlas-data/`: the generated page and the folder of parts it reads, for GitHub Pages.
 
-The GitHub Pages target is [cbirkbeck.github.io/tauceti-explorer](https://cbirkbeck.github.io/tauceti-explorer/).
+The website's `.github/workflows/pages.yml` publishes it at [taucetiproject.org/atlas/](https://taucetiproject.org/atlas/).
 
 ## Browser validation
 

@@ -137,8 +137,8 @@ jobs:
           path: _atlas
           retention-days: 7
 
-  # The review app's tests, against the review data repository's forms and scripts. For now that is the
-  # review's original repository, which vars.REVIEW_DATA_REPO names.
+  # The review app's tests, against the review data repository's forms and scripts, which
+  # vars.REVIEW_DATA_REPO names.
   review:
     # Playwright 1.57 can't install Chromium's dependencies on Ubuntu 26.04, which ubuntu-latest now is.
     runs-on: ubuntu-24.04
@@ -154,7 +154,7 @@ jobs:
           ref: ${{ github.ref }}
       - uses: actions/checkout@v4
         with:
-          repository: ${{ vars.REVIEW_DATA_REPO || 'cbirkbeck/tauceti-reviewed-by-test' }}
+          repository: ${{ vars.REVIEW_DATA_REPO || 'TauCetiProject/TauCetiReviewSite' }}
           path: review-data
       - uses: actions/setup-python@v5
         with:

@@ -309,10 +309,15 @@ def build(output: Path, blueprints: Path | None = None, variant: str | None = No
         # Proposed layers count as not started: the headline is the share done of Tau Ceti's and the proposed layers.
         counts = atlas["taucetiProgress"]["counts"]
         counts["proposed"], counts["total"] = layers, counts["total"] + layers
+        # Not on the map yet: a proposed roadmap the atlas could not place. One already in the atlas is not waiting:
+        # a pull request that edits a roadmap Tau Ceti has accepted (whose Progress page row may name another folder,
+        # Completed/PolynomialGaloisGroups for TauCetiRoadmap/PolynomialGaloisGroups, edited by pull request 986 on
+        # 2026-12-04) adds nothing, as add_proposed leaves it.
+        on_map = {roadmap["id"] for roadmap in atlas["roadmaps"]}
         atlas["proposals"] = {"repository": "TauCetiProject/TauCetiRoadmap", "openPulls": proposals.get("openPulls", 0),
                               "pulls": len({roadmap["pull"]["number"] for roadmap in atlas["roadmaps"] if roadmap["id"] in owners}),
                               "roadmaps": proposed, "layers": layers,
-                              "unplaced": sorted("tauceti:" + folder for folder in proposals["roadmaps"] if "tauceti:" + folder not in owners),
+                              "unplaced": sorted("tauceti:" + folder for folder in proposals["roadmaps"] if "tauceti:" + folder not in on_map),
                               "updatedAt": max((pull["updatedAt"] for pull in proposals["pulls"]), default=None)}
     if variant in (None, "tauceti"):
         # The roadmaps each README says it builds on become prerequisite links, and the published pages group

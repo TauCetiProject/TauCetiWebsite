@@ -26,6 +26,36 @@
   const isDefinitionKind = kind => kind === 'definition' || kind === 'construction' || !kind;
   const planetFill = d => isDefinitionKind(d.kind) ? OCEAN : SAND;
   const nameHash = text => Array.from(String(text)).reduce((seed, character) => ((seed * 31 + character.charCodeAt(0)) >>> 0), 7);
+  // An open pull request's star (drawLive): a halo of yellow-white light that reddens outwards, and a pale core. It
+  // twinkles through these opacities and scales at these fractions of its own period, eased in and out between them
+  // (CSS's ease-in-out, cubic-bezier(.42, 0, .58, 1), on each interval); with reduced motion it stands still at LIVE_STILL.
+  const LIVE_STAR = [[0, '#fffbe8', 1], [.14, '#ffe27a', .95], [.36, '#ffa13b', .62], [.66, '#ff5a2b', .24], [1, '#ff3a1e', 0]];
+  const LIVE_HALO = 5.5, LIVE_CORE = 1.15, LIVE_CORE_FILL = '#fff3c4', LIVE_STILL = .85, LIVE_FPS = 15;
+  // The canvas's backing store stays within what every browser allocates: iOS Safari limits a canvas's area (to 4096²
+  // pixels), the others its sides (to 8192 or more). The halos' pictures come in a few sizes, a quarter octave apart, from
+  // 1 to 256 pixels in radius (paintStar).
+  const LIVE_CANVAS_AREA = 4096 * 4096, LIVE_CANVAS_SIDE = 8192, LIVE_SPRITE_STEPS = 4, LIVE_SPRITE_TOP = 32;
+  const TWINKLE = [[0, .55, .86], [.09, 1, 1.08], [.14, .64, .9], [.23, .92, 1], [.35, .46, .82], [.48, .86, 1.02], [.57, .6, .9], [.66, 1, 1.1], [.78, .5, .85], [.89, .82, .97], [1, .55, .86]];
+  // The curve's x(t) = 3(.42)t(1-t)² + 3(.58)t²(1-t) + t³ is increasing: Newton's method from t = x, bisection if it stalls.
+  const easeX = t => 3 * .42 * t * (1 - t) * (1 - t) + 3 * .58 * t * t * (1 - t) + t * t * t, easeY = t => 3 * t * t * (1 - t) + t * t * t;
+  const easeInOut = x => {
+    let t = x;
+    for (let i = 0; i < 8; i++) { const e = easeX(t) - x, d = 3 * .42 * (1 - t) * (1 - 3 * t) + 3 * .58 * t * (2 - 3 * t) + 3 * t * t; if (Math.abs(e) < 1e-7 || !d) break; t = Math.min(1, Math.max(0, t - e / d)); }
+    if (Math.abs(easeX(t) - x) > 1e-6) { let lo = 0, hi = 1; for (let i = 0; i < 40; i++) { t = (lo + hi) / 2; if (easeX(t) < x) lo = t; else hi = t; } }
+    return easeY(t);
+  };
+  // The halo's stops for a canvas. A canvas blends between stops with premultiplied alpha and an SVG gradient without, which
+  // differ where the alpha changes; with a stop every sixteenth of each interval, blended as the SVG blends, they agree.
+  const LIVE_CANVAS_STOPS = (() => {
+    const rgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)), stops = [];
+    LIVE_STAR.slice(1).forEach(([to, colourTo, alphaTo], i) => {
+      const [from, colourFrom, alphaFrom] = LIVE_STAR[i], a = rgb(colourFrom), b = rgb(colourTo);
+      for (let j = 0; j < 16; j++) { const f = j / 16, c = a.map((v, n) => +(v + (b[n] - v) * f).toFixed(3)); stops.push([from + (to - from) * f, `rgba(${c.join(',')},${+(alphaFrom + (alphaTo - alphaFrom) * f).toFixed(4)})`]); }
+    });
+    const [last, colour, alpha] = LIVE_STAR[LIVE_STAR.length - 1];
+    return stops.concat([[last, `rgba(${rgb(colour).join(',')},${alpha})`]]);
+  })();
+  const twinkle = (p, look) => { let i = 0; while (i < TWINKLE.length - 2 && p >= TWINKLE[i + 1][0]) i++; const a = TWINKLE[i], b = TWINKLE[i + 1], e = easeInOut((p - a[0]) / (b[0] - a[0])); look.opacity = a[1] + (b[1] - a[1]) * e; look.scale = a[2] + (b[2] - a[2]) * e; };
   // The area, in map units, each landed pull request's star takes in the cloud round its roadmap (cloudShape): the
   // 641 of Elliptic curves reach about four times its radius.
   const LANDED_AREA = 120;
@@ -132,7 +162,7 @@
         .attr('aria-label', 'Interactive mathematics universe. Tab to an object and press Enter to open it.')
         .style('display', 'block').style('width', '100%').style('height', '100%').style('background', BACKGROUND).style('touch-action', 'none');
       this.svg.append('style').text(`
-        .tau-graph text { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif; pointer-events: none; paint-order: stroke fill; stroke: ${BACKGROUND}; stroke-linejoin: round; }
+        .tau-graph text, .tau-above text { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif; pointer-events: none; paint-order: stroke fill; stroke: ${BACKGROUND}; stroke-linejoin: round; }
         .tau-graph .tau-node { cursor: pointer; outline: none; }
         .tau-graph .tau-hit { fill: transparent; pointer-events: all; }
         .tau-graph .tau-core, .tau-graph .tau-galaxy-disc, .tau-graph .tau-dust, .tau-graph .tau-constellation-disc, .tau-graph .tau-figure, .tau-graph .tau-orbit, .tau-graph .tau-field, .tau-graph .tau-link, .tau-graph .tau-route, .tau-graph .tau-ring { pointer-events: none; }
@@ -143,26 +173,26 @@
         .tau-graph .tau-core .tau-core-hit:focus-visible { stroke: rgba(240, 228, 200, .5); }
         .tau-graph .tau-disk-item { cursor: pointer; outline: none; }
         .tau-graph .tau-disk-item .tau-disk-hit { stroke: transparent; pointer-events: stroke; }
-        .tau-graph .tau-label-mathlib text { fill: #b9c5d0; font-weight: 500; stroke-width: 2.5px; }
-        .tau-graph .tau-label-mathlib.is-landmark text { fill: #e1e7ec; }
-        .tau-graph .tau-label-disksector text { fill: #93a4b5; font-weight: 600; letter-spacing: 1.1px; stroke-width: 3px; }
-        .tau-graph .tau-label-emptysector text { fill: #6f7c8a; font-weight: 600; letter-spacing: 1.2px; stroke-width: 3px; }
-        .tau-graph .tau-label-core text { fill: #efe3c8; font-weight: 600; letter-spacing: 2.5px; text-transform: uppercase; stroke-width: 3px; }
+        .tau-above .tau-label-mathlib text { fill: #b9c5d0; font-weight: 500; stroke-width: 2.5px; }
+        .tau-above .tau-label-mathlib.is-landmark text { fill: #e1e7ec; }
+        .tau-above .tau-label-disksector text { fill: #93a4b5; font-weight: 600; letter-spacing: 1.1px; stroke-width: 3px; }
+        .tau-above .tau-label-emptysector text { fill: #6f7c8a; font-weight: 600; letter-spacing: 1.2px; stroke-width: 3px; }
+        .tau-above .tau-label-core text { fill: #efe3c8; font-weight: 600; letter-spacing: 2.5px; text-transform: uppercase; stroke-width: 3px; }
         .tau-label-galaxy text { fill: #b3bec9; font-weight: 500; letter-spacing: .2px; stroke-width: 2.5px; }
-        .tau-label-field text, .tau-graph .tau-label-galaxy.is-field text { fill: #d3dae1; font-weight: 600; letter-spacing: 1.3px; stroke-width: 3px; }
-        .tau-graph .tau-label-field.is-active text, .tau-graph .tau-label-galaxy.is-field.is-active text { fill: #f1f3f5; }
-        .tau-graph .tau-label-galaxy.is-active text { fill: #e2e6eb; }
-        .tau-graph .tau-label-constellation text { fill: #c9d2da; font-weight: 400; stroke-width: 2.5px; }
-        .tau-graph .tau-label-star text { fill: #dbe1e7; font-weight: 500; stroke-width: 3px; }
-        .tau-graph .tau-label-planet text { fill: #c9d2da; font-weight: 500; stroke-width: 2.5px; }
-        .tau-graph .tau-label-artefact text { fill: #aeb8c2; font-weight: 500; font-style: italic; stroke-width: 2.5px; }
-        .tau-graph .tau-label-card text { fill: #8fa0b0; font-weight: 400; stroke-width: 2.5px; }
-        .tau-graph .tau-label-card text tspan:first-child { fill: #dfc186; font-size: 8px; letter-spacing: .3px; text-transform: uppercase; }
-        .tau-graph .tau-label-moon text { fill: #9fabb8; font-weight: 400; stroke-width: 2px; }
+        .tau-label-field text, .tau-above .tau-label-galaxy.is-field text { fill: #d3dae1; font-weight: 600; letter-spacing: 1.3px; stroke-width: 3px; }
+        .tau-above .tau-label-field.is-active text, .tau-above .tau-label-galaxy.is-field.is-active text { fill: #f1f3f5; }
+        .tau-above .tau-label-galaxy.is-active text { fill: #e2e6eb; }
+        .tau-above .tau-label-constellation text { fill: #c9d2da; font-weight: 400; stroke-width: 2.5px; }
+        .tau-above .tau-label-star text { fill: #dbe1e7; font-weight: 500; stroke-width: 3px; }
+        .tau-above .tau-label-planet text { fill: #c9d2da; font-weight: 500; stroke-width: 2.5px; }
+        .tau-above .tau-label-artefact text { fill: #aeb8c2; font-weight: 500; font-style: italic; stroke-width: 2.5px; }
+        .tau-above .tau-label-card text { fill: #8fa0b0; font-weight: 400; stroke-width: 2.5px; }
+        .tau-above .tau-label-card text tspan:first-child { fill: #dfc186; font-size: 8px; letter-spacing: .3px; text-transform: uppercase; }
+        .tau-above .tau-label-moon text { fill: #9fabb8; font-weight: 400; stroke-width: 2px; }
         .tau-graph .tau-system-link { fill: none; stroke: #7d8a99; }
         .tau-graph .tau-moon { pointer-events: none; }
-        .tau-graph .tau-label.is-active text { fill: #f0e4c8; }
-        .tau-graph .tau-label-hit { fill: transparent; pointer-events: all; cursor: pointer; }
+        .tau-above .tau-label.is-active text { fill: #f0e4c8; }
+        .tau-above .tau-label-hit { fill: transparent; pointer-events: all; cursor: pointer; }
         .tau-graph .tau-figure { fill: none; stroke: #4f5f6d; }
         .tau-graph .tau-orbit { fill: none; stroke: #3a4652; }
         .tau-graph .tau-link { fill: none; stroke: ${ACCENT}; }
@@ -170,30 +200,31 @@
         .tau-graph .tau-link.is-selected { stroke: #f0e4c8; }
         .tau-graph .tau-link-hit { fill: none; stroke: transparent; pointer-events: stroke; cursor: pointer; outline: none; }
         .tau-graph .tau-link-hit:focus-visible { stroke: rgba(240, 228, 200, .18); }
-        .tau-graph .tau-link-card-box { fill: #0f151c; stroke: #3a4652; }
-        .tau-graph .tau-link-card text { fill: #dbe1e7; stroke: none; }
-        .tau-graph .tau-link-card .tau-link-card-caption { fill: #dfc186; letter-spacing: .4px; text-transform: uppercase; }
-        .tau-graph .tau-link-card [data-end] { cursor: pointer; }
-        .tau-graph .tau-link-card [data-end] rect { fill: transparent; pointer-events: all; }
-        .tau-graph .tau-link-card [data-end]:hover text { fill: #f0e4c8; text-decoration: underline; }
+        .tau-above .tau-link-card-box { fill: #0f151c; stroke: #3a4652; }
+        .tau-above .tau-link-card text { fill: #dbe1e7; stroke: none; }
+        .tau-above .tau-link-card .tau-link-card-caption { fill: #dfc186; letter-spacing: .4px; text-transform: uppercase; }
+        .tau-above .tau-link-card [data-end] { cursor: pointer; }
+        .tau-above .tau-link-card [data-end] rect { fill: transparent; pointer-events: all; }
+        .tau-above .tau-link-card [data-end]:hover text { fill: #f0e4c8; text-decoration: underline; }
         .tau-graph .tau-route { fill: none; stroke: #6f8496; }
         .tau-graph .tau-live { cursor: pointer; }
-        .tau-graph .tau-live circle { transform-box: fill-box; transform-origin: center; }
-        .tau-graph .tau-live .tau-live-core { fill: #fff3c4; }
+        .tau-graph .tau-live circle { transform-box: fill-box; transform-origin: center; fill-opacity: 0; }
+        .tau-graph .tau-live .tau-live-core { fill: ${LIVE_CORE_FILL}; }
         .tau-graph .tau-landed path, .tau-graph .tau-dust-speck { fill: none; stroke-linecap: round; pointer-events: none; }
         .tau-graph .tau-landed-glow { stroke: #7aa3ff; stroke-opacity: .22; }
         .tau-graph .tau-landed-bright { stroke: #f6f9ff; stroke-opacity: .95; }
         .tau-graph .tau-landed-medium { stroke: #d6e2ff; stroke-opacity: .78; }
         .tau-graph .tau-landed-faint { stroke: #9fb8ec; stroke-opacity: .6; }
-        .tau-graph .tau-live .tau-live-halo, .tau-graph .tau-live .tau-live-core { animation: tau-live-twinkle var(--twinkle, 7s) ease-in-out infinite; }
+        /* Forced colours remap the SVG's colours, not a canvas's, and print wants vectors: there the circles draw the stars. */
+        @media (forced-colors: active), print {
+          .tau-graph .tau-live circle { fill-opacity: 1; }
+          .tau-graph .tau-live .tau-live-halo, .tau-graph .tau-live .tau-live-core { animation: tau-live-twinkle var(--twinkle, 7s) ease-in-out infinite; }
+          .tau-live-canvas { display: none !important; }
+        }
         .tau-graph .tau-live-new { animation: tau-live-appear 3s ease-out 1 both; }
         .tau-graph .tau-live.tau-live-merged circle { animation: tau-live-nova 8s ease-out 1 forwards; }
         .tau-graph .tau-live-closed { animation: tau-live-fade 4s ease-in 1 forwards; }
-        @keyframes tau-live-twinkle {
-          0% { opacity: .55; transform: scale(.86); } 9% { opacity: 1; transform: scale(1.08); } 14% { opacity: .64; transform: scale(.9); }
-          23% { opacity: .92; transform: scale(1); } 35% { opacity: .46; transform: scale(.82); } 48% { opacity: .86; transform: scale(1.02); }
-          57% { opacity: .6; transform: scale(.9); } 66% { opacity: 1; transform: scale(1.1); } 78% { opacity: .5; transform: scale(.85); }
-          89% { opacity: .82; transform: scale(.97); } 100% { opacity: .55; transform: scale(.86); } }
+        @keyframes tau-live-twinkle { ${TWINKLE.map(([at, opacity, scale]) => `${Math.round(at * 100)}% { opacity: ${opacity}; transform: scale(${scale}); }`).join(' ')} }
         @keyframes tau-live-appear { from { opacity: 0; } to { opacity: 1; } }
         @keyframes tau-live-nova { 0% { opacity: .9; transform: scale(1); } 12% { opacity: 1; transform: scale(2.3); } 100% { opacity: 0; transform: scale(1.5); } }
         @keyframes tau-live-fade { to { opacity: 0; } }
@@ -217,47 +248,94 @@
       // A star of the live galaxy, an open pull request: yellow-white light that reddens into its halo. Those that
       // have landed are blue-white (drawLanded).
       const liveStar = defs.append('radialGradient').attr('id', this.id + '-live-star');
-      [[0, '#fffbe8', 1], [.14, '#ffe27a', .95], [.36, '#ffa13b', .62], [.66, '#ff5a2b', .24], [1, '#ff3a1e', 0]]
-        .forEach(([offset, colour, opacity]) => liveStar.append('stop').attr('offset', offset).attr('stop-color', colour).attr('stop-opacity', opacity));
+      LIVE_STAR.forEach(([offset, colour, opacity]) => liveStar.append('stop').attr('offset', offset).attr('stop-color', colour).attr('stop-opacity', opacity));
       this.viewport = this.svg.append('g').attr('class', 'tau-viewport');
       this.layers = {};
-      ['field', 'disk', 'core', 'galaxy', 'landed', 'route', 'constellation', 'figure', 'link', 'star', 'planet', 'artefact', 'live', 'label'].forEach(name => { this.layers[name] = this.viewport.append('g').attr('class', 'tau-layer-' + name); });
-      this.liveItems = []; this.landedCounts = new Map();
-      // Drawn in screen space, above everything: the card of a selected link.
-      this.overlay = this.svg.append('g').attr('class', 'tau-overlay');
+      ['field', 'disk', 'core', 'galaxy', 'landed', 'route', 'constellation', 'figure', 'link', 'star', 'planet', 'artefact', 'live'].forEach(name => { this.layers[name] = this.viewport.append('g').attr('class', 'tau-layer-' + name); });
+      this.liveItems = []; this.landedCounts = new Map(); this.liveSprites = new Map(); this.spriteBytes = 0; this.liveLook = { opacity: 0, scale: 0, group: 0, change: 0 };
+      // Over the map, in the chart's box and in this order: the open pull requests' stars on a canvas (drawStars), and an
+      // SVG of the names and the link card. Their groups stay in the map, unseen, for the pointer, their titles and the
+      // export. Neither surface takes the pointer itself; the names and the card do, as in the map.
+      if (window.getComputedStyle(container).position === 'static') { this.containerPosition = container.style.position; container.style.position = 'relative'; }
+      const surface = selection => selection.style('position', 'absolute').style('left', 0).style('top', 0).style('width', '100%').style('height', '100%').style('pointer-events', 'none');
+      this.liveCanvas = surface(d3.select(container).append('canvas').attr('class', 'tau-live-canvas').attr('aria-hidden', 'true').attr('width', 0).attr('height', 0)).style('display', 'none');
+      this.above = surface(d3.select(container).append('svg').attr('class', 'tau-above').attr('id', this.id + '-names').attr('role', 'none'));
+      // To assistive technology the names and the card are still the map's, after its marks.
+      this.svg.attr('aria-owns', this.id + '-names');
+      // The names under the map's camera (zoom), and in screen space, above everything, the card of a selected link.
+      this.aboveViewport = this.above.append('g').attr('class', 'tau-above-viewport').style('pointer-events', 'auto');
+      this.layers.label = this.aboveViewport.append('g').attr('class', 'tau-layer-label');
+      this.overlay = this.above.append('g').attr('class', 'tau-overlay').style('pointer-events', 'auto');
       this.selectedLinkId = null; this.hoveredLinkId = null;
       // The universe spans thousands of times in scale, so a wheel or trackpad
       // step must move the camera a long way; a pinch keeps a gentler gain.
       this.zoom = d3.zoom().scaleExtent([.015, 900]).clickDistance(6)
         .wheelDelta(() => -d3.event.deltaY * (d3.event.deltaMode === 1 ? .05 : d3.event.deltaMode ? 1 : .002) * (d3.event.ctrlKey ? 1.6 : 3.2))
         .filter(() => !this.busy && !d3.event.button && (!d3.event.ctrlKey || d3.event.type === 'wheel'))
-        .on('zoom', () => { this.transform = d3.event.transform; this.viewport.attr('transform', this.transform); this.scheduleRender(); this.scheduleFocus(); });
+        .on('zoom', () => { this.transform = d3.event.transform; this.viewport.attr('transform', this.transform); this.aboveViewport.attr('transform', this.transform); this.scheduleRender(); this.scheduleFocus();
+          // The stars move with the map in the same frame: a gesture's event comes before the frame's callbacks, and a travel's step is one of them.
+          if (d3.event.sourceEvent) this.queueStars(); else this.paintStars(); });
       this.svg.call(this.zoom).on('dblclick.zoom', null);
+      // A gesture that starts on a name or the card goes to the zoom behaviour's own listeners on the map's SVG, called
+      // for that SVG: its pointer positions, state and transitions, as when the names were drawn in it. The styles the
+      // zoom behaviour gave that SVG (touch devices) go to this one too.
+      const node = this.svg.node();
+      ['wheel', 'mousedown', 'touchstart', 'touchmove', 'touchend', 'touchcancel'].forEach(type => {
+        const listener = this.svg.on(type + '.zoom');
+        if (listener) this.above.on(type + '.zoom', function () { return listener.apply(node, arguments); });
+      });
+      ['touch-action', '-webkit-tap-highlight-color'].forEach(name => { const value = node.style.getPropertyValue(name); if (value) this.above.style(name, value); });
       this.svg.on('click.background', () => { if (d3.event.target === this.svg.node()) this.select(null, true); });
+      // A press on one surface and its release on another, or on a name and the card, is a click on the chart's box or the
+      // names' SVG. When the names and the card were drawn in the map, that click went to the map's SVG and cleared the
+      // selection, unless both ends were under its camera (the names and the map's marks, not the card): then it went to a
+      // group in it and changed nothing. A click with no press and release of its own (one a script sends) changes the
+      // selection only on the names' SVG, as on the map's; the chart's box was never the map.
+      const underCamera = element => !!element && (this.viewport.node().contains(element) || this.aboveViewport.node().contains(element));
+      // A drag in one SVG never selected text when the names were in the map. Dragged from the map onto a name, Chromium
+      // carries the caret into the names' SVG as a selection, and the next press on a name drags that text instead of the
+      // map: while a mouse or pen button is held, the names' SVG is not selectable.
+      const selectable = yes => { const style = this.above.node().style; ['user-select', '-webkit-user-select'].forEach(name => yes ? style.removeProperty(name) : style.setProperty(name, 'none')); };
+      this.boxListeners = {
+        // Pointer events: the zoom behaviour stops a mouseup before it gets here.
+        pointerdown: event => { this.pressedOn = event.target; this.releasedOn = null; selectable(event.pointerType === 'touch' || event.button); },
+        pointerup: event => { this.releasedOn = event.target; }, pointercancel: () => { this.pressedOn = this.releasedOn = null; },
+        click: event => {
+          const pressed = this.pressedOn, released = this.releasedOn; this.pressedOn = this.releasedOn = null;
+          if (event.target !== container && event.target !== this.above.node()) return;
+          if (pressed || released ? !(underCamera(pressed) && underCamera(released)) : event.target !== container) this.select(null, true);
+        }
+      };
+      Object.entries(this.boxListeners).forEach(([type, listener]) => container.addEventListener(type, listener, true));
+      this.pressEnded = () => selectable(true);
+      ['pointerup', 'pointercancel'].forEach(type => window.addEventListener(type, this.pressEnded, true));
       // A pinch is a camera gesture: while two fingers are down, and briefly
       // after they lift, the click a browser may still synthesise is ignored.
       this.gestureTouches = 0; this.suppressClicksUntil = 0;
-      const node = this.svg.node();
       const gestureEnded = event => { if (event.touches && event.touches.length) return; if (this.gestureTouches >= 2) this.suppressClicksUntil = Date.now() + 700; this.gestureTouches = 0; };
-      node.addEventListener('touchstart', event => { this.gestureTouches = Math.max(this.gestureTouches, event.touches.length); if (event.touches.length >= 2) this.suppressClicksUntil = Infinity; }, { passive: true, capture: true });
-      node.addEventListener('touchend', gestureEnded, { passive: true, capture: true });
-      node.addEventListener('touchcancel', gestureEnded, { passive: true, capture: true });
       // Something the camera carries under a resting pointer is not being
       // pointed at: after a travel, hovering waits until the pointer moves.
       // Pointer events report fractional pixels and mouse events whole ones.
       this.pointer = null; this.pointerAtTravel = null;
-      node.addEventListener('pointermove', event => {
-        this.pointer = [event.clientX, event.clientY];
-        if (!this.pointerResting(event)) this.pointerAtTravel = null;
-      }, { passive: true });
+      [node, this.above.node()].forEach(target => {
+        target.addEventListener('touchstart', event => { this.gestureTouches = Math.max(this.gestureTouches, event.touches.length); if (event.touches.length >= 2) this.suppressClicksUntil = Infinity; }, { passive: true, capture: true });
+        target.addEventListener('touchend', gestureEnded, { passive: true, capture: true });
+        target.addEventListener('touchcancel', gestureEnded, { passive: true, capture: true });
+        target.addEventListener('pointermove', event => {
+          this.pointer = [event.clientX, event.clientY];
+          if (!this.pointerResting(event)) this.pointerAtTravel = null;
+        }, { passive: true });
+      });
       this.width = 800; this.height = 600;
       this.resize = () => {
         if (this.destroyed) return;
         const box = this.container.getBoundingClientRect();
         const previousWidth = this.width, previousHeight = this.height;
-        this.width = Math.max(160, box.width || 800); this.height = Math.max(160, box.height || 600);
-        this.svg.attr('viewBox', '0 0 ' + this.width + ' ' + this.height);
+        this.width = Math.max(160, box.width || 800); this.height = Math.max(160, box.height || 600); this.box = [box.width, box.height];
+        this.svg.attr('viewBox', '0 0 ' + this.width + ' ' + this.height); this.above.attr('viewBox', '0 0 ' + this.width + ' ' + this.height);
         this.zoom.extent([[0, 0], [this.width, this.height]]);
+        // Drawn at once: this runs after layout and before the frame is painted, which then shows the stars at the new size.
+        this.paintStars();
         if (this.awaitingFit && box.width > 0 && box.height > 0) { this.awaitingFit = false; this.fitAll(false); return; }
         const aspectBefore = previousWidth / previousHeight, aspectAfter = this.width / this.height;
         if (this.universe && Math.abs(aspectAfter / aspectBefore - 1) > .25 && this.options.onAspectChange) this.options.onAspectChange({ width: previousWidth, height: previousHeight });
@@ -266,6 +344,24 @@
       this.resize();
       if (window.ResizeObserver) { this.observer = new ResizeObserver(this.resize); this.observer.observe(container); }
       else window.addEventListener('resize', this.resize);
+      // The stars are drawn again when the tab is shown (and not while it is hidden), when reduced motion, forced colours
+      // or printing start or stop, and when the device pixel ratio changes (a window moved to another screen, or zoomed).
+      this.starsChanged = () => { if (!document.hidden) { this.queueStars(); return; } clearTimeout(this.starTimer); this.starTimer = 0; if (this.starFrame) { cancelAnimationFrame(this.starFrame); this.starFrame = 0; } };
+      const listen = (query, handler, on) => query && (query.addEventListener ? query[on ? 'addEventListener' : 'removeEventListener']('change', handler) : query[on ? 'addListener' : 'removeListener'](handler));
+      this.reducedMotion = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+      this.plainStars = window.matchMedia ? window.matchMedia('(forced-colors: active), print') : null;
+      this.plainChanged = () => { this.alignTwinkles(); this.starsChanged(); };
+      listen(this.reducedMotion, this.starsChanged, true); listen(this.plainStars, this.plainChanged, true); document.addEventListener('visibilitychange', this.starsChanged);
+      // A range round the present ratio: an exact one can fail to match a fractional ratio, and then never changes.
+      const watchRatio = () => {
+        if (this.destroyed || !window.matchMedia) return;
+        const ratio = window.devicePixelRatio || 1, low = ratio - .005, high = ratio + .005;
+        const query = window.matchMedia(`(min-resolution: ${low}dppx) and (max-resolution: ${high}dppx), (-webkit-min-device-pixel-ratio: ${low}) and (-webkit-max-device-pixel-ratio: ${high})`);
+        const changed = () => { listen(query, changed, false); this.starsChanged(); watchRatio(); };
+        listen(query, changed, true); this.unwatchRatio = () => listen(query, changed, false);
+      };
+      watchRatio();
+      this.unlisten = () => { listen(this.reducedMotion, this.starsChanged, false); listen(this.plainStars, this.plainChanged, false); document.removeEventListener('visibilitychange', this.starsChanged); if (this.unwatchRatio) this.unwatchRatio(); };
     }
 
     // ----- data -----------------------------------------------------------
@@ -322,14 +418,18 @@
       });
       const join = this.layers.live.selectAll('g.tau-live').data(placed, d => d.key);
       join.exit().remove();
-      const enter = join.enter().append('g');
-      enter.append('circle').attr('class', 'tau-live-halo').attr('r', 5.5).attr('fill', `url(#${this.id}-live-star)`);
-      enter.append('circle').attr('class', 'tau-live-core').attr('r', 1.15);
+      // A star's circles are drawn on the canvas (drawStars) and stay here unseen, where they take the pointer as they did;
+      // in forced colours and in print they are seen. Each star flickers at its own slow rhythm and phase, like starlight,
+      // from when it appeared.
+      const enter = join.enter().append('g').property('__born', () => performance.now());
+      enter.append('circle').attr('class', 'tau-live-halo').attr('r', LIVE_HALO).attr('fill', `url(#${this.id}-live-star)`);
+      enter.append('circle').attr('class', 'tau-live-core').attr('r', LIVE_CORE);
       enter.append('title');
       enter.on('click', d => { d3.event.stopPropagation(); window.open(d.url, '_blank', 'noopener'); });
+      // A new one appears, a closed one fades, and a merged one brightens at once and fades: CSS runs these, and drawStars
+      // reads them back.
       const all = enter.merge(join)
         .attr('class', d => 'tau-live' + (d.state === 'merged' ? ' tau-live-merged' : d.state === 'closed' ? ' tau-live-closed' : d.fresh ? ' tau-live-new' : ''));
-      // Each star flickers at its own slow rhythm and phase, like starlight; a merged one brightens at once and fades.
       all.selectAll('circle').style('--twinkle', function () { return this.parentNode.__data__.period + 's'; })
         .style('animation-delay', function () {
           const d = this.parentNode.__data__;
@@ -339,12 +439,146 @@
         `${d.user ? ' by ' + d.user : ''}` + (d.umbrella ? `\nLabelled for ${d.umbrella} as a whole, so shown beside one of its sub-roadmaps` : '') +
         '\nClick to open it on GitHub');
       this.positionLive();
+      // Drawn at once, as the circles are placed: the canvas is never a frame behind them.
+      this.paintStars();
     }
 
+    // An open pull request grows a little closer in, as the landed ones round it do (render).
+    liveGrow(k) { return Math.max(1, Math.min(3, Math.sqrt(k / .5))); }
+
     positionLive() {
-      // An open pull request grows a little closer in, as the landed ones round it do (render).
-      const k = this.transform.k, grow = Math.max(1, Math.min(3, Math.sqrt(k / .5)));
+      const k = this.transform.k, grow = this.liveGrow(k);
       this.layers.live.selectAll('g.tau-live').attr('transform', d => `translate(${d.x},${d.y}) scale(${grow / k})`);
+    }
+
+    // What a star looks like now, written into `look`: its circles' opacity and scale, the opacity of its group as a whole,
+    // and how it is changing (0 not, 1 twinkling, 2 appearing, flaring or fading). A twinkle is worked out from the star's
+    // period and phase (TWINKLE); the rest CSS runs on the unseen SVG, so that it keeps its timing, and is read back: a
+    // new star's appearance and a closed one's fade (the group), and a merged one's flare (the circles).
+    starLook(star, now, still, look) {
+      const d = star.__data__, merged = d.state === 'merged', fading = !merged && (d.state === 'closed' || !!d.fresh);  // as drawLive's classes
+      look.opacity = LIVE_STILL; look.scale = 1; look.group = 1;
+      if (merged) { const style = window.getComputedStyle(star.firstChild), matrix = /^matrix\(([-\d.e]+)/.exec(style.transform); look.opacity = +style.opacity; look.scale = matrix ? +matrix[1] : 1; }
+      else if (!still) {
+        // As a CSS animation with that period, delayed by the phase (an open star's: a closed one's is cleared), begun when the star appeared.
+        const period = d.period * 1000, local = now - (star.__born || 0) - (d.state === 'open' ? d.phase * 1000 : 0);
+        twinkle(((local % period) + period) % period / period, look);
+      }
+      if (fading) look.group = +window.getComputedStyle(star).opacity;
+      const running = (merged || fading) && star.getAnimations && star.getAnimations({ subtree: true }).some(a => a.playState === 'running');
+      look.change = running ? 2 : !still && !merged ? 1 : 0;
+      return look;
+    }
+
+    // The stars in view, on the canvas between the map and the names; returns how they are changing (starLook). With no
+    // stars, where the circles draw them (forced colours, print), or while the chart has no box (hidden, or no size), the
+    // canvas is hidden and holds no pixels; the chart's resize draws it again when it has one.
+    drawStars() {
+      const canvas = this.liveCanvas.node(), stars = this.layers.live.node().children, [boxWidth, boxHeight] = this.box;
+      const plain = !!(this.plainStars && this.plainStars.matches);
+      if (!stars.length || plain || !(boxWidth > 0 && boxHeight > 0)) {
+        // The first draw to find forced colours or print (an engine may not report the change) hands the twinkle to CSS.
+        if (canvas.style.display !== 'none' || this.liveSprites.size) { this.releaseStars(); if (plain) this.alignTwinkles(); }
+        return 0;
+      }
+      const context = this.liveContext || (this.liveContext = canvas.getContext('2d'));
+      if (!context) return 0;  // refused: no stars rather than an error
+      // Device pixels, unless the chart is too large for that: then fewer, scaled up by the browser.
+      const scale = Math.min(window.devicePixelRatio || 1, Math.sqrt(LIVE_CANVAS_AREA / (boxWidth * boxHeight)), LIVE_CANVAS_SIDE / boxWidth, LIVE_CANVAS_SIDE / boxHeight);
+      const width = Math.round(boxWidth * scale), height = Math.round(boxHeight * scale), sx = width / boxWidth, sy = height / boxHeight;
+      if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; }
+      if (canvas.style.display) canvas.style.display = '';
+      context.setTransform(1, 0, 0, 1, 0, 0); context.globalAlpha = 1; context.clearRect(0, 0, width, height); context.fillStyle = LIVE_CORE_FILL;
+      // The SVGs fit their view (this.width by this.height, at least 160 a side) into the box, centred: so do the stars.
+      const fit = Math.min(boxWidth / this.width, boxHeight / this.height), fitX = (boxWidth - this.width * fit) / 2, fitY = (boxHeight - this.height * fit) / 2;
+      const t = this.transform, k = t.k, grow = this.liveGrow(k), now = performance.now(), still = !!(this.reducedMotion && this.reducedMotion.matches), look = this.liveLook;
+      const reach = (LIVE_HALO * grow * 2.3 * fit + 2) * scale;  // 2.3: a merged star's largest
+      let change = 0;
+      for (let i = 0; i < stars.length; i++) {
+        const star = stars[i], d = star.__data__;
+        if (!d) continue;
+        const x = (fitX + (d.x * k + t.x) * fit) * sx, y = (fitY + (d.y * k + t.y) * fit) * sy;
+        if (x + reach < 0 || y + reach < 0 || x - reach > width || y - reach > height) continue;
+        this.starLook(star, now, still, look);
+        if (look.change > change) change = look.change;
+        if (look.group <= 0 || look.opacity <= 0) continue;
+        const halo = LIVE_HALO * grow * look.scale * fit * scale, core = LIVE_CORE * grow * look.scale * fit * scale;
+        if (look.group >= 1) { this.paintStar(context, x, y, halo, core, look.opacity); continue; }
+        // A group's opacity applies to its halo and core together, as the SVG group's did: drawn apart, then laid on at it.
+        const size = Math.ceil(2 * halo + 4), left = Math.floor(x - halo - 2), top = Math.floor(y - halo - 2), pad = this.scratchPad(size);
+        if (!pad) continue;
+        this.paintStar(pad, x - left, y - top, halo, core, look.opacity);
+        context.globalAlpha = look.group; context.drawImage(pad.canvas, 0, 0, size, size, left, top, size, size);
+      }
+      context.globalAlpha = 1;
+      return change;
+    }
+
+    // A star's halo, laid on whole from a picture of it made at the next size up (LIVE_SPRITE_STEPS a doubling), scaled down
+    // to its radius and placed at its centre to a fraction of a pixel, as the SVG's radialGradient fills its circle (a
+    // canvas without a GPU fills gradients slowly); then its core, in the target's fillStyle. A twinkle, a zoom or a move
+    // makes no new pictures: there are at most LIVE_SPRITE_TOP + 1 of them.
+    paintStar(target, x, y, halo, core, alpha) {
+      const step = Math.max(0, Math.min(LIVE_SPRITE_TOP, Math.ceil(Math.log2(halo) * LIVE_SPRITE_STEPS - 1e-9)));
+      const sprite = this.liveSprites.get(step) || this.makeSprite(step);
+      target.globalAlpha = alpha;
+      if (sprite) { const f = halo / 2 ** (step / LIVE_SPRITE_STEPS), c = sprite.width / 2 * f; target.drawImage(sprite, x - c, y - c, 2 * c, 2 * c); }
+      target.beginPath(); target.arc(x, y, core, 0, 2 * Math.PI); target.fill();
+    }
+
+    makeSprite(step) {
+      const radius = 2 ** (step / LIVE_SPRITE_STEPS), c = Math.ceil(radius) + 1, sprite = document.createElement('canvas');
+      sprite.width = sprite.height = 2 * c;
+      const pen = sprite.getContext('2d');
+      if (!pen) return null;  // refused: this halo is left out
+      const gradient = pen.createRadialGradient(c, c, 0, c, c, radius);
+      LIVE_CANVAS_STOPS.forEach(([offset, colour]) => gradient.addColorStop(offset, colour));
+      pen.fillStyle = gradient; pen.beginPath(); pen.arc(c, c, radius, 0, 2 * Math.PI); pen.fill();
+      this.liveSprites.set(step, sprite); this.spriteBytes += sprite.width * sprite.height * 4;
+      return sprite;
+    }
+
+    // A cleared corner of a spare canvas, at least `size` pixels square, for a star drawn apart (drawStars).
+    scratchPad(size) {
+      const scratch = this.starScratch || (this.starScratch = document.createElement('canvas'));
+      if (scratch.width < size || scratch.height < size) scratch.width = scratch.height = size;
+      const pad = this.scratchContext || (this.scratchContext = scratch.getContext('2d'));
+      if (!pad) return null;
+      pad.setTransform(1, 0, 0, 1, 0, 0); pad.globalAlpha = 1; pad.clearRect(0, 0, size, size); pad.fillStyle = LIVE_CORE_FILL;
+      return pad;
+    }
+
+    // The canvases' pixels and the halos' pictures, let go.
+    releaseStars() {
+      const canvas = this.liveCanvas.node();
+      this.liveSprites.forEach(sprite => { sprite.width = sprite.height = 0; }); this.liveSprites.clear(); this.spriteBytes = 0;
+      canvas.width = canvas.height = 0; canvas.style.display = 'none';
+      if (this.starScratch) this.starScratch.width = this.starScratch.height = 0;
+    }
+
+    // Drawn now (the camera moved in this frame, or a frame is due), and again while a star in view is changing: in the next
+    // frame while one appears, flares or fades, and LIVE_FPS times a second while they only twinkle. Not while the tab is
+    // hidden, with no stars (the header's switch hides them), or when all stand still.
+    paintStars() {
+      if (this.starFrame) { cancelAnimationFrame(this.starFrame); this.starFrame = 0; }
+      clearTimeout(this.starTimer); this.starTimer = 0;
+      if (this.destroyed) return;
+      const change = this.drawStars();
+      if (!change || document.hidden) return;
+      if (change > 1) this.queueStars();
+      else this.starTimer = setTimeout(() => { this.starTimer = 0; this.queueStars(); }, 1000 / LIVE_FPS - 8);
+    }
+
+    // In the next frame, once however often it is asked for before then.
+    queueStars() { if (!this.starFrame && !this.destroyed) this.starFrame = requestAnimationFrame(() => { this.starFrame = 0; this.paintStars(); }); }
+
+    // Where CSS twinkles the circles (forced colours, print), each keeps the phase it has had since its star appeared, as
+    // on the canvas, rather than starting again.
+    alignTwinkles() {
+      if (!this.plainStars || !this.plainStars.matches) return;
+      for (const star of this.layers.live.node().children) {
+        if (star.getAnimations) star.getAnimations({ subtree: true }).forEach(a => { if (a.animationName === 'tau-live-twinkle') a.startTime = star.__born; });
+      }
     }
 
     // ----- landed pull requests ------------------------------------------------
@@ -1466,12 +1700,15 @@
 
     // ----- export and diagnostics ------------------------------------------------
     exportSVG() {
-      const source = this.svg.node(), clone = source.cloneNode(true);
+      const source = this.svg.node(), clone = source.cloneNode(true), names = this.layers.label.node(), card = this.overlay.node();
+      // The file is one drawing: the names go back to the top of the map, and the link card after it (the constructor draws
+      // them above it). Each is copied on its own, its elements paired with their copies, and laid into the map's copy after.
+      const parts = [[source, clone], [names, names.cloneNode(true)], [card, card.cloneNode(true)]];
       const box = { x: -this.transform.x / this.transform.k, y: -this.transform.y / this.transform.k, w: this.width / this.transform.k, h: this.height / this.transform.k };
       const presentation = ['color', 'fill', 'fill-opacity', 'fill-rule', 'stroke', 'stroke-width', 'stroke-opacity', 'stroke-dasharray', 'stroke-dashoffset', 'stroke-linecap', 'stroke-linejoin', 'stroke-miterlimit',
         'opacity', 'font-family', 'font-size', 'font-style', 'font-weight', 'font-variant', 'letter-spacing', 'word-spacing', 'text-anchor', 'dominant-baseline', 'text-decoration', 'paint-order', 'vector-effect', 'visibility', 'display', 'rx', 'ry'];
-      const originals = [source, ...source.querySelectorAll('*')], copies = [clone, ...clone.querySelectorAll('*')];
-      originals.forEach((element, index) => {
+      const now = performance.now(), still = !!(this.reducedMotion && this.reducedMotion.matches), plain = !!(this.plainStars && this.plainStars.matches), look = {};
+      parts.forEach(([original, copied]) => { const copies = [copied, ...copied.querySelectorAll('*')]; [original, ...original.querySelectorAll('*')].forEach((element, index) => {
         const copy = copies[index], tag = element.tagName.toLowerCase();
         if (['style', 'title', 'desc', 'defs'].includes(tag)) return;
         const computed = window.getComputedStyle(element);
@@ -1482,8 +1719,15 @@
           if (/url\(/.test(value)) { const fragment = value.match(/#([^"')]+)["']?\)/); if (!fragment || !source.querySelector('[id="' + fragment[1].replace(/"/g, '') + '"]')) return; value = 'url(#' + fragment[1] + ')'; }
           copy.style.setProperty(property, value, 'important');
         });
+        // An open pull request's circles are unseen, drawn on the canvas (drawStars): in the file they have the opacity the
+        // canvas gives them now, at their nominal size (the twinkle's and the flare's scale is left out).
+        if (!plain && tag === 'circle' && element.parentNode.classList.contains('tau-live')) {
+          this.starLook(element.parentNode, now, still, look);
+          copy.style.setProperty('opacity', String(+look.opacity.toFixed(6)), 'important'); copy.style.setProperty('fill-opacity', '1', 'important');
+        }
         copy.removeAttribute('tabindex'); if (copy.getAttribute('role') === 'button') copy.removeAttribute('role'); copy.removeAttribute('aria-pressed');
-      });
+      }); });
+      clone.querySelector('.tau-viewport').appendChild(parts[1][1]); clone.appendChild(parts[2][1]); clone.removeAttribute('aria-owns');
       clone.querySelectorAll('style').forEach(style => style.remove());
       clone.querySelectorAll('title').forEach(title => { title.textContent = title.textContent.replace(/\nClick to .*$/, ''); });
       const backdrop = document.createElementNS(SVG_NS, 'rect');
@@ -1517,7 +1761,11 @@
       this.destroyed = true; clearTimeout(this.focusTimer);
       if (this.observer) this.observer.disconnect(); else window.removeEventListener('resize', this.resize);
       if (this.overlayWatch) this.overlayWatch.disconnect();
-      this.svg.interrupt().on('.zoom', null).remove();
+      clearTimeout(this.starTimer); if (this.starFrame) cancelAnimationFrame(this.starFrame); this.starTimer = this.starFrame = 0; if (this.unlisten) this.unlisten();
+      this.releaseStars(); this.liveContext = this.scratchContext = this.starScratch = null; Object.entries(this.boxListeners).forEach(([type, listener]) => this.container.removeEventListener(type, listener, true));
+      ['pointerup', 'pointercancel'].forEach(type => window.removeEventListener(type, this.pressEnded, true));
+      this.svg.interrupt().on('.zoom', null).remove(); this.liveCanvas.remove(); this.above.remove();
+      if (this.containerPosition !== undefined) this.container.style.position = this.containerPosition;
     }
 
     static progressColor(value) { return progressColor(value); }

@@ -889,7 +889,7 @@
       const enter = join.enter().append('g').attr('class', 'tau-disk-item tau-node').attr('data-node-id', d => d.id).attr('data-level', 'mathlib')
         .attr('tabindex', 0).attr('role', 'button').attr('aria-label', d => normalizeText(d.title) + (d.theorem ? '. Mathlib theorem' : '. Mathlib definition'));
       ['tau-disk-hit', 'tau-disk-halo', 'tau-disk-glow', 'tau-disk-core'].forEach(name => enter.append('path').attr('class', name).attr('vector-effect', 'non-scaling-stroke')
-        .attr('d', d => `M${d.x.toFixed(2)},${d.y.toFixed(2)}h0`));
+        .attr('d', d => `M${d.x.toFixed(2)},${d.y.toFixed(2)}${name === 'tau-disk-hit' ? 'l0.001,0.001' : 'h0'}`));
       enter.select('.tau-disk-hit').attr('stroke-width', 14);
       enter.selectAll('.tau-disk-halo, .tau-disk-glow').attr('stroke', d => DISK_STAR[d.theorem ? 'theorem' : 'definition'].glow);
       enter.select('.tau-disk-core').attr('stroke', d => DISK_STAR[d.theorem ? 'theorem' : 'definition'].core);

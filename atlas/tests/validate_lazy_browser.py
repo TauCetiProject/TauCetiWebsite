@@ -199,7 +199,9 @@ def main():
         record('The offline copy reads nothing beside it', not [address for address in beside if FOLDER in address or address.startswith('file:')], beside[:5])
         with op.expect_download(timeout=120000) as second:
             op.evaluate("() => document.querySelector('#download-offline').click()")
-        record('An offline copy can be downloaded again from itself', Path(second.value.path()).stat().st_size > 0.9 * copy.stat().st_size)
+        # By now the copy has read its parts and removed them from the page: the download is made from the page as it arrived.
+        record('An offline copy downloaded again from itself is the same file', Path(second.value.path()).read_bytes() == copy.read_bytes(),
+               [Path(second.value.path()).stat().st_size, copy.stat().st_size])
         offline.close()
         record('No script error on any page', not errors, errors[:5])
         browser.close()

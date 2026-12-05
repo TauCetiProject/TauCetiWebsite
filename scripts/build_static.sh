@@ -11,7 +11,8 @@
 # fails leaves its last file in place. CACHE_DIR (default OUT_DIR/../cache) carries the
 # pull-request snapshot between runs; without it the walk fetches every pull request's timeline,
 # about 4,600 GraphQL requests, waiting out the rate limit as it goes. Needs GH_TOKEN or an
-# authenticated gh. SKIP_PRS=1 skips the walk and what reads it (pull-request statistics, pipeline
+# authenticated gh; pipeline health's readiness audit also lists TauCeti's scoreboard signers team,
+# with TAUCETI_SIGNERS_TOKEN (organization Members: read) when that token cannot. SKIP_PRS=1 skips the walk and what reads it (pull-request statistics, pipeline
 # health, participation), for a local preview. Exits 1 if any generator failed, after running the rest.
 set -uo pipefail
 

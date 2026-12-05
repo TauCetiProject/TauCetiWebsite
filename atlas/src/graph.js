@@ -109,6 +109,8 @@
     while (parts.length && label.length < 14) label = parts.pop() + '.' + label;
     return label.length > 34 ? '…' + label.slice(-33) : label;
   };
+  // The disk's names, made again on every frame (collectDisk), are kept by Lean name.
+  const leanLabels = new Map(), leanLabelOf = name => { let label = leanLabels.get(name); if (label === undefined) { label = leanLabel(name); leanLabels.set(name, label); } return label; };
   const normalizeText = value => String(value == null ? '' : value).replace(/([a-z])([A-Z])/g, '$1 $2').replace(/_/g, ' ');
   // An attribute written as d3's attr writes it (null removes it), but only where the element's value differs: setting
   // an attribute to the value it has changes nothing in the DOM, and costs a style invalidation. The element itself is
@@ -749,6 +751,7 @@
       const layer = this.layers.disk, disk = this.universe.disk;
       layer.selectAll('*').remove();
       this.diskGroup = null;
+      if (this.drawn) this.drawn.disk = null;
       if (!disk) return;
       this.diskState = this.diskState || 'closed';
       const scale = this.diskState === 'open' ? 1 : this.diskState === 'peek' ? DISK_PEEK : 0;
@@ -855,7 +858,7 @@
       const chosen = d => d.id === this.selectedId ? 2 : d.id === active ? 1 : 0;
       items.filter(d => centred(d.x, d.y)).sort((a, b) => chosen(b) - chosen(a) || a.tier - b.tier || b.importance - a.importance).slice(0, 180).forEach(d => {
         const font = d.tier === 1 ? 10.5 : 9.5, gap = 5 / k;
-        labels.push({ id: 'mathlib:' + d.id, nodeId: d.id, kind: 'mathlib', landmark: d.tier === 1, x: d.x + gap, y: d.y + 3.5 / k, lines: d.tier === 1 ? wrapText(d.title, 28, 2) : [leanLabel(d.name)], font,
+        labels.push({ id: 'mathlib:' + d.id, nodeId: d.id, kind: 'mathlib', landmark: d.tier === 1, x: d.x + gap, y: d.y + 3.5 / k, lines: d.tier === 1 ? wrapText(d.title, 28, 2) : [leanLabelOf(d.name)], font,
           anchor: 'start', above: false, priority: (d.tier === 1 ? 30 : 10) + Math.min(9, d.importance) + 150 * chosen(d), active: active === d.id, chosen: chosen(d) > 0,
           alternatives: [{ x: d.x - gap, y: d.y + 3.5 / k, above: false, anchor: 'end' }, { x: d.x, y: d.y + 14 / k, above: false, anchor: 'middle' },
             { x: d.x, y: d.y - 6 / k, above: true, anchor: 'middle' }] });
@@ -865,9 +868,19 @@
 
     // Each item a star that keeps its size on screen, growing a little as the camera closes in (DISK_STAR): a landmark
     // brighter the more important it is, a header's item faint. A wide clear stroke round it takes a finger's tap.
+    // An item's star depends on its data (fixed), on the scale and the disk's framing scale (grow, the ring's radius) and
+    // on what is highlighted and selected. What the last frame drew the items for is kept (drawn.disk, which paintHighlight
+    // keeps up to date and drawDisk empties): the same items for the same scales and highlight (the camera still) are not
+    // touched; other items for the same (a pan) are joined, and only the new ones written; anything else, as before, every
+    // item, where its value differs (paintDiskItems).
     renderDiskItems(items, k, active) {
       const layer = this.diskGroup ? this.diskGroup.select('g.tau-disk-items') : null;
       if (!layer) return;
+      const drawn = this.drawn || (this.drawn = {}), last = drawn.disk, diskK = this.universe.disk ? this.diskTransform().k : null;
+      const now = { items, k, diskK, active, selectedId: this.selectedId, layer: layer.node() };
+      const kept = !!last && last.layer === now.layer && last.k === k && last.diskK === diskK && last.active === active && last.selectedId === now.selectedId;
+      drawn.disk = now;
+      if (kept && last.items.length === items.length && last.items.every((d, i) => d === items[i])) return;
       const join = layer.selectAll('g.tau-disk-item').data(items, d => d.id);
       join.exit().remove();
       const enter = join.enter().append('g').attr('class', 'tau-disk-item tau-node').attr('data-node-id', d => d.id).attr('data-level', 'mathlib')
@@ -879,7 +892,7 @@
       enter.selectAll('.tau-disk-halo, .tau-disk-glow').attr('stroke', d => DISK_STAR[d.theorem ? 'theorem' : 'definition'].glow);
       enter.select('.tau-disk-core').attr('stroke', d => DISK_STAR[d.theorem ? 'theorem' : 'definition'].core);
       this.bindInteractions(enter);
-      this.paintDiskItems(enter.merge(join), k, active);
+      this.paintDiskItems(kept ? enter : enter.merge(join), k, active);
     }
 
     // A disk item's star: its size follows the zoom and the highlight, its ring the highlight and the selection.
@@ -887,10 +900,16 @@
       const grow = this.universe.disk ? Math.max(1, Math.min(2.2, Math.sqrt(k / this.diskTransform().k))) : 1;
       // A glow that fades: a brighter ring close round the core and a very faint one beyond, as flat strokes.
       const core = d => (d.tier === 1 ? 2 + .1 * Math.max(0, Math.min(7, d.importance)) : 1.3) * grow * (d.id === active ? 1.25 : 1);
-      all.select('.tau-disk-core').attr('stroke-width', core).attr('stroke-opacity', d => d.tier === 1 ? 1 : .8);
-      all.select('.tau-disk-glow').attr('stroke-width', d => core(d) * 2).attr('stroke-opacity', d => d.tier === 1 ? .3 : .18);
-      all.select('.tau-disk-halo').attr('stroke-width', d => core(d) * 3.4).attr('stroke-opacity', d => d.tier === 1 ? .09 : 0);
-      all.select('.tau-disk-ring').attr('r', d => (core(d) * 1.6 + 3) / k).attr('opacity', d => d.id === active || d.id === this.selectedId ? 1 : 0);
+      // Item by item, child by child (hit, halo, glow, core, ring), each element's writes in the order they always had;
+      // a value is written only where it differs from the element's (writeAttr), so a new item gets them all.
+      const selectedId = this.selectedId;
+      all.each(function (d) {
+        const [, halo, glow, star, ring] = this.children, landmark = d.tier === 1, width = core(d);
+        writeAttr(star, 'stroke-width', width); writeAttr(star, 'stroke-opacity', landmark ? 1 : .8);
+        writeAttr(glow, 'stroke-width', width * 2); writeAttr(glow, 'stroke-opacity', landmark ? .3 : .18);
+        writeAttr(halo, 'stroke-width', width * 3.4); writeAttr(halo, 'stroke-opacity', landmark ? .09 : 0);
+        writeAttr(ring, 'r', (width * 1.6 + 3) / k); writeAttr(ring, 'opacity', d.id === active || d.id === selectedId ? 1 : 0);
+      });
     }
 
     dustPath(points, radius) {
@@ -1114,6 +1133,7 @@
       // What this drew is what render() would draw now, so the records of what was drawn (render) now describe this state.
       const drawn = this.drawn || {};
       [drawn.roadmaps, drawn.stars].forEach(record => { if (record) { record.hoveredId = hovered; record.active = active; } });
+      if (drawn.disk) drawn.disk.active = active;
       if ('routes' in drawn) drawn.routes = activeNode;
       if ('galaxies' in drawn) drawn.galaxies = active;
       this.painted = this.paintedState(active);

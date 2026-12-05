@@ -239,8 +239,9 @@ const graph=new TauGraph($('graph'),{
   state=next;lastCameraTarget=focus.level==='all'&&!graph.atOverview()?'free':JSON.stringify(viewTarget());try{history.replaceState(null,'',routeHash(state));}catch{}
   document.body.classList.toggle('is-system-view',!!state.layer);renderBreadcrumbs();renderContext();renderCatalogue();renderStats();
  },
+ // Only the areas layout is laid out for the chart's shape (universe.js); the others are the same at any size and are not rebuilt.
  // Inside the open Mathlib disk the reader keeps their place when a panel opens beside the chart.
- onAspectChange:before=>{if(universe){buildUniverse(true);if(graph.diskState==='open'&&before)graph.keepCentreFrom(before);else graph.zoomToView(viewTarget(),false);}}
+ onAspectChange:before=>{if(universe){if(LAYOUT==='areas')buildUniverse(true);else graph.scheduleRender();if(graph.diskState==='open'&&before)graph.keepCentreFrom(before);else graph.zoomToView(viewTarget(),false);}}
 });
 function viewTarget(){
  if(state.view==='roadmap'&&state.layer)return {layer:state.layer};

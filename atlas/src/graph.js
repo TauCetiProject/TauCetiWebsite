@@ -868,17 +868,20 @@
 
     // Each item a star that keeps its size on screen, growing a little as the camera closes in (DISK_STAR): a landmark
     // brighter the more important it is, a header's item faint. A wide clear stroke round it takes a finger's tap.
-    // An item's star depends on its data (fixed), on the scale and the disk's framing scale (grow, the ring's radius) and
-    // on what is highlighted and selected. What the last frame drew the items for is kept (drawn.disk, which paintHighlight
-    // keeps up to date and drawDisk empties): the same items for the same scales and highlight (the camera still) are not
-    // touched; other items for the same (a pan) are joined, and only the new ones written; anything else, as before, every
-    // item, where its value differs (paintDiskItems).
+    // An item's star depends on its data (fixed), on how much it has grown (diskGrow: the scale against the disk's
+    // framing scale, held at 1 below it and at 2.2 from about 4.84 times it), the ring's radius also on the scale, and
+    // both on what is highlighted and selected. What the last frame drew the items for is kept (drawn.disk, which
+    // paintHighlight keeps up to date and drawDisk empties): the same items for the same scale and highlight (the camera
+    // still) are not touched; other items for the same (a pan) are joined, and only the new ones written; a new scale at
+    // which the stars have not grown (a zoom where the growth is held) writes only the rings' radius; anything else every
+    // item's size and ring, where its value differs (paintDiskItems).
     renderDiskItems(items, k, active) {
       const layer = this.diskGroup ? this.diskGroup.select('g.tau-disk-items') : null;
       if (!layer) return;
-      const drawn = this.drawn || (this.drawn = {}), last = drawn.disk, diskK = this.universe.disk ? this.diskTransform().k : null;
-      const now = { items, k, diskK, active, selectedId: this.selectedId, layer: layer.node() };
-      const kept = !!last && last.layer === now.layer && last.k === k && last.diskK === diskK && last.active === active && last.selectedId === now.selectedId;
+      const drawn = this.drawn || (this.drawn = {}), last = drawn.disk, diskK = this.universe.disk ? this.diskTransform().k : null, grow = this.diskGrow(k);
+      const now = { items, k, diskK, grow, active, selectedId: this.selectedId, layer: layer.node() };
+      const same = !!last && last.layer === now.layer && last.diskK === diskK && last.active === active && last.selectedId === now.selectedId;
+      const kept = same && last.k === k, grown = !same || last.grow !== grow;
       drawn.disk = now;
       if (kept && last.items.length === items.length && last.items.every((d, i) => d === items[i])) return;
       const join = layer.selectAll('g.tau-disk-item').data(items, d => d.id);
@@ -892,12 +895,21 @@
       enter.selectAll('.tau-disk-halo, .tau-disk-glow').attr('stroke', d => DISK_STAR[d.theorem ? 'theorem' : 'definition'].glow);
       enter.select('.tau-disk-core').attr('stroke', d => DISK_STAR[d.theorem ? 'theorem' : 'definition'].core);
       this.bindInteractions(enter);
-      this.paintDiskItems(kept ? enter : enter.merge(join), k, active);
+      this.paintDiskItems(enter, k, active, 'new');
+      if (!kept) this.paintDiskItems(join, k, active, grown ? 'size' : 'ring');
     }
 
-    // A disk item's star: its size follows the zoom and the highlight, its ring the highlight and the selection.
-    paintDiskItems(all, k, active) {
-      const grow = this.universe.disk ? Math.max(1, Math.min(2.2, Math.sqrt(k / this.diskTransform().k))) : 1;
+    // How much the disk's stars have grown at scale k: from 1 at the disk's framing scale to 2.2.
+    diskGrow(k) {
+      return this.universe.disk ? Math.max(1, Math.min(2.2, Math.sqrt(k / this.diskTransform().k))) : 1;
+    }
+
+    // A disk item's star: its size follows the zoom and the highlight, its ring the highlight and the selection. What is
+    // written: 'new' (an item just made) everything, the opacities too, which follow only the item's tier; 'size' (by
+    // default) the widths, the ring's radius and whether it shows; 'ring' the ring's radius only (the stars have not
+    // grown and the highlight and selection are the same).
+    paintDiskItems(all, k, active, part) {
+      const grow = this.diskGrow(k), fresh = part === 'new', size = part !== 'ring';
       // A glow that fades: a brighter ring close round the core and a very faint one beyond, as flat strokes.
       const core = d => (d.tier === 1 ? 2 + .1 * Math.max(0, Math.min(7, d.importance)) : 1.3) * grow * (d.id === active ? 1.25 : 1);
       // Item by item, child by child (hit, halo, glow, core, ring), each element's writes in the order they always had;
@@ -905,10 +917,12 @@
       const selectedId = this.selectedId;
       all.each(function (d) {
         const [, halo, glow, star, ring] = this.children, landmark = d.tier === 1, width = core(d);
-        writeAttr(star, 'stroke-width', width); writeAttr(star, 'stroke-opacity', landmark ? 1 : .8);
-        writeAttr(glow, 'stroke-width', width * 2); writeAttr(glow, 'stroke-opacity', landmark ? .3 : .18);
-        writeAttr(halo, 'stroke-width', width * 3.4); writeAttr(halo, 'stroke-opacity', landmark ? .09 : 0);
-        writeAttr(ring, 'r', (width * 1.6 + 3) / k); writeAttr(ring, 'opacity', d.id === active || d.id === selectedId ? 1 : 0);
+        if (size) {
+          writeAttr(star, 'stroke-width', width); if (fresh) writeAttr(star, 'stroke-opacity', landmark ? 1 : .8);
+          writeAttr(glow, 'stroke-width', width * 2); if (fresh) writeAttr(glow, 'stroke-opacity', landmark ? .3 : .18);
+          writeAttr(halo, 'stroke-width', width * 3.4); if (fresh) writeAttr(halo, 'stroke-opacity', landmark ? .09 : 0);
+        }
+        writeAttr(ring, 'r', (width * 1.6 + 3) / k); if (size) writeAttr(ring, 'opacity', d.id === active || d.id === selectedId ? 1 : 0);
       });
     }
 

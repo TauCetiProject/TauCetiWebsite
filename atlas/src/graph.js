@@ -1494,17 +1494,25 @@
       enter.filter(d => d.kind === 'galaxy').on('click', d => { d3.event.stopPropagation(); if (Date.now() < graph.suppressClicksUntil) return; graph.options.onSelect?.(graph.universe.byId.get(d.nodeId)); })
         .on('mouseenter', d => { if (!graph.isCoarse && !graph.pointerResting(d3.event)) { graph.hoveredId = d.nodeId; graph.scheduleHighlight(); } }).on('mouseleave', () => { if (!graph.isCoarse) { graph.hoveredId = null; graph.scheduleHighlight(); } });
       const all = enter.merge(join);
-      all.classed('is-active', d => d.active).classed('is-field', d => !!d.field).classed('is-landmark', d => !!d.landmark).attr('transform', d => `translate(${d.x},${d.y}) scale(${1 / k})`);
-      const cache = this.widthCache; let measured = false;
-      all.select('text').attr('text-anchor', d => d.anchor).attr('font-size', d => d.font).each(function (d) {
+      const cache = this.widthCache, key = (d, line, index) => d.font + (d.kind === 'card' && index === 0 ? 'u' : 'n') + '|' + line;
+      // A name is written only when what it shows differs from what was last written to it (or a line of it is still to
+      // be measured): placing the names again after a hover leaves most of them where they were.
+      const look = d => [d.kind, d.active, !!d.field, !!d.landmark, `translate(${d.x},${d.y}) scale(${1 / k})`, d.anchor, d.font, d.above, d.box.w, d.box.h, ...d.lines].join('\u0001');
+      const changed = all.filter(function (d) {
+        const now = look(d);
+        if (this.__tauLabel === now && d.lines.every((line, index) => cache.has(key(d, line, index)))) return false;
+        this.__tauLabel = now; return true;
+      });
+      changed.classed('is-active', d => d.active).classed('is-field', d => !!d.field).classed('is-landmark', d => !!d.landmark).attr('transform', d => `translate(${d.x},${d.y}) scale(${1 / k})`);
+      let measured = false;
+      changed.select('text').attr('text-anchor', d => d.anchor).attr('font-size', d => d.font).each(function (d) {
         const text = d3.select(this); text.selectAll('tspan').remove();
         d.lines.forEach((line, index) => {
           const span = text.append('tspan').attr('x', 0).attr('y', d.above ? -(d.lines.length - 1 - index) * (d.font + 3) : index * (d.font + 3)).text(line);
-          const key = d.font + (d.kind === 'card' && index === 0 ? 'u' : 'n') + '|' + line;
-          if (!cache.has(key)) { try { cache.set(key, span.node().getComputedTextLength()); measured = true; } catch (_) { /* detached */ } }
+          if (!cache.has(key(d, line, index))) { try { cache.set(key(d, line, index), span.node().getComputedTextLength()); measured = true; } catch (_) { /* detached */ } }
         });
       });
-      all.select('rect').attr('x', d => d.anchor === 'middle' ? -d.box.w / 2 : d.anchor === 'end' ? -d.box.w : 0).attr('y', d => d.above ? -d.box.h + 3 : -d.font).attr('width', d => d.box.w).attr('height', d => d.box.h)
+      changed.select('rect').attr('x', d => d.anchor === 'middle' ? -d.box.w / 2 : d.anchor === 'end' ? -d.box.w : 0).attr('y', d => d.above ? -d.box.h + 3 : -d.font).attr('width', d => d.box.w).attr('height', d => d.box.h)
         .style('pointer-events', d => d.kind === 'galaxy' || d.kind === 'field' ? 'all' : 'none');
       if (measured) { this.labelsDue = true; this.queueFrame(); }
     }

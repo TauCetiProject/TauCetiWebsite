@@ -40,6 +40,23 @@ NAMES = """() => { const g = TauExplorer.graph, t = g.transform, k = t.k;
   const on = (b, s) => Math.hypot(Math.max(b.x, Math.min(s.x, b.x + b.w)) - s.x, Math.max(b.y, Math.min(s.y, b.y + b.h)) - s.y) < s.r - 1;
   return { named: names.length, overLandmark: names.filter(l => dots.some(s => s.tier === 1 && s.id !== l.nodeId && on(l.box, s))).length,
            overHeader: names.filter(l => dots.some(s => s.tier !== 1 && on(l.box, s))).length }; }"""
+# Of the given empty sectors, the first named faintly, in capitals with its identifier, as drawn; or null.
+EMPTY_NAMED = """(sectors => { const names = [...document.querySelectorAll('.tau-label-emptysector')].map(l => l.textContent);
+  const s = sectors.find(s => s.code && names.some(n => n.includes((s.short || s.label).toUpperCase()) && n.includes(s.code)));
+  return s ? s.id : null; })"""
+# The universe rebuilt without one sector's roadmaps (the widest sectors that hold only roadmaps first, up to three):
+# the first that the page then reports empty and names; or null.
+EMPTIED = """async () => { const ex = TauExplorer, data = ex.data, all = data.roadmaps, ids = new Set(all.map(r => r.id));
+  const settle = ms => new Promise(done => setTimeout(done, ms)), width = g => ((g.sector[1] - g.sector[0]) % 360 + 360) % 360;
+  const wide = ex.getUniverse().galaxies.filter(g => Array.isArray(g.sector) && g.code && g.constellationIds.length && g.constellationIds.every(id => ids.has(id)))
+    .sort((a, b) => width(b) - width(a) || (a.id < b.id ? -1 : 1)).slice(0, 3);
+  for (const sector of wide) {
+    data.roadmaps = all.filter(r => r.group !== sector.id);
+    ex.navigate({ unmapped: false }); await settle(300); ex.navigate({ unmapped: true }); await settle(1200);
+    const empty = ex.getUniverse().emptySectors.filter(s => s.id === sector.id);
+    if (empty.length && ex.graph.atOverview() && """ + EMPTY_NAMED + """(empty)) return sector.id;
+  }
+  return null; }"""
 FRAMED = """() => { const g = TauExplorer.graph, d = g.universe.disk, reserve = g.width < 600 ? 56 : g.height < 400 ? 24 : 0;
   return 2 * d.outer * g.transform.k >= .7 * Math.min(g.width, g.height - reserve); }"""
 
@@ -62,9 +79,24 @@ with sync_playwright() as p:
         record(scope + ': at rest the disk is closed and the sun offers to open it', rest['state'] == 'closed' and rest['display'] == 'none'
                and rest['items'] == 0 and rest['label'] == 'Open the Mathlib disk' and rest['atOverview'])
         if scope == 'Desktop':
-            record('At rest, a sector with no roadmaps yet is named faintly with its identifier', page.evaluate("""() => {
-              const names = [...document.querySelectorAll('.tau-label-emptysector')].map(l => l.textContent);
-              return TauExplorer.getUniverse().emptySectors.length > 0 && names.some(n => n.includes('RINGS AND ALGEBRAS') && n.includes('math.RA')); }"""))
+            # Which sectors have no roadmaps yet moves with the data (math.RA had none until 2026-12): the page says
+            # which, and one of them is named. Only when none is empty does the check empty one on a second page, as
+            # the data would: it drops the roadmaps of the widest sectors that hold only roadmaps, one at a time,
+            # until one is named (a sector a degree or two wide has no room for a name, and need not have one).
+            empty = page.evaluate("TauExplorer.getUniverse().emptySectors.map(s => s.id)")
+            if empty:
+                named = page.evaluate(EMPTY_NAMED + "(TauExplorer.getUniverse().emptySectors)")
+                print('Empty sectors at rest:', ', '.join(empty) + '; named:', named or 'none', flush=True)
+            else:
+                emptied = context.new_page()
+                emptied.on('pageerror', lambda error: errors.append('emptied: ' + str(error)))
+                emptied.goto(url)
+                emptied.wait_for_function('window.TauExplorer')
+                settle(emptied, 1200)
+                named = emptied.evaluate(EMPTIED)
+                emptied.close()
+                print('No sector is empty at rest; emptied on a second page:', named or 'none that was named', flush=True)
+            record('At rest, a sector with no roadmaps yet is named faintly with its identifier', bool(named))
         record(scope + ': each sector\'s tint reaches the lines either side of it, with no empty strip along them', page.evaluate("""() => {
           const u = TauExplorer.getUniverse(), rules = u.guides.rules.map(r => r.angle), near = a => rules.some(r => Math.abs(Math.atan2(Math.sin(a - r), Math.cos(a - r))) < 1e-6);
           return u.galaxies.every(g => near(g.b0) && near(g.b1)); }"""))

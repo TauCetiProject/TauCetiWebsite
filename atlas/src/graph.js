@@ -375,6 +375,8 @@
       this.selectedId = universe.byId.has(settings.selectedId) ? settings.selectedId : null;
       this.showReferences = !!settings.showReferences;
       this.edgeIndex = this.indexEdges(universe);
+      // Every layer is drawn afresh: nothing the frames before drew is kept (render).
+      this.drawn = {};
       this.layers.field.selectAll('*').remove(); this.layers.core.selectAll('*').remove(); this.layers.galaxy.selectAll('*').remove(); this.layers.route.selectAll('*').remove();
       this.layers.constellation.selectAll('*').remove(); this.layers.figure.selectAll('*').remove(); this.layers.link.selectAll('*').remove();
       this.layers.star.selectAll('*').remove(); this.layers.planet.selectAll('*').remove(); this.layers.artefact.selectAll('*').remove(); this.layers.label.selectAll('*').remove();
@@ -462,6 +464,7 @@
 
     positionLive() {
       const k = this.transform.k, grow = this.liveGrow(k);
+      (this.drawn || (this.drawn = {})).live = k;
       this.layers.live.selectAll('g.tau-live').attr('transform', d => `translate(${d.x},${d.y}) scale(${grow / k})`);
     }
 
@@ -643,6 +646,7 @@
         if (value && typeof value === 'object') { node.progress = value.progress; node.progressLabel = value.progressLabel; if ('unlocked' in value) node.unlocked = value.unlocked; } else node.progress = value;
       });
       this.layers.constellation.selectAll('*').remove(); this.layers.star.selectAll('*').remove(); this.layers.artefact.selectAll('*').remove();
+      if (this.drawn) this.drawn.roadmaps = null;
       this.paintDust();
       this.scheduleRender();
       return this;
@@ -963,8 +967,11 @@
       if (!this.universe || this.destroyed) return;
       const k = this.transform.k, universe = this.universe;
       this.labelsDue = false;
+      // What the frames before drew, layer by layer (this.drawn): a layer whose inputs are what they were is not written
+      // again. Emptied when the layers are drawn afresh (setUniverse) and, for the marks, when they are removed (setProgress).
+      const drawn = this.drawn || (this.drawn = {});
       // The distance rings' names keep one size on screen.
-      this.layers.field.selectAll('text.tau-ring-label').attr('font-size', 10 / k);
+      if (drawn.ringFont !== k) { drawn.ringFont = k; this.layers.field.selectAll('text.tau-ring-label').attr('font-size', 10 / k); }
       const active = this.activeId();
       const activeNode = universe.byId.get(active) || null;
       const scene = this.collectScene(active);
@@ -976,9 +983,10 @@
       this.renderArtefacts(scene.artefacts, k, active);
       this.renderLabels(scene.labels, k);
       this.renderLinks(activeNode, k);
-      this.paintRoutes(activeNode);
+      // The routes and the areas' rings follow only the object highlighted (paintHighlight keeps them up to date too).
+      if (!('routes' in drawn) || drawn.routes !== activeNode) { drawn.routes = activeNode; this.paintRoutes(activeNode); }
       const galaxySelection = this.layers.galaxy.selectAll('g.tau-galaxy');
-      this.paintGalaxies(galaxySelection, active, activeNode);
+      if (!('galaxies' in drawn) || drawn.galaxies !== active) { drawn.galaxies = active; this.paintGalaxies(galaxySelection, active, activeNode); }
       // Coarse dust is for the far view only; it is gone before a galaxy fills
       // the chart, while the fine dust takes over as a faint background.
       // Each galaxy keeps its coarse dust, which carries its progress colours,
@@ -995,10 +1003,17 @@
       // The fine dust rises before the coarse has faded, so a galaxy never dims in the hand-over.
       const nearFade = g => g.sector ? .34 * Math.max(0, Math.min(1, (radius - 2.5) / 2)) * Math.max(0, Math.min(1, (60 - radius) / 20))
         : .6 * Math.max(0, Math.min(1, (size(g) - .3) / .5)) * Math.max(0, Math.min(1, (9 - k) / 4));
-      galaxySelection.select('.tau-dust-far').attr('opacity', farFade).attr('display', g => farFade(g) > 0 ? null : 'none')
-        .selectAll('.tau-dust-speck').attr('stroke-width', function () { return [1.2, 1.6, 2][Number(this.getAttribute('data-class'))] * grain; });
-      galaxySelection.select('.tau-dust-near').attr('opacity', nearFade).attr('display', g => nearFade(g) > 0 ? null : 'none')
-        .selectAll('.tau-dust-speck').attr('stroke-width', .9);
+      // The fades follow the scale and the chart's size; the specks' widths only the grain (the fine dust's never change).
+      if (drawn.dustK !== k || drawn.dustShorter !== shorter) {
+        drawn.dustK = k; drawn.dustShorter = shorter;
+        galaxySelection.select('.tau-dust-far').attr('opacity', farFade).attr('display', g => farFade(g) > 0 ? null : 'none');
+        galaxySelection.select('.tau-dust-near').attr('opacity', nearFade).attr('display', g => nearFade(g) > 0 ? null : 'none');
+      }
+      if (drawn.grain !== grain) {
+        drawn.grain = grain;
+        galaxySelection.select('.tau-dust-far').selectAll('.tau-dust-speck').attr('stroke-width', function () { return [1.2, 1.6, 2][Number(this.getAttribute('data-class'))] * grain; });
+      }
+      if (!drawn.nearSpecks) { drawn.nearSpecks = true; galaxySelection.select('.tau-dust-near').selectAll('.tau-dust-speck').attr('stroke-width', .9); }
       // The landed pull requests' clouds are dense from far away: half as bright there, so the progress colours
       // still show through, and at full strength once the roadmaps can be told apart. Closer in their stars grow, up
       // to four and a half times, so that a roadmap's cloud stays in view round it as its stars draw apart.
@@ -1008,7 +1023,8 @@
         this.landedGrow = grow;
         this.layers.landed.selectAll('path').attr('stroke-width', function () { return Number(this.getAttribute('data-width')) * grow; });
       }
-      this.positionLive();
+      // The open pull requests' stars follow the scale only (drawLive places them again when they change).
+      if (drawn.live !== k) this.positionLive();
       this.painted = this.paintedState(active);
     }
 
@@ -1070,6 +1086,11 @@
         areas.forEach(id => { const g = this.galaxyNodes && this.galaxyNodes.get(id); if (g) galaxies.push(g); });
         this.paintGalaxies(d3.selectAll(galaxies), active, activeNode);
       }
+      // What this drew is what render() would draw now, so the records of what was drawn (render) now describe this state.
+      const drawn = this.drawn || {};
+      if (drawn.roadmaps) { drawn.roadmaps.hoveredId = hovered; drawn.roadmaps.active = active; }
+      if ('routes' in drawn) drawn.routes = activeNode;
+      if ('galaxies' in drawn) drawn.galaxies = active;
       this.painted = this.paintedState(active);
     }
 
@@ -1259,6 +1280,15 @@
 
     renderConstellations(items, k, active) {
       const graph = this;
+      // A roadmap's mark depends on its data (fixed while it is drawn: setProgress removes the marks), on the scale, and on
+      // what is selected, hovered and highlighted. What the last frame drew them for is kept (paintHighlight keeps the
+      // highlight up to date): a mark already drawn is written again only for what changed since, and when the same
+      // roadmaps are drawn for the same scale and highlight (a pan), nothing is written.
+      const drawn = this.drawn || (this.drawn = {}), last = drawn.roadmaps;
+      const now = { items, k, coarse: this.isCoarse, selectedId: this.selectedId, hoveredId: this.hoveredId, active };
+      const scaled = !last || last.k !== k || last.coarse !== now.coarse, lit = !last || last.selectedId !== now.selectedId || last.hoveredId !== now.hoveredId || last.active !== active;
+      drawn.roadmaps = now;
+      if (!scaled && !lit && last.items.length === items.length && last.items.every((d, i) => d === items[i])) return;
       const join = this.layers.constellation.selectAll('g.tau-constellation').data(items, d => d.id);
       join.exit().remove();
       const enter = join.enter().append('g').attr('class', d => 'tau-node tau-constellation' + (d.unmapped ? ' tau-unmapped-node' : '')).attr('data-node-id', d => d.id).attr('data-level', 'constellation')
@@ -1269,23 +1299,28 @@
       enter.append('circle').attr('class', 'tau-ring tau-select-ring').attr('fill', 'none').attr('stroke', ACCENT).attr('vector-effect', 'non-scaling-stroke').attr('stroke-width', 1.4);
       enter.append('title').text(d => normalizeText(d.label) + (progressDescription(d) ? '\n' + progressDescription(d) : '') + '\nClick to open');
       this.bindInteractions(enter);
-      const all = enter.merge(join);
-      all.classed('is-selected', d => d.id === this.selectedId).classed('is-hovered', d => d.id === this.hoveredId).attr('data-progress', d => progressValue(d.progress)).attr('data-resolved', d => String(!!d.resolved));
+      // Each write goes to the new marks, and to every mark only when what it depends on changed: the data alone (new
+      // marks only), the scale (scaled), the highlight (lit), or both. The writes keep render's order.
+      const all = enter.merge(join), byScale = scaled ? all : enter, byLight = lit ? all : enter, byEither = scaled || lit ? all : enter;
+      byLight.classed('is-selected', d => d.id === this.selectedId).classed('is-hovered', d => d.id === this.hoveredId);
+      enter.attr('data-progress', d => progressValue(d.progress));
+      byScale.attr('data-resolved', d => String(!!d.resolved));
       // A target never reaches past the midpoint to its nearest neighbour, so
       // a tap lands on the object under the finger and nothing else.
-      all.select('.tau-hit').attr('r', d => Math.min(d.resolved ? d.r * 1.08 : Math.max(d.r, (graph.isCoarse ? 14 : 11) / k), Math.max(d.r * .6, (d.spacing || d.r * 4) * .48)));
-      all.select('.tau-constellation-disc').attr('r', d => d.r * 1.12);
-      this.paintConstellationHighlight(all, k, active, true);
-      all.select('.tau-beacon').attr('r', d => d.resolved ? 0 : d.unmapped ? Math.max(2.4 / k, Math.min(d.r, 3 / k)) : Math.max(2.4 / k, Math.min(d.r * .9, (2.4 + Math.min(2.4, d.r * k * .1)) / k)))
-        .attr('fill', d => !d.unmapped && hasProgress(d) ? accentOf(d) : BACKGROUND).attr('stroke', d => d.unmapped ? '#8a99a8' : hasProgress(d) ? accentOf(d) : NO_PROGRESS)
-        .attr('stroke-width', d => (d.unmapped ? 1 : 1.1) / k).attr('stroke-dasharray', d => d.unmapped ? `${2 / k} ${2 / k}` : null).attr('opacity', d => d.resolved ? 0 : 1);
-      this.paintConstellationHighlight(all, k, active, false);
-      // Constellation figures: the faint shape that makes a roadmap a constellation.
+      byScale.select('.tau-hit').attr('r', d => Math.min(d.resolved ? d.r * 1.08 : Math.max(d.r, (graph.isCoarse ? 14 : 11) / k), Math.max(d.r * .6, (d.spacing || d.r * 4) * .48)));
+      enter.select('.tau-constellation-disc').attr('r', d => d.r * 1.12);
+      this.paintConstellationHighlight(byEither, k, active, true);
+      const beacon = byScale.select('.tau-beacon').attr('r', d => d.resolved ? 0 : d.unmapped ? Math.max(2.4 / k, Math.min(d.r, 3 / k)) : Math.max(2.4 / k, Math.min(d.r * .9, (2.4 + Math.min(2.4, d.r * k * .1)) / k)));
+      enter.select('.tau-beacon').attr('fill', d => !d.unmapped && hasProgress(d) ? accentOf(d) : BACKGROUND).attr('stroke', d => d.unmapped ? '#8a99a8' : hasProgress(d) ? accentOf(d) : NO_PROGRESS);
+      beacon.attr('stroke-width', d => (d.unmapped ? 1 : 1.1) / k).attr('stroke-dasharray', d => d.unmapped ? `${2 / k} ${2 / k}` : null).attr('opacity', d => d.resolved ? 0 : 1);
+      this.paintConstellationHighlight(byEither, k, active, false);
+      // Constellation figures: the faint shape that makes a roadmap a constellation. A figure's line is fixed while it is
+      // drawn (its roadmap's stars do not move), so only new ones are written.
       const figures = [];
       items.filter(d => d.resolved).forEach(d => d.figure.forEach((segment, index) => figures.push({ id: d.id + '#' + index, ...segment, constellation: d })));
       const figureJoin = this.layers.figure.selectAll('path.tau-figure').data(figures, d => d.id);
       figureJoin.exit().remove();
-      figureJoin.enter().append('path').attr('class', 'tau-figure').attr('vector-effect', 'non-scaling-stroke').merge(figureJoin)
+      figureJoin.enter().append('path').attr('class', 'tau-figure').attr('vector-effect', 'non-scaling-stroke')
         .attr('d', d => { const a = this.universe.byId.get(d.source), b = this.universe.byId.get(d.target); return `M${a.x},${a.y}L${b.x},${b.y}`; })
         .attr('stroke-width', d => d.real ? .8 : .6).attr('opacity', d => d.real ? .32 : .14);
     }

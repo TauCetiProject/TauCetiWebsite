@@ -1471,8 +1471,30 @@
       // they crowd, near the rim, the landmarks were left unnamed (the user, 2026-10-28: the class number formula).
       if (this.diskState === 'open') (this.visible && this.visible.disk || []).forEach(d => solids.push({ owner: d.id, disk: true, tier: d.tier, x: d.x * k + t.x, y: d.y * k + t.y, r: d.tier === 1 ? 4 : 3 }));
       const overlays = this.overlayBoxes();
-      const onSolid = (box, own, label) => solids.some(s => s.owner !== own && !(s.disk && (label.kind === 'core' || label.kind === 'disksector' || label.chosen || (label.landmark && s.tier !== 1))) && Math.hypot(Math.max(box.x, Math.min(s.x, box.x + box.w)) - s.x, Math.max(box.y, Math.min(s.y, box.y + box.h)) - s.y) < s.r - 1)
-        || overlays.some(o => Math.min(box.x + box.w, o.x + o.w) - Math.max(box.x, o.x) > 0 && Math.min(box.y + box.h, o.y + o.h) - Math.max(box.y, o.y) > 0);
+      // A name's box meets a solid only where the solid's square round it meets the box. The solids are filed by the cells
+      // of a screen grid that their squares cover, and a box is tested against the solids filed in its own cells, with the
+      // same test: the same answers as testing every solid. Only boxes wholly on the chart are tested (onScreen comes first
+      // in collides' caller), so a solid is filed only in cells of the chart; one whose square misses the chart, or that
+      // is not a number, is in none.
+      const CELL = 48, columns = Math.max(1, Math.ceil(this.width / CELL)), rows = Math.max(1, Math.ceil(this.height / CELL));
+      const cells = new Array(columns * rows), cellsOf = (x0, x1, y0, y1, visit) => {
+        const c0 = Math.max(0, Math.floor(x0 / CELL)), c1 = Math.min(columns - 1, Math.floor(x1 / CELL)), r0 = Math.max(0, Math.floor(y0 / CELL)), r1 = Math.min(rows - 1, Math.floor(y1 / CELL));
+        for (let row = r0; row <= r1; row++) for (let column = c0; column <= c1; column++) visit(row * columns + column);
+      };
+      solids.forEach((s, index) => cellsOf(s.x - s.r, s.x + s.r, s.y - s.r, s.y + s.r, cell => { (cells[cell] || (cells[cell] = [])).push(index); }));
+      const seen = new Uint32Array(solids.length);
+      let stamp = 0;
+      const hitsSolid = (box, own, label, s) => s.owner !== own && !(s.disk && (label.kind === 'core' || label.kind === 'disksector' || label.chosen || (label.landmark && s.tier !== 1))) && Math.hypot(Math.max(box.x, Math.min(s.x, box.x + box.w)) - s.x, Math.max(box.y, Math.min(s.y, box.y + box.h)) - s.y) < s.r - 1;
+      const onSolid = (box, own, label) => {
+        let hit = false;
+        stamp++;
+        cellsOf(box.x, box.x + box.w, box.y, box.y + box.h, cell => {
+          const list = cells[cell];
+          if (hit || !list) return;
+          for (let i = 0; i < list.length && !hit; i++) { const index = list[i]; if (seen[index] === stamp) continue; seen[index] = stamp; hit = hitsSolid(box, own, label, solids[index]); }
+        });
+        return hit || overlays.some(o => Math.min(box.x + box.w, o.x + o.w) - Math.max(box.x, o.x) > 0 && Math.min(box.y + box.h, o.y + o.h) - Math.max(box.y, o.y) > 0);
+      };
       const collides = (box, label) => placed.some(other => Math.min(box.x + box.w, other.x + other.w) - Math.max(box.x, other.x) > -2 && Math.min(box.y + box.h, other.y + other.h) - Math.max(box.y, other.y) > -1)
         || (label.kind === 'galaxy' && onDisc(box, label.nodeId)) || (label.kind === 'field' && onDisc(box, label.members)) || onSolid(box, label.ownerId || label.nodeId, label);
       const byId = new Map(labels.map(label => [label.id, label]));
@@ -1532,11 +1554,17 @@
       const cache = this.widthCache, key = (d, line, index) => d.font + (d.kind === 'card' && index === 0 ? 'u' : 'n') + '|' + line;
       // A name is written only when what it shows differs from what was last written to it (or a line of it is still to
       // be measured): placing the names again after a hover leaves most of them where they were.
-      const look = d => [d.kind, d.active, !!d.field, !!d.landmark, `translate(${d.x},${d.y}) scale(${1 / k})`, d.anchor, d.font, d.above, d.box.w, d.box.h, ...d.lines].join('\u0001');
+      // Where it is (its transform) is kept apart from what it shows: a name that only moved, as every name does while the
+      // camera zooms, gets its transform and nothing else.
+      const place = d => `translate(${d.x},${d.y}) scale(${1 / k})`;
+      const look = d => [d.kind, d.active, !!d.field, !!d.landmark, d.anchor, d.font, d.above, d.box.w, d.box.h, ...d.lines].join('\u0001');
       const changed = all.filter(function (d) {
-        const now = look(d);
-        if (this.__tauLabel === now && d.lines.every((line, index) => cache.has(key(d, line, index)))) return false;
-        this.__tauLabel = now; return true;
+        const now = look(d), at = place(d);
+        if (this.__tauLabel === now && d.lines.every((line, index) => cache.has(key(d, line, index)))) {
+          if (this.__tauPlace !== at) { this.__tauPlace = at; this.setAttribute('transform', at); }
+          return false;
+        }
+        this.__tauLabel = now; this.__tauPlace = at; return true;
       });
       changed.classed('is-active', d => d.active).classed('is-field', d => !!d.field).classed('is-landmark', d => !!d.landmark).attr('transform', d => `translate(${d.x},${d.y}) scale(${1 / k})`);
       let measured = false;

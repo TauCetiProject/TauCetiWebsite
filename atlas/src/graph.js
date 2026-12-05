@@ -890,13 +890,13 @@
         .attr('tabindex', 0).attr('role', 'button').attr('aria-label', d => normalizeText(d.title) + (d.theorem ? '. Mathlib theorem' : '. Mathlib definition'));
       ['tau-disk-hit', 'tau-disk-halo', 'tau-disk-glow', 'tau-disk-core'].forEach(name => enter.append('path').attr('class', name).attr('vector-effect', 'non-scaling-stroke')
         .attr('d', d => `M${d.x.toFixed(2)},${d.y.toFixed(2)}h0`));
-      enter.append('circle').attr('class', 'tau-disk-ring').attr('cx', d => d.x).attr('cy', d => d.y).attr('stroke', ACCENT).attr('vector-effect', 'non-scaling-stroke').attr('stroke-width', 1.5);
       enter.select('.tau-disk-hit').attr('stroke-width', 14);
       enter.selectAll('.tau-disk-halo, .tau-disk-glow').attr('stroke', d => DISK_STAR[d.theorem ? 'theorem' : 'definition'].glow);
       enter.select('.tau-disk-core').attr('stroke', d => DISK_STAR[d.theorem ? 'theorem' : 'definition'].core);
       this.bindInteractions(enter);
       this.paintDiskItems(enter, k, active, 'new');
-      if (!kept) this.paintDiskItems(join, k, active, grown ? 'size' : 'ring');
+      // Where only the scale changed, only the rings there are (the item highlighted, the one selected) change.
+      if (!kept) this.paintDiskItems(grown ? join : join.filter(function () { return this.children.length > 4; }), k, active, grown ? 'size' : 'ring');
     }
 
     // How much the disk's stars have grown at scale k: from 1 at the disk's framing scale to 2.2.
@@ -904,10 +904,11 @@
       return this.universe.disk ? Math.max(1, Math.min(2.2, Math.sqrt(k / this.diskTransform().k))) : 1;
     }
 
-    // A disk item's star: its size follows the zoom and the highlight, its ring the highlight and the selection. What is
-    // written: 'new' (an item just made) everything, the opacities too, which follow only the item's tier; 'size' (by
-    // default) the widths, the ring's radius and whether it shows; 'ring' the ring's radius only (the stars have not
-    // grown and the highlight and selection are the same).
+    // A disk item's star: its size follows the zoom and the highlight. Its ring (circle.tau-disk-ring, its last child)
+    // is there only while the item is highlighted or selected: made when it becomes either, its radius following the
+    // scale, and removed when it is neither. What is written: 'new' (an item just made) everything, the opacities too,
+    // which follow only the item's tier; 'size' (by default) the widths, and the ring made, sized or removed; 'ring' the
+    // ring's radius only (the stars have not grown and the highlight and selection are the same).
     paintDiskItems(all, k, active, part) {
       const grow = this.diskGrow(k), fresh = part === 'new', size = part !== 'ring';
       // A glow that fades: a brighter ring close round the core and a very faint one beyond, as flat strokes.
@@ -916,13 +917,20 @@
       // a value is written only where it differs from the element's (writeAttr), so a new item gets them all.
       const selectedId = this.selectedId;
       all.each(function (d) {
-        const [, halo, glow, star, ring] = this.children, landmark = d.tier === 1, width = core(d);
+        const [, halo, glow, star] = this.children, landmark = d.tier === 1, width = core(d), shows = d.id === active || d.id === selectedId;
+        let ring = this.children[4];
         if (size) {
           writeAttr(star, 'stroke-width', width); if (fresh) writeAttr(star, 'stroke-opacity', landmark ? 1 : .8);
           writeAttr(glow, 'stroke-width', width * 2); if (fresh) writeAttr(glow, 'stroke-opacity', landmark ? .3 : .18);
           writeAttr(halo, 'stroke-width', width * 3.4); if (fresh) writeAttr(halo, 'stroke-opacity', landmark ? .09 : 0);
         }
-        writeAttr(ring, 'r', (width * 1.6 + 3) / k); if (size) writeAttr(ring, 'opacity', d.id === active || d.id === selectedId ? 1 : 0);
+        if (ring && !shows) { ring.remove(); return; }
+        if (!ring && shows) {
+          // As the ring every item had: the same attributes, in the same order.
+          ring = this.appendChild(document.createElementNS(SVG_NS, 'circle'));
+          [['class', 'tau-disk-ring'], ['cx', d.x], ['cy', d.y], ['stroke', ACCENT], ['vector-effect', 'non-scaling-stroke'], ['stroke-width', 1.5]].forEach(([name, value]) => ring.setAttribute(name, value));
+        }
+        if (ring) { writeAttr(ring, 'r', (width * 1.6 + 3) / k); writeAttr(ring, 'opacity', 1); }
       });
     }
 

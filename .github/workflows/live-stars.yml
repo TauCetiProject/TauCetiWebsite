@@ -10,7 +10,9 @@ name: Live stars snapshot
 # minutes old.
 #
 # A push to that branch starts no other workflow: pages.yml and website-tests.yml build on main only, and a push made
-# with GITHUB_TOKEN triggers no workflow anyway. A run that cannot read the whole list pushes nothing. A branch
+# with GITHUB_TOKEN triggers no workflow anyway. A run that cannot read the whole list, or reads none or under half
+# of the last file's count, pushes nothing (LIVE_STARS_ALLOW_DROP: "1" in the generator step's env publishes such a
+# list once, for a genuine mass closing). A branch
 # ruleset or protection covering live-stars-data (or all branches) would refuse the force-push; and GitHub pauses
 # scheduled workflows in a public repository after 60 days without activity in it, until one is re-enabled.
 on:
@@ -40,12 +42,30 @@ jobs:
         with:
           node-version: '22'
 
+      # A run that writes nothing leaves a warning, not a failed run (which would mail the maintainers every five
+      # minutes). The run fails once, when the published file passes an hour old (60-80 minutes, allowing for late
+      # schedules), so an outage is noticed; later runs only warn until it works again.
       - name: Read the open pull requests
+        id: read
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: node scripts/live_stars.mjs "$RUNNER_TEMP/open-prs.json"
+        run: |
+          previous="$RUNNER_TEMP/previous.json"
+          git fetch -q --depth=1 origin live-stars-data 2>/dev/null && git show FETCH_HEAD:open-prs.json > "$previous" || rm -f "$previous"
+          if node scripts/live_stars.mjs "$RUNNER_TEMP/open-prs.json" --previous "$previous"; then
+            echo "written=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "::warning title=Live stars::No snapshot this run; the published one stays (the reason is in the log above)."
+          age=$(node -e 'try { const g = Date.parse(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).generated);
+                           console.log(Math.round((Date.now() - g) / 60000)) } catch (e) { console.log(-1) }' "$previous")
+          if [ "$age" -ge 60 ] && [ "$age" -lt 80 ]; then
+            echo "::error title=Live stars::The published snapshot is $age minutes old: no run has refreshed it for an hour."
+            exit 1
+          fi
 
       - name: Publish them on the live-stars-data branch
+        if: steps.read.outputs.written == 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |

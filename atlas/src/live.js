@@ -18,7 +18,21 @@
 
    The last list seen is kept in the browser's storage, so a page opened while GitHub is
    refusing requests still shows the stars as they were (marked as such in the header)
-   until a look succeeds. */
+   until a look succeeds.
+
+   With a snapshot address (options.snapshot: a file of every open pull request that a
+   scheduled workflow writes with a token every five minutes, scripts/live_stars.mjs), the
+   whole list comes from that file at once, and none is missed. The page then asks search
+   once a look for the pull requests updated since the file was written, or since its last
+   look, open or closed, and applies the answer. The file may be 5 to 25 minutes old (the
+   schedule runs late, and its host caches it for five), so the first look after reading it
+   may take a few pages to catch up. When more changed than one answer holds, or the page
+   comes back after a long time hidden, it reads the file again and catches up from there;
+   it also reads it every ten minutes in case search missed something, keeping what search
+   has said since the file was written. A file that cannot be read, or is older than
+   options.snapshotMaxAge minutes (60), is passed over: the page looks as it does without
+   one, and tries the file again five minutes later.
+   Without a snapshot address the page behaves exactly as described above. */
 (function () {
   'use strict';
 
@@ -31,6 +45,15 @@
   const LANDED = 60 * 60 * 1000;     // bors closes a pull request some minutes after its commit lands
   const CACHE_KEY = 'tauceti-live-v1';
   const CACHE_AGE = 3 * 60 * 60 * 1000;   // a remembered list older than this is not shown
+  const SNAPSHOT_REFRESH = 10 * 60 * 1000; // the snapshot is read again this often, in case a change was missed
+  const SNAPSHOT_RETRY = 5 * 60 * 1000;    // a snapshot that could not be used is tried again after this
+  const LONG_HIDE = 10 * 60 * 1000;        // back after this long hidden, the page reads the snapshot again
+  const MARGIN = 2 * 60 * 1000;            // changes are asked for from this long before the last seen, for search's lag
+  const CATCH_UP = 8;                      // pages of changes read to catch up from a snapshot (one otherwise): an
+                                           // hour at 13 changes a minute, within search's ten requests a minute
+  const SNAPSHOT_MAX = 20000;              // a snapshot listing more pull requests than this is not used
+  const SNAPSHOT_BYTES = 8 * 1024 * 1024;  // nor one larger than this
+  const FUTURE = 5 * 60 * 1000;            // nor one written more than this after the server's "now"
 
   function create(options) {
     const repo = options.repo, labelPrefix = options.labelPrefix || 'roadmap/', idPrefix = options.idPrefix || '';
@@ -42,6 +65,14 @@
     let started = Date.now(), lastAttempt = 0, first = true, remembered = false, rememberedNote = '';
     let timer = null, running = false, paused = false;
     let status = { open: 0, shown: 0, roadmaps: 0, updated: null, error: null };
+    const snapshotUrl = options.snapshot || '';
+    const maxAge = (Number(options.snapshotMaxAge) || 60) * 60 * 1000;
+    let applied = 0;                   // the `generated` time of the snapshot last applied
+    let since = 0;                     // changes are asked for from here (GitHub's clock, not the browser's)
+    let needSnapshot = true, resync = true, catchUp = false, snapshotDue = 0, snapshotRetry = 0, lastSearch = 0, hiddenAt = 0;
+    let unreachable = 0;               // the snapshot whose catch-up held more changes than CATCH_UP pages
+    const closedAt = new Map();        // number -> when search saw it closed, so an older snapshot cannot bring it back
+    const seenAt = new Map();          // number -> the update search last saw, which an older snapshot does not undo
 
     function roadmapsOf(item) {
       const ids = [];
@@ -144,7 +175,7 @@
       onChange(paused ? [] : items(), { ...status, paused });
     }
 
-    async function look() {
+    async function legacyLook() {
       if (running || paused) return;
       if (document.visibilityState === 'hidden') { schedule(INTERVAL); return; }
       if (Date.now() - lastAttempt < MIN_GAP) { schedule(MIN_GAP - (Date.now() - lastAttempt)); return; }
@@ -184,10 +215,180 @@
       setTimeout(() => { prune(); publish(); }, LINGER + 500);
     }
 
+    // The snapshot as a pull request from search would be.
+    const fromSnapshot = p => ({ number: p.number, title: p.title, html_url: `https://github.com/${repo}/pull/${p.number}`,
+                                 user: { login: p.user }, created_at: p.created, labels: p.labels || [] });
+
+    // The snapshot, or null when it cannot be read, is not this repository's, or is too old to trust. The browser
+    // asks with the copy it holds, so an unchanged file comes back "not modified". Its age is judged by the server's
+    // clock (the Date header, where the host lets the page read it), not the browser's. An entry that is not a pull
+    // request (no positive whole number) is dropped, and the fields of the rest are made the types a star expects.
+    const text = value => typeof value === 'string' ? value : '';
+    async function readSnapshot() {
+      try {
+        const response = await fetch(snapshotUrl, { cache: 'no-cache' });
+        if (!response.ok) return null;
+        const raw = await response.text();
+        if (raw.length > SNAPSHOT_BYTES) return null;
+        const body = JSON.parse(raw);
+        const generated = Date.parse(body && body.generated);
+        const serverNow = Date.parse(response.headers.get('Date')) || Date.now();
+        if (!body || body.repo !== repo || !Array.isArray(body.prs) || body.prs.length > SNAPSHOT_MAX || !generated
+            || serverNow - generated > maxAge || generated - serverNow > FUTURE) return null;
+        const whole = n => Number.isSafeInteger(n) && n > 0;
+        const prs = body.prs.filter(p => p && typeof p === 'object' && whole(p.number)).map(p => ({
+          number: p.number, title: text(p.title), user: text(p.user), created: text(p.created),
+          labels: Array.isArray(p.labels) ? p.labels.filter(label => typeof label === 'string') : [] }));
+        const recent = (Array.isArray(body.recent) ? body.recent : []).filter(r => r && typeof r === 'object' && whole(r.number))
+          .map(r => ({ number: r.number, state: r.state === 'merged' ? 'merged' : 'closed' }));
+        return { generated, prs, recent };
+      } catch (error) {
+        return null;
+      }
+    }
+
+    // A newer snapshot replaces the list: what it lacks has gone (landed or closed as its recent list says), what it
+    // adds is new. What search has said since the snapshot was written stands: a pull request opened or updated
+    // after it is kept as search saw it, and one search has seen closed since is not brought back.
+    function applySnapshot(snapshot, quiet, now) {
+      if (snapshot.generated <= applied) return false;
+      const listed = new Map(snapshot.prs.map(p => [p.number, p]));
+      const states = new Map(snapshot.recent.map(r => [r.number, r.state]));
+      const newer = number => (seenAt.get(number) || 0) >= snapshot.generated;
+      [...open.keys()].forEach(number => {
+        const pr = open.get(number);
+        if (listed.has(number) || pr.created >= snapshot.generated || newer(number)) return;
+        open.delete(number);
+        if (!quiet) leaving.set(number, { pr, state: states.get(number) === 'merged' ? 'merged' : 'closed', at: now });
+      });
+      listed.forEach((p, number) => {
+        if ((closedAt.get(number) || 0) >= snapshot.generated || (open.has(number) && newer(number))) return;
+        const item = fromSnapshot(p);
+        leaving.delete(number);           // reopened while it was fading
+        if (!open.has(number)) open.set(number, pull(item, !quiet && Date.parse(item.created_at) > started - OVERLAP));
+        else open.set(number, pull(item, open.get(number).fresh));
+      });
+      applied = snapshot.generated;
+      return true;
+    }
+
+    function refusal(response) {
+      const reset = Number(response.headers.get('x-ratelimit-reset')) * 1000 || 0;
+      return Object.assign(new Error(`GitHub answered ${response.status}`), { status: response.status, reset });
+    }
+
+    // The pull requests updated since `since`, open or closed, newest first, up to `pages` hundreds.
+    async function changes(pages) {
+      const from = new Date(since).toISOString().replace(/\.\d+Z$/, 'Z');
+      const query = `repo:${repo} is:pr updated:>=${from}`;
+      const items = [];
+      let total = 0, partial = false;
+      for (let page = 1; page <= pages; page += 1) {
+        const response = await fetch(`${SEARCH}?q=${encodeURIComponent(query)}&sort=updated&order=desc&per_page=100&page=${page}`,
+                                     { headers: { Accept: 'application/vnd.github+json' } });
+        if (!response.ok) throw refusal(response);
+        const body = await response.json();
+        items.push(...(body.items || []));
+        total = body.total_count || 0;
+        partial = partial || !!body.incomplete_results;
+        if ((body.items || []).length < 100 || items.length >= total) break;
+      }
+      return { items, complete: items.length >= total && !partial };
+    }
+
+    async function applyChanges(found, quiet, now, advance) {
+      const landing = !quiet && found.some(item => item.state !== 'open' && open.has(item.number)
+                                                   && !(item.pull_request && item.pull_request.merged_at));
+      const landed = landing ? await landedOnMain() : new Set();
+      let newest = 0;
+      found.forEach(item => {
+        const updated = Date.parse(item.updated_at) || 0;
+        newest = Math.max(newest, updated);
+        const number = item.number;
+        seenAt.set(number, Math.max(seenAt.get(number) || 0, updated));
+        if (item.state === 'open') {
+          closedAt.delete(number);
+          leaving.delete(number);
+          if (!open.has(number)) open.set(number, pull(item, !quiet && Date.parse(item.created_at) > started - OVERLAP));
+          else open.set(number, pull(item, open.get(number).fresh));
+          return;
+        }
+        closedAt.set(number, Date.parse(item.closed_at) || now);
+        const pr = open.get(number);
+        if (!pr) return;
+        open.delete(number);
+        if (!quiet) leaving.set(number, { pr, state: (item.pull_request && item.pull_request.merged_at) || landed.has(number) ? 'merged' : 'closed', at: now });
+      });
+      if (newest && advance) since = Math.max(since, newest - MARGIN);
+    }
+
+    // One look with a snapshot address; without one, or while the snapshot cannot be used, the look above.
+    async function look() {
+      if (!snapshotUrl) return legacyLook();
+      if (running || paused) return;
+      if (document.visibilityState === 'hidden') { schedule(INTERVAL); return; }
+      running = true;
+      const now = Date.now();
+      let fallBack = false, next = null;
+      try {
+        if (needSnapshot || now >= snapshotDue) {
+          let snapshot = now >= snapshotRetry ? await readSnapshot() : null;
+          let newer = false;
+          try {
+            if (snapshot) newer = applySnapshot(snapshot, first, now);
+          } catch (error) {
+            snapshot = null;              // whatever it held, it could not be used
+          }
+          // A catch-up from this same snapshot already found more changes than it can read: page as before instead.
+          if (snapshot && !newer && unreachable === applied) snapshot = null;
+          if (snapshot) {
+            if (resync) { since = applied - MARGIN; catchUp = true; }
+            needSnapshot = resync = false;
+            snapshotDue = now + SNAPSHOT_REFRESH;
+            status = { ...status, updated: new Date(applied), error: null };
+          } else {
+            if (now >= snapshotRetry) snapshotRetry = now + SNAPSHOT_RETRY;
+            needSnapshot = resync = true;
+            fallBack = true;
+          }
+        }
+        if (!fallBack) {
+          if (Date.now() - lastSearch >= MIN_GAP) {
+            lastSearch = Date.now();
+            const found = await changes(catchUp ? CATCH_UP : 1);
+            lastSearch = Date.now();      // a catch-up's last page, so the next look is a minute after it
+            // More changed than the answer holds: `since` stays, and the snapshot is read again to catch up from,
+            // rather than paging further. If that was already a catch-up from it, the next look pages as before.
+            await applyChanges(found.items, first, now, found.complete);
+            if (!found.complete) { needSnapshot = resync = true; if (catchUp) unreachable = applied; }
+            catchUp = false;
+            status = { ...status, updated: new Date(now), error: null };
+            next = INTERVAL;
+          } else {
+            next = MIN_GAP - (Date.now() - lastSearch);
+          }
+        }
+        if (!fallBack) { first = false; remember(); }
+      } catch (error) {
+        const wait = error.reset && error.reset > Date.now() ? error.reset - Date.now() + 5000 : 3 * INTERVAL;
+        const why = error.status === 403 || error.status === 429 ? 'GitHub asked us to wait' : 'GitHub could not be reached';
+        status = { ...status, error: remembered && first ? `${rememberedNote}; ${why}` : why };
+        next = Math.max(wait, MIN_GAP);
+      } finally {
+        running = false;
+      }
+      if (fallBack) return legacyLook();
+      schedule(next);
+      publish();
+      setTimeout(() => { prune(); publish(); }, LINGER + 500);
+    }
+
     function prune() {
       const cutoff = Date.now() - LINGER;
       leaving.forEach((entry, number) => { if (entry.at < cutoff) leaving.delete(number); });
       open.forEach(pr => { pr.fresh = false; });
+      closedAt.forEach((at, number) => { if (at < Date.now() - LANDED) closedAt.delete(number); });
+      seenAt.forEach((at, number) => { if (at < applied - MARGIN) seenAt.delete(number); });
     }
 
     function schedule(delay) {
@@ -199,7 +400,11 @@
       paused = false; started = Date.now();
       remembered = recall();
       if (remembered) publish();
-      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !paused && !running) look(); });
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') { hiddenAt = Date.now(); return; }
+        if (snapshotUrl && hiddenAt && Date.now() - hiddenAt > LONG_HIDE) needSnapshot = resync = true;
+        if (document.visibilityState === 'visible' && !paused && !running) look();
+      });
       look();
       return api;
     }

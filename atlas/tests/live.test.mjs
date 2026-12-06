@@ -1,0 +1,388 @@
+// The live galaxy's look-ups (src/live.js) against a stand-in GitHub and snapshot, on a fake clock:
+//   node --test atlas/tests/live.test.mjs
+// With no snapshot address the requests must be exactly those of live.js before snapshots (main at 50ecd28, read
+// with git when the clone has it).
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {execFileSync} from 'node:child_process';
+import {dirname, join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import vm from 'node:vm';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const SOURCE = readFileSync(join(ROOT, 'atlas/src/live.js'), 'utf8');
+const REPO = 'TauCetiProject/TauCeti', SNAPSHOT = 'https://snapshots.example/open-prs.json';
+const T0 = Date.parse('2026-12-06T18:30:00Z');
+const iso = ms => new Date(ms).toISOString().replace(/\.\d+Z$/, 'Z');
+const settle = async () => { for (let i = 0; i < 20; i += 1) await new Promise(resolve => setImmediate(resolve)); };
+
+// A stand-in GitHub: pull requests with their state and times, search (open list, or updated since), main's commits,
+// and the snapshot a job would have written at a given time.
+class GitHub {
+  constructor(count, now) {
+    this.prs = new Map();
+    this.commits = [];
+    this.later = [];                  // changes to make when their time comes: {at, fn}
+    for (let n = 1; n <= count; n += 1) this.open(n, now - (count - n + 10) * 60e3, now - (count - n + 10) * 60e3);
+  }
+  open(number, at, created = at) {
+    this.prs.set(number, {number, title: `Pull request ${number}`, user: `user${number % 9}`, created, updated: at, state: 'open',
+                          closed: null, merged: false, labels: [`roadmap/R${number % 3}`, 'awaiting-review']});
+  }
+  close(number, at, {merged = false, bors = false} = {}) {
+    Object.assign(this.prs.get(number), {state: 'closed', closed: at, updated: at, merged});
+    if (bors) this.commits.push({at, message: `Land pull request ${number} (#${number})\n\nbody`});
+  }
+  reopen(number, at) { Object.assign(this.prs.get(number), {state: 'open', reopened: at, updated: at}); }
+  edit(number, at, title) { Object.assign(this.prs.get(number), {title, updated: at}); }
+  item(pr) {
+    return {number: pr.number, title: pr.title, html_url: `https://github.com/${REPO}/pull/${pr.number}`, user: {login: pr.user},
+            created_at: iso(pr.created), updated_at: iso(pr.updated), closed_at: pr.state === 'closed' ? iso(pr.closed) : null, state: pr.state,
+            labels: pr.labels.map(name => ({name})), pull_request: {merged_at: pr.merged ? iso(pr.closed) : null}};
+  }
+  snapshot(at) {
+    const prs = [...this.prs.values()].filter(pr => pr.created <= at && !(pr.closed && pr.closed <= at && !(pr.reopened && pr.reopened <= at))).sort((a, b) => a.number - b.number)
+      .map(pr => ({number: pr.number, title: pr.title, user: pr.user, created: iso(pr.created), labels: pr.labels.filter(l => l.startsWith('roadmap/'))}));
+    const landed = new Set(this.commits.map(c => Number(/\(#(\d+)\)/.exec(c.message)[1])));
+    const recent = [...this.prs.values()].filter(pr => pr.closed && pr.closed <= at && pr.closed >= at - 15 * 60e3)
+      .map(pr => ({number: pr.number, state: pr.merged || landed.has(pr.number) ? 'merged' : 'closed', closed: iso(pr.closed)}));
+    return {generated: iso(at), repo: REPO, count: prs.length, prs, recent};
+  }
+}
+
+// `perMinute` updates a minute to pull requests numbered from 1, from `from` to `to` (ms): comments, pushes, labels.
+// Each is made when its time comes (before the stand-in answers a request), so search never sees one early.
+function churn(github, from, to, perMinute) {
+  let n = 0;
+  for (let at = from; at < to; at += 60e3 / perMinute) { const k = n++; github.later.push({at, fn: () => github.edit(1 + (k % 1400), at, `Edited ${k}`)}); }
+}
+
+// live.js in a page of its own: fake clock and timers, the stand-in fetch, storage, visibility.
+function page(source, {github, snapshot = '', snapshotAt = () => T0, snapshotStatus = () => 200, storage = new Map(),
+                        skew = 0, dateHeader = false, body = null}) {
+  const clock = {now: T0};
+  const timers = [];
+  let seq = 0;
+  class FakeDate extends Date {
+    constructor(...args) { if (args.length) super(...args); else super(clock.now); }
+    static now() { return clock.now; }
+  }
+  const requests = [], changes = [];
+  const json = (body, status = 200, headers = {}) => new Response(JSON.stringify(body), {status, headers: {'Content-Type': 'application/json', ...headers}});
+  const fetch = async (url, init = {}) => {
+    requests.push({url, at: clock.now, cache: init.cache});
+    github.later = github.later.filter(change => change.at > clock.now || (change.fn(), false));
+    if (url === snapshot) {
+      const status = snapshotStatus(clock.now);
+      if (status !== 200) return new Response('', {status});
+      const server = clock.now - skew;      // the browser's clock is `skew` ahead of the server's
+      const content = body ? body(server) : github.snapshot(snapshotAt(server));
+      return json(content, 200, dateHeader ? {Date: new Date(server).toUTCString()} : {});
+    }
+    const u = new URL(url);
+    if (u.pathname === '/search/issues') {
+      if (github.refuse) return json({message: 'rate limited'}, 403, {'x-ratelimit-reset': String(Math.ceil(clock.now / 1000) + 30)});
+      const q = u.searchParams.get('q'), page = Number(u.searchParams.get('page')), per = Number(u.searchParams.get('per_page'));
+      let list = [...github.prs.values()].filter(pr => pr.created <= clock.now);
+      if (q.includes('is:open')) list = list.filter(pr => pr.state === 'open').sort((a, b) => a.created - b.created);
+      else {
+        const from = Date.parse(/updated:>=(\S+)/.exec(q)[1]);
+        list = list.filter(pr => pr.updated >= from).sort((a, b) => b.updated - a.updated);
+      }
+      return json({total_count: list.length, incomplete_results: false, items: list.slice((page - 1) * per, page * per).map(pr => github.item(pr))});
+    }
+    if (u.pathname.endsWith('/commits')) {
+      const from = Date.parse(u.searchParams.get('since'));
+      return json(github.commits.filter(c => c.at >= from).map(c => ({commit: {message: c.message}})));
+    }
+    throw new Error(`unexpected request ${url}`);
+  };
+  const listeners = {};
+  const document = {visibilityState: 'visible', addEventListener: (type, fn) => { listeners[type] = fn; }};
+  const context = vm.createContext({
+    window: {}, document, fetch, Date: FakeDate, console, Response, URL, Map, Set, JSON, Math, Number, Object, Promise, Error, Array, encodeURIComponent,
+    setTimeout: (fn, ms) => { const id = ++seq; timers.push({id, at: clock.now + Math.max(0, ms || 0), fn}); return id; },
+    clearTimeout: id => { const i = timers.findIndex(t => t.id === id); if (i >= 0) timers.splice(i, 1); },
+    localStorage: {getItem: k => storage.has(k) ? storage.get(k) : null, setItem: (k, v) => storage.set(k, v)},
+  });
+  vm.runInContext(source, context);
+  const roadmapIds = new Set(['R0', 'R1', 'R2']);
+  const live = context.window.TauLive.create({repo: REPO, labelPrefix: 'roadmap/', idPrefix: '', roadmapIds,
+    ...(snapshot ? {snapshot} : {}),
+    onChange: (items, status) => changes.push({at: clock.now, items: JSON.parse(JSON.stringify(items)), status: JSON.parse(JSON.stringify(status))})});
+  return {
+    clock, requests, changes, live, storage, document,
+    // Run every timer due within `ms`, in order, letting each one's requests finish.
+    async advance(ms) {
+      const end = clock.now + ms;
+      await settle();
+      for (;;) {
+        timers.sort((a, b) => a.at - b.at || a.id - b.id);
+        if (!timers.length || timers[0].at > end) break;
+        const t = timers.shift();
+        clock.now = Math.max(clock.now, t.at);
+        t.fn();
+        await settle();
+      }
+      clock.now = end;
+    },
+    async visibility(state) { document.visibilityState = state; listeners.visibilitychange(); await settle(); },
+    last: () => changes[changes.length - 1],
+    stars: () => new Set(changes[changes.length - 1].items.filter(i => i.state === 'open').map(i => i.number)),
+    kinds: () => requests.map(r => r.url === snapshot ? 'snapshot' : r.url.includes('/commits') ? 'commits'
+                                   : r.url.includes('is%3Aopen') ? 'open' : r.url.includes('updated%3A') ? 'changes' : r.url),
+  };
+}
+
+// The same story for two versions of live.js: open, a pull request opened, one landing through bors, one closed,
+// a page hidden and shown, a refusal.
+async function story(source, snapshot) {
+  const github = new GitHub(250, T0);
+  const p = page(source, {github, snapshot});
+  p.live.start();
+  await p.advance(30e3);
+  github.open(300, T0 + 40e3);
+  github.close(5, T0 + 50e3, {bors: true});
+  github.close(6, T0 + 60e3);
+  await p.advance(100e3);
+  await p.visibility('hidden');
+  await p.advance(200e3);
+  await p.visibility('visible');
+  await p.advance(30e3);
+  github.refuse = true;
+  await p.advance(200e3);
+  github.refuse = false;
+  await p.advance(400e3);
+  return p;
+}
+
+test('without a snapshot address, the requests and the stars are exactly those of main before snapshots', async t => {
+  let main;
+  try {
+    main = execFileSync('git', ['-C', ROOT, 'show', '50ecd28:atlas/src/live.js'], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore']});
+  } catch (error) {
+    t.skip('main at 50ecd28 is not in this clone');
+    return;
+  }
+  const before = await story(main, ''), after = await story(SOURCE, '');
+  assert.ok(before.requests.length >= 10);
+  assert.deepEqual(after.requests, before.requests);
+  assert.deepEqual(after.changes, before.changes);
+  assert.deepEqual([...after.storage], [...before.storage]);
+});
+
+test("the snapshot, then one search a look for what changed", async () => {
+  const github = new GitHub(1500, T0);
+  const p = page(SOURCE, {github, snapshot: SNAPSHOT, snapshotAt: now => now - 6 * 60e3});
+  github.open(1600, T0 - 3 * 60e3);           // opened after the snapshot was written
+  github.close(20, T0 - 2 * 60e3);            // and one closed
+  p.live.start();
+  await p.advance(0);
+  assert.deepEqual(p.kinds(), ['snapshot', 'changes']);
+  assert.match(decodeURIComponent(p.requests[1].url), /q=repo:TauCetiProject\/TauCeti is:pr updated:>=2026-12-06T18:22:00Z&sort=updated&order=desc&per_page=100&page=1$/);
+  assert.equal(p.changes.length, 1, 'shown once both are in');
+  assert.equal(p.stars().size, 1500, '1,500 less one closed plus one opened');
+  assert.ok(p.stars().has(1600) && !p.stars().has(20));
+  assert.ok(!p.last().items.some(i => i.fresh || i.state !== 'open'), 'quietly: nothing flares at the start');
+  github.open(1601, T0 + 30e3);
+  github.close(21, T0 + 40e3, {bors: true});
+  github.close(22, T0 + 45e3);
+  await p.advance(90e3);
+  assert.deepEqual(p.kinds().slice(2), ['changes', 'commits'], 'one search, and main\'s commits as a pull request left');
+  assert.match(decodeURIComponent(p.requests[2].url), /updated:>=2026-12-06T18:2[0-9]:00Z/);
+  const by = n => p.changes.find(c => c.items.some(i => i.number === 1601)).items.find(i => i.number === n);
+  assert.equal(by(1601).fresh, true);
+  assert.equal(by(21).state, 'merged');
+  assert.equal(by(22).state, 'closed');
+  await p.advance(3 * 90e3);
+  assert.deepEqual(p.kinds().slice(4), ['changes', 'changes', 'changes'], 'one search a look');
+  // Ten minutes after the first read the snapshot is read again; a newer one is caught up from.
+  await p.advance(4 * 90e3);
+  assert.ok(p.kinds().slice(7).includes('snapshot'));
+  assert.ok(p.stars().has(1601) && !p.stars().has(21));
+});
+
+test("more than a hundred changes read the snapshot again instead of paging", async () => {
+  const github = new GitHub(1500, T0);
+  const p = page(SOURCE, {github, snapshot: SNAPSHOT, snapshotAt: now => now - 60e3});
+  p.live.start();
+  await p.advance(0);
+  for (let n = 1; n <= 150; n += 1) github.edit(n, T0 + 10e3 + n * 100, `Renamed ${n}`);
+  github.close(200, T0 + 30e3);
+  await p.advance(90e3);
+  assert.deepEqual(p.kinds(), ['snapshot', 'changes', 'changes', 'commits'], 'the hundred newest, one request (and main\'s commits)');
+  await p.advance(90e3);
+  assert.deepEqual(p.kinds().slice(4), ['snapshot', 'changes', 'changes'], 'then the snapshot, and the changes since it, paged');
+  const last = p.last().items;
+  assert.equal(last.find(i => i.number === 1).title, 'Renamed 1');
+  assert.ok(!p.stars().has(200));
+  await p.advance(90e3);
+  assert.deepEqual(p.kinds().slice(7), ['changes']);
+});
+
+test("a snapshot older than what search has seen does not bring a closed pull request back", async () => {
+  const github = new GitHub(300, T0);
+  let written = T0 - 60e3;
+  const p = page(SOURCE, {github, snapshot: SNAPSHOT, snapshotAt: () => written});
+  p.live.start();
+  await p.advance(0);
+  github.close(30, T0 + 20e3);
+  await p.advance(90e3);
+  assert.ok(!p.stars().has(30));
+  written = T0 + 10e3;                         // written before it closed
+  github.refuse = true;                        // and search refuses, so nothing corrects it
+  await p.advance(11 * 60e3);
+  assert.ok(p.kinds().includes('snapshot', 2));
+  assert.ok(!p.stars().has(30));
+});
+
+test('back after a long time hidden, the snapshot is read again', async () => {
+  const github = new GitHub(100, T0);
+  const p = page(SOURCE, {github, snapshot: SNAPSHOT, snapshotAt: now => now - 60e3});
+  p.live.start();
+  await p.advance(0);
+  await p.visibility('hidden');
+  await p.advance(20 * 60e3);
+  assert.deepEqual(p.kinds(), ['snapshot', 'changes'], 'nothing asked while hidden');
+  github.open(500, p.clock.now - 60e3);
+  await p.visibility('visible');
+  await p.advance(0);
+  assert.deepEqual(p.kinds().slice(2), ['snapshot', 'changes']);
+  assert.ok(p.stars().has(500));
+});
+
+test('a snapshot that is stale (over an hour old) or missing falls back to paging through search, and is tried again', async () => {
+  const github = new GitHub(250, T0);
+  let stale = true;
+  const p = page(SOURCE, {github, snapshot: SNAPSHOT, snapshotAt: now => stale ? now - 70 * 60e3 : now - 10 * 60e3});
+  p.live.start();
+  await p.advance(0);
+  assert.deepEqual(p.kinds(), ['snapshot', 'open', 'open', 'open'], 'seventy minutes old: today\'s look instead');
+  assert.equal(p.stars().size, 250);
+  stale = false;
+  await p.advance(10 * 60e3);
+  const again = p.requests.findIndex((r, i) => i > 0 && r.url === SNAPSHOT);
+  assert.ok(p.requests[again].at - T0 >= 5 * 60e3, 'not asked again within five minutes');
+  assert.ok(p.kinds().slice(1, again).every(k => k === 'open'), 'paging meanwhile');
+  assert.ok(p.kinds().slice(again + 1).every(k => k === 'changes'), 'then the snapshot is used, and search only for changes');
+  assert.equal(p.stars().size, 250);
+  const fifty = page(SOURCE, {github, snapshot: SNAPSHOT, snapshotAt: now => now - 50 * 60e3});
+  fifty.live.start();
+  await fifty.advance(0);
+  assert.deepEqual(fifty.kinds(), ['snapshot', 'changes'], 'fifty minutes old is still used');
+  const missing = page(SOURCE, {github, snapshot: SNAPSHOT, snapshotStatus: () => 404});
+  missing.live.start();
+  await missing.advance(0);
+  assert.deepEqual(missing.kinds(), ['snapshot', 'open', 'open', 'open']);
+  assert.equal(missing.stars().size, 250);
+});
+
+test('a fresh tab, in requests: typical (a snapshot 5 minutes old) and late (25 minutes), at 13 changes a minute', async () => {
+  const counts = {}, peaks = {};
+  for (const [name, snapshot, age] of [['none', '', 0], ['typical', SNAPSHOT, 5], ['late', SNAPSHOT, 25]]) {
+    const github = new GitHub(1450, T0 - 2 * 60 * 60e3);
+    churn(github, T0 - 30 * 60e3, T0 + 5 * 60e3, 13);
+    const p = page(SOURCE, {github, snapshot, snapshotAt: () => T0 - age * 60e3});
+    p.live.start();
+    await p.advance(5 * 60e3 - 1);
+    counts[name] = p.kinds().reduce((c, k) => ({...c, [k]: (c[k] || 0) + 1}), {});
+    const searches = p.requests.filter(r => r.url.includes('/search/')).map(r => r.at);
+    peaks[name] = Math.max(...searches.map(at => searches.filter(b => b >= at && b < at + 60e3).length));
+  }
+  assert.deepEqual(counts, {none: {open: 40}, typical: {snapshot: 1, changes: 4}, late: {snapshot: 1, changes: 7}});
+  assert.deepEqual(peaks, {none: 10, typical: 1, late: 4}, 'searches in any one minute: within the ten allowed');
+});
+
+test('a newer snapshot read in case keeps what search has said since it was written, and costs no catch-up', async () => {
+  const github = new GitHub(300, T0);
+  let written = T0 - 60e3;
+  // The snapshot as written at `written`: pull request 40 keeps its old title until it was renamed.
+  const body = () => { const s = github.snapshot(written);
+    s.prs.forEach(pr => { if (pr.number === 40 && written < T0 + 100e3) pr.title = 'Pull request 40'; }); return s; };
+  const p = page(SOURCE, {github, snapshot: SNAPSHOT, body});
+  p.live.start();
+  await p.advance(0);
+  github.edit(40, T0 + 100e3, 'Renamed after the snapshot');
+  github.open(400, T0 + 110e3);
+  // Other pull requests keep changing, so search's window moves on past that rename.
+  for (let at = T0 + 200e3; at < T0 + 15 * 60e3; at += 30e3) github.later.push({at, fn: () => github.edit(200, at, `Busy ${at}`)});
+  await p.advance(180e3);
+  assert.equal(p.last().items.find(i => i.number === 40).title, 'Renamed after the snapshot');
+  written = T0 + 50e3;                        // newer than the first, older than those changes
+  await p.advance(9 * 60e3);
+  const reread = p.requests.findIndex((r, i) => i > 0 && r.url === SNAPSHOT);
+  assert.ok(reread > 0, 'read again after ten minutes');
+  assert.equal(p.kinds()[reread + 1], 'changes');
+  assert.ok(!decodeURIComponent(p.requests[reread + 1].url).includes('&page=2'));
+  assert.equal(p.requests.filter(r => r.at === p.requests[reread].at && r.url !== SNAPSHOT).length, 1, 'one search, no catch-up pages');
+  const after = p.changes.filter(c => c.at >= p.requests[reread].at);
+  assert.ok(after.length && after.every(c => c.items.find(i => i.number === 40).title === 'Renamed after the snapshot'));
+  assert.ok(p.stars().has(400));
+});
+
+test('a snapshot with entries of the wrong types keeps the good ones; an unusable one falls back to paging', async () => {
+  const github = new GitHub(250, T0);
+  const good = (n, labels = ['roadmap/R1']) => ({number: n, title: `Pull request ${n}`, user: 'someone', created: '2026-11-01T10:00:00Z', labels});
+  const odd = server => ({generated: iso(server - 60e3), repo: REPO, count: 9, recent: [null, 7, {number: 'x'}, {number: 3, state: 'merged'}],
+    prs: [null, 5, 'x', {number: 'x'}, {number: 0}, {number: -3}, {number: 2.5}, {number: 2 ** 60}, good(1), good(2, 123), good(3, [null, 7, {name: 1}, 'roadmap/R2']),
+          {number: 4, title: 7, user: {}, created: null, labels: ['roadmap/R0']}]});
+  const p = page(SOURCE, {github, snapshot: SNAPSHOT, body: odd});
+  p.live.start();
+  await p.advance(0);
+  assert.deepEqual(p.kinds(), ['snapshot', 'changes']);
+  assert.equal(p.last().status.error, null);
+  assert.ok([1, 3, 4].every(n => p.stars().has(n)) && !p.stars().has(2), 'good entries, those with a roadmap');
+  assert.equal(p.last().items.find(i => i.number === 4).title, '');
+  for (const bad of [server => ({generated: iso(server + 10 * 60e3), repo: REPO, prs: [good(1)]}),     // written in the future
+                     server => ({generated: iso(server - 60e3), repo: REPO, prs: Array(20001).fill(good(1))}),
+                     () => [1, 2, 3], () => 'text', () => null]) {
+    const q = page(SOURCE, {github, snapshot: SNAPSHOT, body: bad});
+    q.live.start();
+    await q.advance(0);
+    assert.deepEqual(q.kinds(), ['snapshot', 'open', 'open', 'open'], String(bad));
+    assert.equal(q.stars().size, 250);
+  }
+});
+
+test("the snapshot's age is judged by the server's clock when its Date header can be read", async () => {
+  const github = new GitHub(250, T0);
+  const ahead = page(SOURCE, {github, snapshot: SNAPSHOT, snapshotAt: server => server - 60e3, skew: 90 * 60e3, dateHeader: true});
+  ahead.live.start();
+  await ahead.advance(0);
+  assert.deepEqual(ahead.kinds(), ['snapshot', 'changes'], 'a browser an hour and a half fast still uses it');
+  const unread = page(SOURCE, {github, snapshot: SNAPSHOT, snapshotAt: server => server - 60e3, skew: 90 * 60e3});
+  unread.live.start();
+  await unread.advance(0);
+  assert.deepEqual(unread.kinds(), ['snapshot', 'open', 'open', 'open'], 'without the header, the browser\'s clock decides');
+});
+
+test('a pull request closed and reopened while it fades is one star, not two', async () => {
+  const github = new GitHub(1500, T0);
+  const p = page(SOURCE, {github, snapshot: SNAPSHOT, snapshotAt: now => now - 20e3});
+  p.live.start();
+  await p.advance(0);
+  for (let n = 1; n <= 150; n += 1) github.edit(n, T0 + 10e3 + n * 100, `Renamed ${n}`);
+  await p.advance(90e3);                       // more than a hundred changes: the snapshot is read next look
+  github.close(200, T0 + 100e3);
+  github.reopen(200, T0 + 170e3);
+  await p.advance(90e3);                       // the snapshot (written at 160 s) lacks it; the catch-up finds it open
+  assert.deepEqual(p.kinds().slice(-2), ['snapshot', 'changes']);
+  for (const change of p.changes) {
+    const keys = change.items.map(i => i.key);
+    assert.equal(new Set(keys).size, keys.length, `no key twice at ${change.at - T0} ms`);
+  }
+  assert.ok(p.stars().has(200));
+});
+
+test("a catch-up that cannot read every change since the snapshot does not move on; a second pages as before", async () => {
+  const github = new GitHub(1500, T0);
+  for (let n = 1; n <= 900; n += 1) github.edit(n, T0 - 50e3 + n * 50, `Renamed ${n}`);
+  const p = page(SOURCE, {github, snapshot: SNAPSHOT, snapshotAt: () => T0 - 60e3});
+  p.live.start();
+  await p.advance(0);
+  assert.deepEqual(p.kinds(), ['snapshot', ...Array(8).fill('changes')]);
+  await p.advance(90e3);
+  assert.deepEqual(p.kinds().slice(9, 11), ['snapshot', 'open'], 'the same snapshot again: paging instead');
+  assert.equal(p.stars().size, 1000, 'what paging can see (search stops at 1,000)');
+});

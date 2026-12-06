@@ -1,11 +1,10 @@
 // The live galaxy's look-ups (src/live.js) against a stand-in GitHub and snapshot, on a fake clock:
 //   node --test atlas/tests/live.test.mjs
-// With no snapshot address the requests must be exactly those of live.js before snapshots (main at 50ecd28, read
-// with git when the clone has it).
+// With no snapshot address the requests must be exactly those of live.js before snapshots
+// (atlas/tests/fixtures/live/live-before-snapshots.js, a frozen copy of main's at 50ecd28).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {execFileSync} from 'node:child_process';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import vm from 'node:vm';
@@ -157,14 +156,9 @@ async function story(source, snapshot) {
   return p;
 }
 
-test('without a snapshot address, the requests and the stars are exactly those of main before snapshots', async t => {
-  let main;
-  try {
-    main = execFileSync('git', ['-C', ROOT, 'show', '50ecd28:atlas/src/live.js'], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore']});
-  } catch (error) {
-    t.skip('main at 50ecd28 is not in this clone');
-    return;
-  }
+test('without a snapshot address, the requests and the stars are exactly those of main before snapshots', async () => {
+  // The reference: live.js as it was before snapshots, kept beside the tests (fixtures/live/).
+  const main = readFileSync(join(ROOT, 'atlas/tests/fixtures/live/live-before-snapshots.js'), 'utf8');
   const before = await story(main, ''), after = await story(SOURCE, '');
   assert.ok(before.requests.length >= 10);
   assert.deepEqual(after.requests, before.requests);
@@ -385,4 +379,42 @@ test("a catch-up that cannot read every change since the snapshot does not move 
   await p.advance(90e3);
   assert.deepEqual(p.kinds().slice(9, 11), ['snapshot', 'open'], 'the same snapshot again: paging instead');
   assert.equal(p.stars().size, 1000, 'what paging can see (search stops at 1,000)');
+});
+
+test('every search counts toward one budget: never more than ten in any minute', async () => {
+  const github = new GitHub(1500, T0 - 2 * 60 * 60e3);
+  churn(github, T0 - 55 * 60e3, T0 + 10 * 60e3, 16);           // over 800 changes since the snapshot
+  let reads = 0;
+  const p = page(SOURCE, {github, snapshot: SNAPSHOT, snapshotAt: () => T0 - 55 * 60e3, snapshotStatus: () => (reads++ ? 404 : 200)});
+  p.live.start();
+  await p.advance(20e3);
+  assert.deepEqual(p.kinds(), ['snapshot', ...Array(8).fill('changes')], 'a catch-up that cannot finish');
+  await p.visibility('hidden');
+  await p.advance(10e3);
+  await p.visibility('visible');                               // back within a minute: the snapshot is gone (404)
+  await p.advance(10 * 60e3);
+  assert.ok(p.kinds().includes('open'), 'it falls back to paging');
+  const searches = p.requests.filter(r => r.url.includes('/search/')).map(r => r.at);
+  const peak = Math.max(...searches.map(at => searches.filter(b => b > at - 60e3 && b <= at).length));
+  assert.ok(peak <= 10, `${peak} searches within one minute`);
+});
+
+test('a snapshot that would take away more than half the stars at once is believed only when a second one agrees', async () => {
+  const github = new GitHub(1500, T0);
+  let written = T0 - 60e3, truncated = false;
+  const body = () => { const s = github.snapshot(written); if (truncated) { s.prs = s.prs.slice(0, 100); s.count = 100; } return s; };
+  const p = page(SOURCE, {github, snapshot: SNAPSHOT, body});
+  p.live.start();
+  await p.advance(0);
+  assert.equal(p.stars().size, 1500);
+  truncated = true;                             // a bad file: only the first hundred
+  written = T0 + 5 * 60e3;
+  await p.advance(12 * 60e3);
+  const reads = p.requests.filter(r => r.url === SNAPSHOT).length;
+  assert.ok(reads >= 3, 'read again at each look while in doubt');
+  assert.equal(p.stars().size, 1500, 'the same file again is not a second opinion');
+  assert.ok(!p.kinds().includes('open'), 'and no fallback to paging meanwhile');
+  written = T0 + 11 * 60e3;                     // a second, newer file says the same: they really went
+  await p.advance(2 * 60e3);
+  assert.equal(p.stars().size, 100);
 });

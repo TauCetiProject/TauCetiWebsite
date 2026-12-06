@@ -40,6 +40,7 @@
   const API = 'https://api.github.com';
   const INTERVAL = 90 * 1000;
   const MIN_GAP = 60 * 1000;         // never two looks within this, however often the tab is shown
+  const BUDGET = 10;                 // search requests in any minute: GitHub's allowance without a token
   const OVERLAP = 5 * 60 * 1000;     // a pull request opened this soon before the page counts as new
   const LINGER = 9 * 1000;           // a landed or closed pull request's fade, before it is dropped
   const LANDED = 60 * 60 * 1000;     // bors closes a pull request some minutes after its commit lands
@@ -71,6 +72,8 @@
     let since = 0;                     // changes are asked for from here (GitHub's clock, not the browser's)
     let needSnapshot = true, resync = true, catchUp = false, snapshotDue = 0, snapshotRetry = 0, lastSearch = 0, hiddenAt = 0;
     let unreachable = 0;               // the snapshot whose catch-up held more changes than CATCH_UP pages
+    const asked = [];                  // when each search request of the last minute was sent
+    let doubted = 0;                   // the `generated` time of a snapshot that would have taken most stars away
     const closedAt = new Map();        // number -> when search saw it closed, so an older snapshot cannot bring it back
     const seenAt = new Map();          // number -> the update search last saw, which an older snapshot does not undo
 
@@ -96,6 +99,7 @@
     async function search(query) {
       const items = [];
       for (let page = 1; page <= 10; page += 1) {
+        asked.push(Date.now());
         const response = await fetch(`${SEARCH}?q=${encodeURIComponent(query)}&sort=created&order=asc&per_page=100&page=${page}`,
                                      { headers: { Accept: 'application/vnd.github+json' } });
         if (!response.ok) {
@@ -175,10 +179,21 @@
       onChange(paused ? [] : items(), { ...status, paused });
     }
 
+    // How long until `pages` more search requests fit in the minute's allowance, counting every search this page
+    // has sent, whichever kind of look sent it.
+    function waitFor(pages) {
+      const now = Date.now();
+      while (asked.length && asked[0] <= now - 60 * 1000) asked.shift();
+      const over = asked.length + pages - BUDGET;
+      return over > 0 ? asked[over - 1] + 60 * 1000 - now + 1 : 0;
+    }
+
     async function legacyLook() {
       if (running || paused) return;
       if (document.visibilityState === 'hidden') { schedule(INTERVAL); return; }
       if (Date.now() - lastAttempt < MIN_GAP) { schedule(MIN_GAP - (Date.now() - lastAttempt)); return; }
+      // With a snapshot address this look is the fallback, and the snapshot's looks may have searched lately.
+      if (snapshotUrl && waitFor(10)) { schedule(waitFor(10)); return; }
       running = true;
       lastAttempt = Date.now();
       const now = Date.now();
@@ -250,11 +265,19 @@
     // A newer snapshot replaces the list: what it lacks has gone (landed or closed as its recent list says), what it
     // adds is new. What search has said since the snapshot was written stands: a pull request opened or updated
     // after it is kept as search saw it, and one search has seen closed since is not brought back.
+    // One that would take away more than half of a hundred or more stars at once is more likely a bad file than a
+    // mass closing: it is not applied ('doubt'), and the next look reads the file again. The drop is believed when
+    // a second, newer file agrees (two files, as the same file read again is no second opinion).
     function applySnapshot(snapshot, quiet, now) {
       if (snapshot.generated <= applied) return false;
       const listed = new Map(snapshot.prs.map(p => [p.number, p]));
       const states = new Map(snapshot.recent.map(r => [r.number, r.state]));
       const newer = number => (seenAt.get(number) || 0) >= snapshot.generated;
+      const going = [...open.keys()].filter(number => !listed.has(number) && open.get(number).created < snapshot.generated && !newer(number));
+      if (open.size >= 100 && going.length > open.size / 2) {
+        if (!doubted || snapshot.generated <= doubted) { doubted = doubted || snapshot.generated; return 'doubt'; }
+      }
+      doubted = 0;
       [...open.keys()].forEach(number => {
         const pr = open.get(number);
         if (listed.has(number) || pr.created >= snapshot.generated || newer(number)) return;
@@ -284,6 +307,7 @@
       const items = [];
       let total = 0, partial = false;
       for (let page = 1; page <= pages; page += 1) {
+        asked.push(Date.now());
         const response = await fetch(`${SEARCH}?q=${encodeURIComponent(query)}&sort=updated&order=desc&per_page=100&page=${page}`,
                                      { headers: { Accept: 'application/vnd.github+json' } });
         if (!response.ok) throw refusal(response);
@@ -341,7 +365,10 @@
           }
           // A catch-up from this same snapshot already found more changes than it can read: page as before instead.
           if (snapshot && !newer && unreachable === applied) snapshot = null;
-          if (snapshot) {
+          if (newer === 'doubt') {
+            needSnapshot = true;          // read it again next look; meanwhile keep the stars, and search as usual
+            if (!applied) fallBack = true;
+          } else if (snapshot) {
             if (resync) { since = applied - MARGIN; catchUp = true; }
             needSnapshot = resync = false;
             snapshotDue = now + SNAPSHOT_REFRESH;
@@ -352,10 +379,12 @@
             fallBack = true;
           }
         }
-        if (!fallBack) {
+        const pages = catchUp ? CATCH_UP : 1;
+        if (!fallBack && waitFor(pages)) next = waitFor(pages);
+        else if (!fallBack) {
           if (Date.now() - lastSearch >= MIN_GAP) {
             lastSearch = Date.now();
-            const found = await changes(catchUp ? CATCH_UP : 1);
+            const found = await changes(pages);
             lastSearch = Date.now();      // a catch-up's last page, so the next look is a minute after it
             // More changed than the answer holds: `since` stays, and the snapshot is read again to catch up from,
             // rather than paging further. If that was already a catch-up from it, the next look pages as before.
@@ -389,6 +418,7 @@
       open.forEach(pr => { pr.fresh = false; });
       closedAt.forEach((at, number) => { if (at < Date.now() - LANDED) closedAt.delete(number); });
       seenAt.forEach((at, number) => { if (at < applied - MARGIN) seenAt.delete(number); });
+      while (asked.length && asked[0] <= Date.now() - 60 * 1000) asked.shift();
     }
 
     function schedule(delay) {

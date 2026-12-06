@@ -2,12 +2,12 @@
 //   node --test tests/live_stars.test.mjs
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync, writeFileSync, readFileSync, rmSync} from 'node:fs';
+import {mkdtempSync, writeFileSync, readFileSync, rmSync, existsSync} from 'node:fs';
 import {join, dirname} from 'node:path';
 import {tmpdir} from 'node:os';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-import {openPulls, serialize, SnapshotError, GRAPHQL} from '../scripts/live_stars.mjs';
+import {openPulls, serialize, run, scrub, SnapshotError, GRAPHQL} from '../scripts/live_stars.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const node = n => ({number: n, title: `Pull request ${n}`, createdAt: `2026-11-${String(1 + n % 28).padStart(2, '0')}T10:00:00Z`,
@@ -153,4 +153,45 @@ test('the command leaves the previous file when it cannot read the whole list', 
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }
+});
+
+// The command, run in-process with the stand-in endpoint: what it writes, refuses and prints.
+async function command(args, {nodes, env = {}, fetch} = {}) {
+  const lines = [];
+  const status = await run(args, {env: {GITHUB_TOKEN: 'ghs_secret123', ...env}, fetch: fetch || endpoint(nodes).fetch, retryDelay: 1,
+                                  log: line => lines.push(line), err: line => lines.push(line)});
+  return {status, text: lines.join('\n')};
+}
+
+test('the command refuses an empty list, and one under half the last published, unless told to', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'live-stars-'));
+  try {
+    const out = join(dir, 'open-prs.json'), previous = join(dir, 'previous.json');
+    const many = Array.from({length: 300}, (_, i) => node(i + 1));
+    assert.equal((await command([out], {nodes: []})).status, 1, 'none at all');
+    assert.ok(!existsSync(out));
+    assert.equal((await command([out], {nodes: many})).status, 0, 'no previous file: accepted');
+    writeFileSync(previous, readFileSync(out));
+    rmSync(out);
+    const fewer = await command([out, '--previous', previous], {nodes: many.slice(0, 120)});
+    assert.equal(fewer.status, 1);
+    assert.match(fewer.text, /120 open pull requests against 300/);
+    assert.ok(!existsSync(out));
+    assert.equal((await command([out, '--previous', previous], {nodes: many.slice(0, 160)})).status, 0, 'a smaller drop is real');
+    assert.equal((await command([out, '--previous', previous], {nodes: many.slice(0, 120), env: {LIVE_STARS_ALLOW_DROP: '1'}})).status, 0);
+    assert.equal(JSON.parse(readFileSync(out, 'utf8')).count, 120, 'told to: written');
+    assert.equal((await command([out, '--previous', join(dir, 'missing.json')], {nodes: many.slice(0, 10)})).status, 0);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('the command never prints the token', async () => {
+  const leaky = async () => Response.json({errors: [{type: 'FORBIDDEN', message: 'token ghs_secret123 cannot read this'}]});
+  const r = await command([join(tmpdir(), 'never-written.json')], {fetch: leaky});
+  assert.equal(r.status, 1);
+  assert.match(r.text, /token \*\*\* cannot read this/);
+  assert.ok(!r.text.includes('ghs_secret123'));
+  assert.equal(scrub('a ghs_x b ghs_x', 'ghs_x'), 'a *** b ***');
+  assert.equal(scrub('nothing', ''), 'nothing');
 });

@@ -2,7 +2,7 @@
 /* The open pull-request snapshot for the Atlas's live stars (atlas/src/live.js), made with a token by the scheduled
    workflow .github/workflows/live-stars.yml:
 
-     GITHUB_TOKEN=… node scripts/live_stars.mjs OUT.json [--repo TauCetiProject/TauCeti]
+     GITHUB_TOKEN=… node scripts/live_stars.mjs OUT.json [--previous LAST.json] [--repo TauCetiProject/TauCeti]
 
    One GraphQL query, paged 100 at a time oldest first, lists every open pull request of a repository with only what
    the page needs to draw its star: number, title, author, creation time and the labels that name its roadmaps
@@ -19,9 +19,11 @@
 
    A list that is not whole is never written: a refused or failed page (after a retry), an error in GraphQL's
    answer, or a list much shorter than the count GitHub gave throws a SnapshotError, the command exits with status 1
-   (2 for bad arguments) and the file stays as it was. Node 20 or later, no dependencies; the functions are exported
+   (2 for bad arguments) and the file stays as it was. Nor is a list that is empty, or under half the count of the
+   last published file (--previous): that is more likely a fault than the repository. For a genuine mass closing,
+   LIVE_STARS_ALLOW_DROP=1 publishes it. Node 20 or later, no dependencies; the functions are exported
    for tests/live_stars.test.mjs. 1,500 pull requests are ~285 KB of JSON, ~58 KB gzipped. */
-import {writeFileSync, renameSync, realpathSync} from 'node:fs';
+import {readFileSync, writeFileSync, renameSync, realpathSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 
 export const GRAPHQL = 'https://api.github.com/graphql';
@@ -46,7 +48,7 @@ export const RECENT = 15 * 60 * 1000;
 const LANDED = 60 * 60 * 1000;      // bors closes a pull request some minutes after its commit lands (src/live.js)
 
 export class SnapshotError extends Error {
-  // kind: 'rate_limited' (resetAt says when to try again, ms), 'http', 'graphql' or 'incomplete'.
+  // kind: 'rate_limited' (resetAt says when to try again, ms), 'http', 'graphql', 'incomplete' or 'doubtful'.
   constructor(kind, message, extra = {}) { super(message); this.name = 'SnapshotError'; this.kind = kind; Object.assign(this, extra); }
 }
 
@@ -144,25 +146,46 @@ export function serialize(snapshot) {
   return {content, body: `{"generated":${JSON.stringify(generated)},${content.slice(1)}`};
 }
 
-// The command.
-async function main(args) {
-  let out = null, repo = process.env.LIVE_REPO || 'TauCetiProject/TauCeti';
+// Error text with the token taken out, should GitHub or a network error ever echo it.
+export const scrub = (text, secret) => secret ? String(text).split(secret).join('***') : String(text);
+
+// Why a list that was read whole should still not be published, or null: none at all, or under half of the last
+// published file's count, is more likely a fault than the repository (LIVE_STARS_ALLOW_DROP=1 publishes it anyway).
+export function doubt(snapshot, previous) {
+  if (!snapshot.count) return 'no open pull requests at all';
+  const before = previous && Number.isSafeInteger(previous.count) ? previous.count : 0;
+  if (before && snapshot.count < before / 2) return `${snapshot.count} open pull requests against ${before} in the last file`;
+  return null;
+}
+
+// The command: run(args, {env, fetch, log, err}) gives the exit status.
+export async function run(args, {env = process.env, fetch = globalThis.fetch, log = console.log, err = console.error, retryDelay} = {}) {
+  let out = null, previousFile = null, repo = env.LIVE_REPO || 'TauCetiProject/TauCeti';
   for (let i = 0; i < args.length; i += 1) {
     if (args[i] === '--repo') repo = args[++i];
+    else if (args[i] === '--previous') previousFile = args[++i];
     else if (!out) out = args[i];
-    else { console.error(`unexpected argument ${args[i]}`); return 2; }
+    else { err(`unexpected argument ${args[i]}`); return 2; }
   }
-  if (!out || !/^[\w.-]+\/[\w.-]+$/.test(repo || '')) { console.error('usage: live_stars.mjs OUT.json [--repo owner/name]'); return 2; }
+  if (!out || !/^[\w.-]+\/[\w.-]+$/.test(repo || '')) {
+    err('usage: live_stars.mjs OUT.json [--previous LAST.json] [--repo owner/name]');
+    return 2;
+  }
+  const token = env.GITHUB_TOKEN || '';
   try {
-    const snapshot = await openPulls({repo, token: process.env.GITHUB_TOKEN});
+    const snapshot = await openPulls({repo, token, fetch, ...(retryDelay ? {retryDelay} : {})});
+    let previous = null;
+    try { previous = previousFile ? JSON.parse(readFileSync(previousFile, 'utf8')) : null; } catch (error) { previous = null; }
+    const why = doubt(snapshot, previous);
+    if (why && env.LIVE_STARS_ALLOW_DROP !== '1') throw new SnapshotError('doubtful', `${why}; set LIVE_STARS_ALLOW_DROP=1 to publish it`);
     writeFileSync(out + '.part', serialize(snapshot).body);
     renameSync(out + '.part', out);
-    console.log(`${snapshot.count} open pull requests of ${repo}, read at ${snapshot.generated}`);
+    log(`${snapshot.count} open pull requests of ${repo}, read at ${snapshot.generated}`);
     return 0;
   } catch (error) {
-    console.error(`no snapshot written: ${error.message}`);
+    err(scrub(`no snapshot written: ${error.message}`, token));
     return 1;
   }
 }
 
-if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = await main(process.argv.slice(2));
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = await run(process.argv.slice(2));

@@ -151,6 +151,21 @@ python3 tests/validate_browser.py
 
 It checks navigation, status persistence/import, mathematics rendering, companion links, filters, pins, mobile browsing and the independent offline download. `python3 tests/validate_lazy_browser.py` checks that the map is drawn before any part is read, that each panel reads the part it needs, the links that stand in for the READMEs, the search, and that the offline download carries every part. Reports and screenshots are written to a temporary directory. To check the hosted site, pass its URL as the first argument.
 
+### Equivalence with the base
+
+`tests/validate_equivalence_browser.py` checks that a change to the code leaves the map drawing and behaving exactly as before. It drives the same mouse, keyboard and touch input on two builds and, after every step, compares the chart's DOM, `debugState()`, tab order, what the pointer reaches on a grid and, on some steps, the exported SVG. On a pull request that changes `atlas/`, the website's `.github/workflows/atlas-equivalence.yml` runs it between the merge base and the head. A pull request meant to change what the Atlas shows carries the label `atlas-visible-change` or the text `[atlas-visible-change]` in its description: the check then reports the differences (artifact `atlas-equivalence-report`) without failing. To run it locally, from the website's root, with an authenticated `gh` (the build fetches the Tau Ceti snapshots once, for both builds):
+
+```sh
+git worktree add ../base origin/main                       # the reference
+git clone --depth 1 --filter=blob:none --sparse https://github.com/cbirkbeck/tauceti-explorer.git ../atlas-data
+git -C ../atlas-data sparse-checkout set data research/blueprint/papers research/blueprint/keydefs
+atlas/tests/build_equivalence_site.sh ../base ../atlas-data ../snapshots ../sites/base
+atlas/tests/build_equivalence_site.sh .       ../atlas-data ../snapshots ../sites/head
+python3 atlas/tests/validate_equivalence_browser.py --base ../sites/base --head ../sites/head   # --quick, --only NAME, --list
+```
+
+The data checkout takes about 1 GB of disk and each build 15 to 25 minutes. The full comparison (12 sequences, about 150 steps) took 18 minutes on a 16-core machine with no GPU that was busy with other work, `--quick` (4 sequences) 6. Exit status 1 means a step differs; the first difference of each sequence is printed.
+
 ## Licence and acknowledgements
 
 This repository uses the [Apache License 2.0](LICENSE), copied from the TauCetiRoadmap source. The roadmap material is derived from Tau Ceti and its contributors; see [NOTICE](NOTICE). Bundled D3 v5.15.0 retains Mike Bostock's copyright and its [BSD-style licence](vendor/D3-LICENSE.txt). KaTeX 0.16.28 is distributed under its [MIT licence](vendor/KaTeX-LICENSE.txt).

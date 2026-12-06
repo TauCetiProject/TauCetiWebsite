@@ -1,0 +1,699 @@
+#!/usr/bin/env python3
+"""Browser equivalence check: does a change to the Atlas's code leave the map drawing and behaving exactly as before?
+
+  python3 atlas/tests/validate_equivalence_browser.py --base SITE --head SITE [--quick] [--only NAME,NAME]
+                                                      [--report FILE] [--fail-fast] [--list] [--verbose]
+
+SITE is a built site, the folder served at / that holds atlas/index.html (and static/, the site bar the page links
+to): atlas/tests/build_equivalence_site.sh makes one from a checkout. Both sites should be built from the same data,
+so that only the code differs.
+
+Each named sequence below drives the same input (Playwright's mouse, keyboard and touchscreen, and element.focus()
+where a sequence says so) on the base page and then on the head page, each in a fresh browser context: Chromium,
+a fixed viewport, device scale 1, no request leaving the machine. After every step it records, on both pages:
+  - state:  the chart's hovered, selected and linked objects, camera, size, disk state, focused element, app state;
+  - debug:  graph.debugState() (what was drawn, which names and headings show, ...);
+  - dom:    the chart (#graph: the map's SVG, the stars' canvas element, the names-and-card SVG), each element with
+            its attributes sorted by name and its text; the canvas's pixels are not compared;
+  - tabs:   the chart's focusable elements in tab order;
+  - hits:   what the pointer reaches (document.elementFromPoint) on a 48 px grid over the chart;
+  - export: graph.exportSVG(), on the steps marked so.
+The head's record must equal the base's at every step. The first difference in each sequence is printed with the
+step, what differs and where; the sequence's later steps are not compared (they follow from the first difference).
+Exit status: 0 when every step of every sequence run is equal, 1 when any differs, 2 on bad arguments.
+
+--quick runs the short subset marked below (the overview and the three cases a review of the highlight paint asked
+to keep covered: coarse-focus-selected, disk-active-items, same-frame). --report FILE writes the
+outcome of every sequence, with its first difference, as JSON. --fail-fast stops at the first sequence that differs.
+
+Determinism: the page asks GitHub for open pull requests (the live stars) and loads a web font; every request off the
+local server is refused, on both pages alike, so the live stars are off. Pointer moves wait until the page has no
+frame pending, so a move never depends on how fast a page draws. Sequences that open the Mathlib disk run with
+reduced motion, so the disk opens at once instead of over frames that would vary from run to run.
+"""
+import argparse
+import functools
+import http.server
+import json
+import re
+import sys
+import threading
+import time
+import zlib
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+DESKTOP, PHONE = (1500, 950), (390, 844)
+VERBOSE = False
+# The pointer hit grid's spacing, in CSS pixels: about 600 points on the desktop chart. Each point is a hit test over
+# thousands of elements; a 24 px grid took 1.5 s a step, 48 px takes a quarter of that.
+HIT_GRID = 48
+
+# ----- in-page probes --------------------------------------------------------------------------------------------
+
+# Wait until no frame is pending (renderScheduled) and two more frames have passed.
+SETTLE = """async () => { const frame = () => new Promise(r => requestAnimationFrame(r));
+  for (let i = 0; i < 120; i++) { await frame(); const g = TauExplorer.graph; if (!g.renderScheduled) { await frame(); if (!TauExplorer.graph.renderScheduled) return i; } }
+  return -1; }"""
+
+# The chart's DOM, one line per element (its attributes sorted by name) or text, indented by depth. Attribute order and
+# whitespace-only text between elements change nothing that is drawn, so they are left out; everything else is exact.
+DOM = """() => { const out = [];
+  const walk = (n, depth) => {
+    if (n.nodeType === 3) { if (n.nodeValue.trim()) out.push(' '.repeat(depth) + JSON.stringify(n.nodeValue)); return; }
+    if (n.nodeType !== 1) return;
+    const attrs = [...n.attributes].map(a => a.name + '=' + JSON.stringify(a.value)).sort();
+    out.push(' '.repeat(depth) + '<' + n.localName + (attrs.length ? ' ' + attrs.join(' ') : ''));
+    for (const c of n.childNodes) walk(c, depth + 1); };
+  walk(TauExplorer.graph.container, 0); return out.join('\\n'); }"""
+
+STATE = """() => { const g = TauExplorer.graph, a = document.activeElement;
+  const desc = n => !n || n === document.body ? null : n.tagName.toLowerCase() + '.' + (n.getAttribute('class') || '') + '[' + (n.getAttribute('data-node-id') || n.getAttribute('aria-label') || '') + ']';
+  return { hoveredId: g.hoveredId, selectedId: g.selectedId, hoveredLinkId: g.hoveredLinkId, selectedLinkId: g.selectedLinkId,
+           transform: [g.transform.x, g.transform.y, g.transform.k], size: [g.width, g.height], disk: g.diskState || null,
+           focus: desc(a), app: TauExplorer.getState() }; }"""
+
+# The chart's focusable elements in the order Tab visits them (positive tabindex first, then document order).
+TABS = """() => { const all = [...TauExplorer.graph.container.querySelectorAll('[tabindex], a[href], button, input, select, textarea')]
+    .filter(e => !e.disabled && e.tabIndex >= 0);
+  const order = all.map((e, i) => [e, i]).sort((a, b) => ((a[0].tabIndex || 1e9) - (b[0].tabIndex || 1e9)) || a[1] - b[1]);
+  return order.map(([e]) => e.localName + '.' + (e.getAttribute('class') || '') + '[' + (e.getAttribute('data-node-id') || e.getAttribute('aria-label') || '') + '] tabindex=' + e.tabIndex); }"""
+
+# What the pointer reaches on a grid over the chart: the element's tag and class, and the object it belongs to.
+HITS = """(step) => { const box = TauExplorer.graph.container.getBoundingClientRect(), out = [];
+  for (let y = box.top + step / 2; y < box.bottom; y += step) for (let x = box.left + step / 2; x < box.right; x += step) {
+    const e = document.elementFromPoint(x, y), owner = e && e.closest('[data-node-id]');
+    out.push(Math.round(x) + ',' + Math.round(y) + ' ' + (e ? e.localName + '.' + (e.getAttribute('class') || '') : '-') + (owner ? ' ' + owner.getAttribute('data-node-id') : '')); }
+  return out; }"""
+
+# Objects of one level drawn now whose own mark takes the pointer, nearest the chart's middle first (with links first
+# if asked): [{id, x, y, degree}].
+PICK = """([level, n, linked]) => { const g = TauExplorer.graph, u = TauExplorer.getUniverse(), r = g.svg.node().getBoundingClientRect(), t = g.transform;
+  const degree = new Map(), add = (edges, both) => (edges || []).forEach(e => { degree.set(e.target, (degree.get(e.target) || 0) + 1); if (both) degree.set(e.source, (degree.get(e.source) || 0) + 1); });
+  if (level === 'constellation') add(u.constellationEdges, true);
+  if (level === 'star') add(u.starEdges, true);
+  if (level === 'artefact') add(u.artefactEdges, false);
+  const sel = { constellation: '.tau-layer-constellation g.tau-constellation', star: '.tau-layer-star g.tau-star', planet: '.tau-layer-planet g.tau-planet', artefact: '.tau-layer-artefact g.tau-artefact' }[level];
+  const out = [];
+  document.querySelectorAll('#graph ' + sel).forEach(el => { const id = el.getAttribute('data-node-id'), n = u.byId.get(id);
+    if (!n) return; const x = r.left + n.x * t.k + t.x, y = r.top + n.y * t.k + t.y;
+    if (x < r.left + 40 || x > r.right - 40 || y < r.top + 40 || y > r.bottom - 40) return;
+    const hit = document.elementFromPoint(x, y), owner = hit && hit.closest('[data-node-id]');
+    if (!owner || owner.getAttribute('data-node-id') !== id || owner.classList.contains('tau-label')) return;
+    out.push({ id, x, y, degree: degree.get(id) || 0, d: Math.hypot(x - (r.left + r.width / 2), y - (r.top + r.height / 2)) }); });
+  out.sort((a, b) => (linked ? (b.degree > 0) - (a.degree > 0) : 0) || a.d - b.d || (a.id < b.id ? -1 : 1));
+  return out.slice(0, n); }"""
+
+# Mathlib disk items drawn now whose own star takes the pointer, nearest the chart's middle first: [{id, x, y, tier}].
+DISK_PICK = """([n, tier]) => { const g = TauExplorer.graph, r = g.svg.node().getBoundingClientRect(), byId = new Map(((g.universe.disk || {}).items || []).map(d => [d.id, d])), out = [];
+  document.querySelectorAll('#graph g.tau-disk-item').forEach(el => { const d = byId.get(el.getAttribute('data-node-id')), hit = el.querySelector('.tau-disk-hit');
+    if (!d || !hit || (tier && d.tier !== tier)) return;
+    const p = new DOMPoint(d.x, d.y).matrixTransform(hit.getScreenCTM()), x = p.x, y = p.y;
+    if (x < r.left + 40 || x > r.right - 40 || y < r.top + 40 || y > r.bottom - 40) return;
+    const owner = (document.elementFromPoint(x, y) || document.body).closest('[data-node-id]');
+    if (!owner || owner.getAttribute('data-node-id') !== d.id || owner.classList.contains('tau-label')) return;
+    out.push({ id: d.id, x, y, tier: d.tier, d: Math.hypot(x - (r.left + r.width / 2), y - (r.top + r.height / 2)) }); });
+  out.sort((a, b) => a.d - b.d || (a.id < b.id ? -1 : 1));
+  return out.slice(0, n); }"""
+
+# An object's screen point, if the pointer there reaches the object itself.
+POINT = """(id) => { const g = TauExplorer.graph, n = TauExplorer.getUniverse().byId.get(id), r = g.svg.node().getBoundingClientRect(), t = g.transform;
+  if (!n || !Number.isFinite(n.x)) return null;
+  const x = r.left + n.x * t.k + t.x, y = r.top + n.y * t.k + t.y;
+  if (x < r.left + 30 || x > r.right - 30 || y < r.top + 30 || y > r.bottom - 30) return null;
+  const owner = (document.elementFromPoint(x, y) || document.body).closest('[data-node-id]');
+  return owner && owner.getAttribute('data-node-id') === id && !owner.classList.contains('tau-label') ? { id, x, y } : null; }"""
+
+# Names that take the pointer (areas and fields), whose middle reaches the name itself.
+NAMES = """(kind) => { const out = [];
+  document.querySelectorAll('#graph .tau-label-' + kind).forEach(el => { const rect = el.querySelector('rect.tau-label-hit'); if (!rect) return; const b = rect.getBoundingClientRect();
+    if (!b.width) return; const x = b.left + b.width / 2, y = b.top + b.height / 2;
+    if (document.elementFromPoint(x, y) === rect) out.push({ id: el.getAttribute('data-label-for'), field: el.classList.contains('is-field'), x, y }); });
+  return out; }"""
+
+# Two points along a link from or to `id` (its wide edge that takes the pointer) where the pointer reaches the link.
+LINK = """([id, fractions, index]) => { const hits = [...document.querySelectorAll('#graph path.tau-link-hit')].filter(h => !id || h.getAttribute('data-source') === id || h.getAttribute('data-target') === id);
+  const at = h => { const m = h.getScreenCTM(), L = h.getTotalLength(); return fractions.map(f => { const p = h.getPointAtLength(L * f), q = new DOMPoint(p.x, p.y).matrixTransform(m); return [q.x, q.y]; })
+    .filter(([x, y]) => document.elementFromPoint(x, y) === h); };
+  const usable = hits.map(h => [h, at(h)]).filter(([, points]) => points.length).sort((a, b) => (b[1].length > 1) - (a[1].length > 1)), pick = usable[index || 0];
+  if (!pick) return null;
+  const [h, points] = pick;
+  return { source: h.getAttribute('data-source'), target: h.getAttribute('data-target'), count: hits.length, points: [points[0], points[points.length - 1]] }; }"""
+
+# A point of the chart where the pointer reaches the bare map.
+EMPTY = """() => { const svg = TauExplorer.graph.svg.node(), r = svg.getBoundingClientRect();
+  for (let j = 1; j < 12; j++) for (let i = 1; i < 16; i++) { const x = r.left + r.width * i / 16, y = r.top + r.height * j / 12; if (document.elementFromPoint(x, y) === svg) return [x, y]; }
+  return null; }"""
+
+SUN = """() => { const el = document.querySelector('#graph .tau-core-hit'); if (!el) return null; const b = el.getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; }"""
+FOCUS_ID = """(id) => { const el = document.querySelector('#graph [data-node-id="' + CSS.escape(id) + '"][tabindex]'); if (el) el.focus(); return !!el; }"""
+BLUR = "() => document.activeElement && document.activeElement.blur()"
+# The roadmap with the most links among those with at least four layers (ties by id).
+BIG_ROADMAP = """() => { const u = TauExplorer.getUniverse(), deg = new Map(); u.starEdges.forEach(e => deg.set(e.source, (deg.get(e.source) || 0) + 1));
+  const c = u.constellations.filter(c => !c.unmapped && c.starIds.length >= 4).map(c => [c, c.starIds.reduce((s, id) => s + (deg.get(id) || 0), 0)]).sort((a, b) => b[1] - a[1] || (a[0].id < b[0].id ? -1 : 1));
+  return c.length ? c[0][0].id : null; }"""
+# The progress record's id for a map object (the layer a star stands for), or null.
+STAGE_OF = """(id) => { const P = TauExplorer.progress, n = TauExplorer.getUniverse().byId.get(id);
+  return [id, id.replace(/^[a-z]+:/, ''), n && n.stageId, n && n.stage && n.stage.id, n && n.layerId, n && n.sourceId].filter(Boolean).find(x => P.stages.has(x)) || null; }"""
+# The disk open with no motion, the camera on it at `f` times its framing scale, a little off the sun at angle `a`.
+INTO_DISK = """([f, a]) => { const g = TauExplorer.graph, d = g.universe.disk; if (!d) return false; if (g.diskState !== 'open') g.setDisk('open', false);
+  const k = g.diskTransform().k * f, px = Math.cos(a) * d.outer * .5, py = Math.sin(a) * d.outer * .5;
+  g.travel(d3.zoomIdentity.translate(g.width / 2 - px * k, g.height / 2 - py * k).scale(k), false); return true; }"""
+
+
+def first_line_diff(a, b):
+    """The first differing line of two DOM texts: (index, line A, line B, the element's ancestors)."""
+    la, lb = a.split('\n'), b.split('\n')
+    i = next((i for i, (x, y) in enumerate(zip(la, lb)) if x != y), min(len(la), len(lb)))
+    path, depth = [], len(la[i]) - len(la[i].lstrip(' ')) if i < len(la) else 0
+    for line in reversed(la[:i]):
+        d = len(line) - len(line.lstrip(' '))
+        if d < depth and line.lstrip().startswith('<'):
+            path.append(short(line)); depth = d
+            if d == 0 or len(path) == 4: break
+    return i, (la[i] if i < len(la) else '(end)'), (lb[i] if i < len(lb) else '(end)'), ' > '.join(reversed(path))
+
+
+ATTR = re.compile(r' ([^\s=]+)=("(?:[^"\\]|\\.)*")')
+
+
+def attrs_of(line):
+    """An element line's attributes: {name: value as written (JSON)}."""
+    return {k: v for k, v in ATTR.findall(line)}
+
+
+def short(line):
+    """An element line shortened to its tag, first two classes and object id."""
+    s = line.strip()
+    a = {k: json.loads(v) for k, v in attrs_of(s).items()}
+    cls, node = a.get('class', ''), a.get('data-node-id', '')
+    return s[1:].split(' ', 1)[0] + ''.join('.' + c for c in cls.split()[:2]) + (f'[{node}]' if node else '')
+
+
+def attr_diff(x, y):
+    """For two lines of the same element, the attributes that differ: {name: [base, head]}; else None."""
+    if not (x.strip().startswith('<') and y.strip().startswith('<')) or x.strip().split(' ')[0] != y.strip().split(' ')[0]:
+        return None
+    a, b = attrs_of(x), attrs_of(y)
+    return {k: [a.get(k), b.get(k)] for k in sorted(set(a) | set(b)) if a.get(k) != b.get(k)}
+
+
+def json_diff(a, b, path=''):
+    """The first path at which two JSON values differ, with both values there."""
+    if type(a) is not type(b):
+        return path or '.', a, b
+    if isinstance(a, dict):
+        for k in list(a) + [k for k in b if k not in a]:
+            if k not in a or k not in b:
+                return f'{path}.{k}', a.get(k, '(missing)'), b.get(k, '(missing)')
+            d = json_diff(a[k], b[k], f'{path}.{k}')
+            if d: return d
+        return None
+    if isinstance(a, list):
+        for i, (x, y) in enumerate(zip(a, b)):
+            d = json_diff(x, y, f'{path}[{i}]')
+            if d: return d
+        return (f'{path} (length)', len(a), len(b)) if len(a) != len(b) else None
+    return None if a == b else (path or '.', a, b)
+
+
+def clip(value, n=300):
+    s = value if isinstance(value, str) else json.dumps(value)
+    return s if len(s) <= n else s[:n] + f'... ({len(s)} chars)'
+
+
+def compare(a, b):
+    """What differs between two records of the same step, most telling first: [text]."""
+    out = []
+    if a['state'] != b['state']:
+        p, x, y = json_diff(a['state'], b['state'])
+        out.append(f'state{p}: base {clip(x)} / head {clip(y)}')
+    if a['debug'] != b['debug']:
+        p, x, y = json_diff(json.loads(a['debug']), json.loads(b['debug'])) or ('', '(same values, different text)', '')
+        out.append(f'debugState(){p}: base {clip(x)} / head {clip(y)}')
+    if a['dom'] != b['dom']:
+        i, x, y, where = first_line_diff(a['dom'], b['dom'])
+        attrs = attr_diff(x, y)
+        detail = f'attributes {json.dumps(attrs)}' if attrs else f'\n        base: {clip(x)}\n        head: {clip(y)}'
+        out.append(f'dom line {i + 1} (in {where or "#graph"}, {short(x) if x.strip().startswith("<") else "text"}): {detail}')
+    if a['tabs'] != b['tabs']:
+        i = next((i for i, (x, y) in enumerate(zip(a['tabs'], b['tabs'])) if x != y), min(len(a['tabs']), len(b['tabs'])))
+        out.append(f'tab order at {i + 1} of {len(a["tabs"])}/{len(b["tabs"])}: base {clip(a["tabs"][i] if i < len(a["tabs"]) else "(end)")} / head {clip(b["tabs"][i] if i < len(b["tabs"]) else "(end)")}')
+    if a['hits'] != b['hits']:
+        diffs = [(x, y) for x, y in zip(a['hits'], b['hits']) if x != y]
+        out.append(f'pointer hit grid: {len(diffs) or "length"} points differ; first: base {clip(diffs[0][0]) if diffs else len(a["hits"])} / head {clip(diffs[0][1]) if diffs else len(b["hits"])}')
+    if a['export'] != b['export']:
+        x, y = a['export'] or '', b['export'] or ''
+        i = next((i for i, (p, q) in enumerate(zip(x, y)) if p != q), min(len(x), len(y)))
+        out.append(f'exportSVG() at character {i} (lengths {len(x)}/{len(y)}):\n        base: {x[max(0, i - 120):i + 120]!r}\n        head: {y[max(0, i - 120):i + 120]!r}')
+    return out
+
+
+# ----- running a sequence on one page ----------------------------------------------------------------------------
+
+def pack(rec):
+    """A record kept for the head's run to compare with: its long texts (several MB each) compressed."""
+    return {k: zlib.compress(v.encode(), 1) if k in ('dom', 'debug', 'export') and v is not None else v for k, v in rec.items()}
+
+
+def unpack(rec):
+    return {k: zlib.decompress(v).decode() if k in ('dom', 'debug', 'export') and v is not None else v for k, v in rec.items()}
+
+
+class Differs(Exception):
+    pass
+
+
+class Run:
+    """One page driven through a sequence. The base's run keeps its records (compressed); the head's compares each
+    record with the base's as it is taken and stops at the first difference."""
+
+    def __init__(self, page, label, reference=None):
+        self.page, self.label, self.reference = page, label, reference
+        self.records, self.count, self.first = [], 0, None
+
+    def settle(self, extra=0):
+        if extra: self.page.wait_for_timeout(extra)
+        return self.page.evaluate(SETTLE)
+
+    def ev(self, js, arg=None):
+        return self.page.evaluate(js, arg)
+
+    def move(self, x, y):
+        self.page.mouse.move(x, y); self.settle()
+
+    def snap(self, name, wait=150, export=False):
+        # At least 150 ms before every record: the chart's focus timer (scheduleFocus, 90 ms after the camera or the
+        # pointer settles) sets graph.lastFocus and the app's view. Recorded before it fires, the same build differs
+        # from itself between two runs; after it, both pages have reached the same state.
+        self.settle(max(wait, 150))
+        # debugState() comes over as JSON text: as an object (several MB) it takes seconds to pass, as text a tenth.
+        rec = {'step': name, 'state': self.ev(STATE), 'debug': self.ev('() => JSON.stringify(TauExplorer.graph.debugState())'),
+               'dom': self.ev(DOM), 'tabs': self.ev(TABS), 'hits': self.ev(HITS, HIT_GRID), 'export': self.ev('() => TauExplorer.graph.exportSVG()') if export else None}
+        self.settle()
+        self.count += 1
+        if VERBOSE:
+            st = rec['state']
+            print(f'     {self.label} {self.count:3d} {name}  [hovered {st["hoveredId"]}, selected {st["selectedId"]}, focus {st["focus"]}, dom {len(rec["dom"])}]', flush=True)
+        if self.reference is None:
+            self.records.append(pack(rec))
+            return
+        if self.count > len(self.reference):
+            self.first = {'step': self.count, 'name': name, 'problems': ['the head takes more steps than the base']}
+            raise Differs()
+        base = unpack(self.reference[self.count - 1])
+        problems = ([f'the sequences diverged: base step "{base["step"]}", head step "{name}"'] if base['step'] != name else []) + compare(base, rec)
+        if problems:
+            self.first = {'step': self.count, 'name': base['step'], 'problems': problems}
+            raise Differs()
+
+    def empty(self):
+        return self.ev(EMPTY)
+
+    def off(self, name='pointer off the marks'):
+        p = self.empty()
+        if p: self.move(*p)
+        self.snap(name)
+
+    def hover_objects(self, level, n, tag, linked=False):
+        picks = self.ev(PICK, [level, n, linked])
+        for o in picks:
+            self.move(o['x'], o['y']); self.snap(f'{tag}: hover {level} {o["id"]}')
+        return picks
+
+    def onto_link(self, o, tag, click=False):
+        """From the hovered object o onto one of its links, along it, then (optionally) click it and click it again."""
+        self.move(o['x'], o['y'])
+        link = self.ev(LINK, [o['id'], [.3, .5, .4, .2, .6, .12, .7], 0])
+        if not link: self.snap(f'{tag}: {o["id"]} has no link drawn'); return None
+        self.move(*link['points'][0]); self.snap(f'{tag}: onto its link {link["source"]} -> {link["target"]}')
+        self.move(*link['points'][1]); self.snap(f'{tag}: along the link')
+        if click:
+            self.page.mouse.click(*link['points'][1]); self.settle(); self.snap(f'{tag}: click the link (its card)', export=True)
+            self.move(o['x'], o['y']); self.snap(f'{tag}: back onto {o["id"]} with the link selected')
+            again = self.ev(LINK, [o['id'], [.5, .4, .3, .6, .2, .12, .7], 0])
+            if again:
+                self.move(*again['points'][0]); self.page.mouse.click(*again['points'][0]); self.settle(); self.snap(f'{tag}: click the link again')
+        return link
+
+    def zoom_to(self, id_, tag):
+        self.ev("id => TauExplorer.graph.zoomTo(id, false)", id_); self.snap(f'{tag}: camera to {id_}', 400)
+
+    def focus(self, id_, name):
+        self.ev(FOCUS_ID, id_); self.snap(name)
+
+    def key(self, key, name, wait=250):
+        self.page.keyboard.press(key); self.settle(); self.snap(name, wait)
+
+
+# ----- the sequences ---------------------------------------------------------------------------------------------
+
+def seq_overview(r):
+    """Roadmaps hovered at the overview, their links hovered and chosen, roadmap to roadmap with no stop between."""
+    r.off('loaded, pointer on the bare map')
+    picks = r.hover_objects('constellation', 5, 'overview', linked=True)
+    r.off()
+    if picks:
+        r.onto_link(picks[0], 'overview', click=True)
+        r.off('off the link')
+        if len(picks) > 2:
+            r.move(picks[1]['x'], picks[1]['y']); r.move(picks[2]['x'], picks[2]['y']); r.snap('roadmap to roadmap directly')
+            r.move(picks[1]['x'], picks[1]['y']); r.snap('and back')
+        # Over many roadmaps with no wait between moves.
+        many = r.ev(PICK, ['constellation', 20, True])
+        for p in many: r.page.mouse.move(p['x'], p['y'])
+        r.snap(f'rapid hover over {len(many)} roadmaps', 500)
+    r.off()
+
+
+def seq_tauceti(r):
+    """The Tau Ceti page: roadmaps hovered, a link chosen."""
+    r.off('loaded')
+    picks = r.hover_objects('constellation', 3, 'tauceti', linked=True)
+    if picks: r.onto_link(picks[0], 'tauceti', click=True)
+    r.off()
+
+
+def seq_names(r):
+    """Area and field names hovered, at the overview and inside the largest area."""
+    r.off('loaded')
+    for kind in ['galaxy', 'field']:
+        names = r.ev(NAMES, kind)
+        for n in names[:1]: r.move(n['x'], n['y']); r.snap(f'hover {kind} name {n["id"]}')
+        r.off()
+    area = r.ev("() => TauExplorer.getUniverse().galaxies.slice().sort((a, b) => b.count - a.count || (a.id < b.id ? -1 : 1))[0].id")
+    r.zoom_to(area, 'area')
+    for n in r.ev(NAMES, 'galaxy')[:1]: r.move(n['x'], n['y']); r.snap(f'inside the area: hover area name {n["id"]}')
+    picks = r.hover_objects('constellation', 3, 'inside the area', linked=True)
+    if picks: r.onto_link(picks[0], 'inside the area', click=True)
+    r.off()
+
+
+def seq_stars(r):
+    """Inside a roadmap: its layers hovered and a layer's link chosen; inside a layer, its planets."""
+    rid = r.ev(BIG_ROADMAP)
+    r.zoom_to(rid, 'roadmap')
+    stars = r.hover_objects('star', 4, 'roadmap', linked=True)
+    if stars: r.onto_link(stars[0], 'layer link', click=True)
+    r.off()
+    sid = r.ev("""(rid) => { const u = TauExplorer.getUniverse(), s = u.byId.get(rid).starIds.map(id => u.byId.get(id)).filter(s => s.planetIds.length).sort((a, b) => b.planetIds.length - a.planetIds.length || (a.id < b.id ? -1 : 1))[0]; return s ? s.id : null; }""", rid)
+    if sid:
+        r.zoom_to(sid, 'layer')
+        r.hover_objects('planet', 3, 'layer system')
+        r.hover_objects('star', 2, 'layer system')
+        r.off()
+
+
+def seq_focus(r):
+    """Keyboard: focus, Tab and Shift+Tab over the roadmaps; a link focused and chosen with Enter."""
+    r.off('loaded')
+    picks = r.ev(PICK, ['constellation', 2, True])
+    if not picks: return
+    r.focus(picks[0]['id'], f'focus() on roadmap {picks[0]["id"]}')
+    for i in range(3): r.key('Tab', f'Tab {i + 1}')
+    r.key('Shift+Tab', 'Shift+Tab')
+    r.ev(BLUR); r.snap('blur')
+    r.move(picks[0]['x'], picks[0]['y']); r.snap(f'hover {picks[0]["id"]}')
+    r.ev("id => { const h = [...document.querySelectorAll('#graph path.tau-link-hit')].find(h => h.getAttribute('data-source') === id || h.getAttribute('data-target') === id); if (h) h.focus(); }", picks[0]['id'])
+    r.snap('focus() on its first link')
+    r.key('Enter', 'Enter on the link (its card)')
+    r.key('Tab', 'Tab from the link')
+    # The pointer onto another roadmap while one has the focus.
+    if len(picks) > 1: r.move(picks[1]['x'], picks[1]['y']); r.snap(f'pointer onto {picks[1]["id"]} while another has the focus')
+    r.ev(BLUR); r.snap('blur')
+    r.off()
+
+
+def seq_selected(r):
+    """A roadmap clicked (selected, its panel open), others hovered and focused while it stays selected; Escape."""
+    r.off('loaded')
+    picks = r.ev(PICK, ['constellation', 3, True])
+    if not picks: return
+    o = picks[0]
+    r.move(o['x'], o['y']); r.page.mouse.click(o['x'], o['y']); r.snap(f'click roadmap {o["id"]} (selected, panel open)', 1800, export=True)
+    r.off('pointer off, the selection stays')
+    r.ev("() => TauExplorer.graph.fitAll(false)"); r.snap('camera to the overview, selection kept', 500)
+    others = r.ev(PICK, ['constellation', 2, True])
+    for p in others: r.move(p['x'], p['y']); r.snap(f'hover {p["id"]} while {o["id"]} is selected')
+    r.off()
+    me = r.ev(POINT, o['id'])
+    if me: r.onto_link(me, 'selected roadmap', click=True)
+    r.off()
+    if others:
+        r.focus(others[-1]['id'], 'focus() on another roadmap while selected')
+        r.key('Tab', 'Tab while selected')
+        r.ev(BLUR); r.snap('blur')
+    r.key('Escape', 'Escape clears the selection', 1500)
+    r.off()
+
+
+def seq_camera(r):
+    """Pan by dragging from a hovered roadmap, wheel zoom over one, a fast sweep with no waits."""
+    r.off('loaded')
+    picks = r.ev(PICK, ['constellation', 2, True])
+    if not picks: return
+    x, y = picks[0]['x'], picks[0]['y']
+    r.move(x, y); r.snap(f'hover {picks[0]["id"]}')
+    r.page.mouse.down()
+    for i in range(1, 11): r.page.mouse.move(x + 18 * i, y + 9 * i); r.settle()
+    r.page.mouse.up(); r.snap('pan by dragging from the hovered roadmap', 400)
+    picks = r.hover_objects('constellation', 2, 'after the pan', linked=True)
+    if picks:
+        r.move(picks[0]['x'], picks[0]['y'])
+        for _ in range(3): r.page.mouse.wheel(0, -120); r.settle(60)
+        r.snap('wheel zoom in over a hovered roadmap', 400)
+        r.hover_objects('constellation', 2, 'after the zoom', linked=True)
+    box = r.ev("() => { const b = TauExplorer.graph.svg.node().getBoundingClientRect(); return [b.left, b.top, b.width, b.height]; }")
+    for i in range(80):
+        t = i / 79; r.page.mouse.move(box[0] + box[2] * (.1 + .8 * t), box[1] + box[3] * (.3 + .4 * ((i % 10) / 9)))
+    r.snap('a fast sweep (no waits between moves)', 500)
+    r.off()
+
+
+def seq_disk(r):
+    """The Mathlib disk: the sun hovered (the disk peeks), clicked (it opens), its items hovered and one chosen."""
+    r.off('loaded')
+    sun = r.ev(SUN)
+    if not sun: r.snap('no disk on this page'); return
+    r.move(*sun); r.snap('hover the sun (the disk peeks)', 700)
+    for p in r.ev(PICK, ['constellation', 2, True]): r.move(p['x'], p['y']); r.snap(f'from the sun to {p["id"]}', 600)
+    r.move(*sun); r.page.mouse.click(*sun); r.snap('click the sun (the disk opens)', 1500)
+    for o in r.ev(DISK_PICK, [3, 0]): r.move(o['x'], o['y']); r.snap(f'open disk: hover item {o["id"]}')
+    r.off()
+    items = r.ev(DISK_PICK, [3, 0])
+    if items:
+        o = items[0]; r.move(o['x'], o['y']); r.page.mouse.click(o['x'], o['y']); r.snap(f'click disk item {o["id"]} (selected)', 1500, export=True)
+        r.off('pointer off, the disk item selected')
+        for p in items[1:]: r.move(p['x'], p['y']); r.snap(f'hover {p["id"]} while a disk item is selected')
+        r.key('Escape', 'Escape', 1500)
+    r.off()
+
+
+def seq_phone(r):
+    """A phone: a roadmap tapped (selected), its links tapped, another roadmap tapped."""
+    r.snap('loaded (phone)')
+    picks = r.ev(PICK, ['constellation', 3, True])
+    if not picks: return
+    o = picks[0]
+    r.page.touchscreen.tap(o['x'], o['y']); r.snap(f'tap roadmap {o["id"]} (selected)', 1800, export=True)
+    link = r.ev(LINK, [o['id'], [.5, .4, .3, .2, .12, .08, .6], 0])
+    if link:
+        r.page.touchscreen.tap(*link['points'][0]); r.snap(f'tap its link {link["source"]} -> {link["target"]} (card)', 600, export=True)
+        r.page.touchscreen.tap(*link['points'][0]); r.snap('tap the link again', 600)
+    for p in r.ev(PICK, ['constellation', 2, True])[1:]: r.page.touchscreen.tap(p['x'], p['y']); r.snap(f'tap another roadmap {p["id"]}', 1800)
+
+
+def seq_coarse_focus_selected(r):
+    """A coarse pointer (a phone): keyboard focus moving over roadmaps while one is selected. There the highlight
+    follows the selection, not the focus, so the focus changes only which roadmap is marked hovered."""
+    r.snap('loaded (phone)')
+    picks = r.ev(PICK, ['constellation', 4, True])
+    if not picks: r.snap('no roadmap to tap here'); return
+    o = picks[0]
+    r.page.touchscreen.tap(o['x'], o['y']); r.snap(f'tap roadmap {o["id"]} (selected)', 1800)
+    r.focus(o['id'], f'focus() on the selected roadmap {o["id"]}')
+    for i in range(3): r.key('Tab', f'Tab {i + 1} while selected')
+    r.key('Shift+Tab', 'Shift+Tab while selected')
+    r.ev(BLUR); r.snap('blur while selected')
+    r.focus(o['id'], 'focus() on the selected roadmap again')
+    r.key('Tab', 'Tab while selected, again')
+    r.key('Enter', 'Enter on the focused roadmap (selects it)', 1800)
+    r.key('Tab', 'Tab while the new one is selected')
+    r.ev(BLUR); r.snap('blur')
+
+
+def seq_disk_active_items(r):
+    """Mathlib disk items that exist only while highlighted: a header item (tier 2), drawn far out only while it is
+    the one highlighted, appears and disappears as the pointer and the focus move away and back, the camera still."""
+    r.off('loaded')
+    if not r.ev(INTO_DISK, [2.6, -2.2]): r.snap('no disk on this page'); return
+    r.snap('disk open, camera in close (header items drawn)', 600)
+    items = r.ev(DISK_PICK, [6, 2])
+    if not items: r.snap('no header item in reach'); return
+    t = items[0]
+    r.move(t['x'], t['y']); r.snap(f'hover header item {t["id"]}')
+    r.page.mouse.click(t['x'], t['y']); r.snap(f'click {t["id"]} (selected)', 1500)
+    r.off('pointer off')
+    r.ev("() => { const g = TauExplorer.graph; g.travel(g.diskTransform(), false); }")
+    r.snap('camera back out to the framed disk (header items not drawn, but for the selected one)', 600)
+    marks = r.ev(DISK_PICK, [3, 1])
+    for m in marks[:2]:
+        r.move(m['x'], m['y']); r.snap(f'hover landmark {m["id"]} while {t["id"]} is selected')
+        r.off(f'pointer off {m["id"]}')
+    if marks:
+        r.focus(marks[0]['id'], f'focus() on landmark {marks[0]["id"]}')
+        r.key('Tab', 'Tab to the next disk item')
+        r.ev(BLUR); r.snap('blur')
+    sun = r.ev(SUN)
+    if sun: r.move(*sun); r.snap('hover the sun'); r.off()
+    r.key('Escape', 'Escape clears the selection', 1500)
+    r.off()
+
+
+def seq_same_frame(r):
+    """A full render and a highlight paint requested in the same frame: a layer's progress set by hand (which
+    recolours the map) and the pointer entering or leaving an area's name, in one task, in either order. The full
+    render must win."""
+    r.off('loaded')
+    stages = r.ev("""(rid) => { const u = TauExplorer.getUniverse(); return u.byId.get(rid).starIds.map(id => (""" + STAGE_OF + """)(id)).filter(Boolean).slice(0, 2); }""", r.ev(BIG_ROADMAP))
+    areas = r.ev("() => [...document.querySelectorAll('#graph g.tau-label-galaxy')].map(el => el.getAttribute('data-label-for')).slice(0, 2)")
+    picks = r.ev(PICK, ['constellation', 1, True])
+    if len(stages) < 2 or len(areas) < 2: r.snap('no two layers with progress records and two area names here'); return
+    (sa, sb), (n1, n2) = stages, areas
+    if picks: r.move(picks[0]['x'], picks[0]['y']); r.snap(f'hover roadmap {picks[0]["id"]}')
+    r.off()
+    # A progress change takes every roadmap's element out and asks for a full render; an area's name stays. The
+    # pointer entering and leaving it is dispatched from the page's script, since a real pointer move cannot be put in
+    # the same frame as a script's call for certain.
+    pointer = "(area, type) => document.querySelector('#graph g.tau-label[data-label-for=\"' + CSS.escape(area) + '\"]').dispatchEvent(new MouseEvent(type))"
+    r.ev("([stage, area]) => { const pointer = " + pointer + "; TauExplorer.progress.setStage(stage, 'complete'); pointer(area, 'mouseenter'); }", [sa, n1])
+    r.snap(f'same frame: progress of {sa} set, then the pointer enters the name of {n1}', 700)
+    r.ev("([stage, a, b]) => { const pointer = " + pointer + "; pointer(a, 'mouseleave'); pointer(b, 'mouseenter'); TauExplorer.progress.setStage(stage, 'in_progress'); }", [sb, n1, n2])
+    r.snap(f'same frame: the pointer from the name of {n1} to that of {n2}, then progress of {sb} set', 700)
+    r.ev("([s1, s2, area]) => { const pointer = " + pointer + "; TauExplorer.progress.resetStage(s1); pointer(area, 'mouseleave'); TauExplorer.progress.resetStage(s2); }", [sa, sb, n2])
+    r.snap('same frame: both reset around the pointer leaving the name', 700)
+    r.off()
+
+
+# name, path, viewport, coarse (touch emulation), reduced motion, in --quick, sequence
+SEQUENCES = [
+    ('overview', '/atlas/', DESKTOP, False, False, True, seq_overview),
+    # Reduced motion: Enter travels to the roadmap it selects, and a name first measured mid-travel (its width depends
+    # on the scale then) differs in its last digits from run to run, the same build against itself.
+    ('coarse-focus-selected', '/atlas/', PHONE, True, True, True, seq_coarse_focus_selected),
+    ('disk-active-items', '/atlas/', DESKTOP, False, True, True, seq_disk_active_items),
+    ('same-frame', '/atlas/', DESKTOP, False, False, True, seq_same_frame),
+    ('names', '/atlas/', DESKTOP, False, False, False, seq_names),
+    ('stars', '/atlas/', DESKTOP, False, False, False, seq_stars),
+    ('focus', '/atlas/', DESKTOP, False, False, False, seq_focus),
+    ('selected', '/atlas/', DESKTOP, False, False, False, seq_selected),
+    ('camera', '/atlas/', DESKTOP, False, False, False, seq_camera),
+    ('disk', '/atlas/', DESKTOP, False, True, False, seq_disk),
+    ('phone', '/atlas/', PHONE, True, False, False, seq_phone),
+    ('tauceti', '/atlas/tauceti/', DESKTOP, False, False, False, seq_tauceti),
+]
+
+
+# ----- serving, running, reporting -------------------------------------------------------------------------------
+
+def serve(site):
+    class Quiet(http.server.SimpleHTTPRequestHandler):
+        def log_message(self, *a): pass
+    server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(Quiet, directory=str(site)))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, f'http://127.0.0.1:{server.server_address[1]}'
+
+
+def run(browser, origin, label, path, viewport, coarse, still, fn, reference=None):
+    ctx = browser.new_context(viewport={'width': viewport[0], 'height': viewport[1]}, device_scale_factor=1, has_touch=coarse, is_mobile=coarse,
+                              reduced_motion='reduce' if still else 'no-preference')
+    errors = []
+    try:
+        # Only the local site: no live stars from GitHub, no web font (see the module's docstring).
+        ctx.route('**/*', lambda route: route.continue_() if route.request.url.startswith(origin + '/') else route.abort())
+        page = ctx.new_page()
+        page.on('pageerror', lambda e: errors.append(str(e)))
+        page.goto(origin + path)
+        page.wait_for_function('window.TauExplorer && TauExplorer.graph && TauExplorer.lazy && (!TauExplorer.lazy.enabled || TauExplorer.lazy.complete())', timeout=180000)
+        page.wait_for_timeout(1000)
+        r = Run(page, label, reference)
+        r.settle()
+        try:
+            fn(r)
+        except Differs:
+            pass
+        except Exception as error:  # a step the page could not take (an element gone, a probe that threw) differs too
+            r.first = {'step': r.count + 1, 'name': f'(after step {r.count})', 'problems': [f'{label}: {type(error).__name__}: {str(error)[:600]}']}
+        if reference is not None and r.first is None and r.count < len(reference):
+            r.first = {'step': r.count + 1, 'name': unpack(reference[r.count])['step'], 'problems': ['the head takes fewer steps than the base']}
+        return r, errors
+    finally:
+        ctx.close()
+
+
+def main():
+    ap = argparse.ArgumentParser(description='Compare the Atlas of two built sites in the browser, step by step.')
+    ap.add_argument('--base', type=Path, help='the reference site (the folder served at /, holding atlas/index.html)')
+    ap.add_argument('--head', type=Path, help='the site under test')
+    ap.add_argument('--quick', action='store_true', help='only the short subset')
+    ap.add_argument('--only', help='comma-separated sequence names')
+    ap.add_argument('--report', type=Path, help='write the outcome of every sequence as JSON')
+    ap.add_argument('--fail-fast', action='store_true', help='stop at the first sequence that differs')
+    ap.add_argument('--list', action='store_true', help='list the sequences and exit')
+    ap.add_argument('--verbose', action='store_true', help='print every step as it is recorded')
+    args = ap.parse_args()
+    global VERBOSE
+    VERBOSE = args.verbose
+    if args.list:
+        for name, path, vp, coarse, still, quick, fn in SEQUENCES:
+            print(f'{name:24s} {path:16s} {vp[0]}x{vp[1]}{" touch" if coarse else ""}{" reduced-motion" if still else ""}{" (quick)" if quick else ""}  {fn.__doc__.split(".")[0].strip()}')
+        return 0
+    if not args.base or not args.head:
+        ap.error('--base and --head are required')
+    for site in (args.base, args.head):
+        if not (site / 'atlas' / 'index.html').is_file():
+            ap.error(f'{site}: no atlas/index.html (give the folder served at /)')
+    only = set(args.only.split(',')) if args.only else None
+    unknown = (only or set()) - {s[0] for s in SEQUENCES}
+    if unknown:
+        ap.error(f'unknown sequence(s): {", ".join(sorted(unknown))}')
+    chosen = [s for s in SEQUENCES if (s[0] in only if only else (s[5] or not args.quick))]
+
+    servers = [serve(args.base), serve(args.head)]
+    report, failed, t0 = [], 0, time.time()
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(args=['--hide-scrollbars'])
+            try:
+                for name, path, viewport, coarse, still, quick, fn in chosen:
+                    t = time.time()
+                    base, base_errors = run(browser, servers[0][1], 'base', path, viewport, coarse, still, fn)
+                    if base.first:  # the sequence itself failed on the reference: nothing to compare with
+                        head, head_errors = base, []
+                    else:
+                        head, head_errors = run(browser, servers[1][1], 'head', path, viewport, coarse, still, fn, base.records)
+                    entry = {'sequence': name, 'steps': len(base.records), 'seconds': round(time.time() - t, 1), 'ok': head.first is None,
+                             'first_difference': head.first, 'page_errors': {'base': base_errors, 'head': head_errors}}
+                    report.append(entry)
+                    if head.first:
+                        failed += 1
+                        f = head.first
+                        print(f'FAIL {name}: step {f["step"]} of {len(base.records)}, "{f["name"]}":', flush=True)
+                        for problem in f['problems']: print('      ' + problem, flush=True)
+                    else:
+                        print(f'ok   {name}: {len(base.records)} steps equal ({entry["seconds"]} s)', flush=True)
+                    if base_errors != head_errors: print(f'     page errors differ: base {base_errors[:3]} / head {head_errors[:3]}', flush=True)
+                    if failed and args.fail_fast: break
+            finally:
+                browser.close()
+    finally:
+        for server, _ in servers: server.shutdown()
+    print(f'{len(report)} sequences, {sum(e["steps"] for e in report)} steps, {failed} with differences ({time.time() - t0:.0f} s)')
+    if args.report:
+        args.report.write_text(json.dumps(report, indent=1))
+    return 1 if failed else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

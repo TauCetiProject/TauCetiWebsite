@@ -1,0 +1,62 @@
+name: Live stars snapshot
+
+# The Atlas's open pull-request snapshot (scripts/live_stars.mjs): every five minutes the generator reads Tau Ceti's
+# open pull requests with this workflow's own token (which can read public repositories) and force-pushes
+# open-prs.json as the only commit of the branch live-stars-data. The Atlas reads it from
+#   https://raw.githubusercontent.com/TauCetiProject/TauCetiWebsite/live-stars-data/open-prs.json
+# (atlas/scripts/build.py, atlas["live"]["snapshot"]), which answers any site (Access-Control-Allow-Origin: *) and
+# is cached for five minutes (Cache-Control: max-age=300). GitHub often starts scheduled runs 10-20 minutes late, so
+# the page may see a file 5-25 minutes old; it catches up from it with search (src/live.js) and trusts one up to 60
+# minutes old.
+#
+# A push to that branch starts no other workflow: pages.yml and website-tests.yml build on main only, and a push made
+# with GITHUB_TOKEN triggers no workflow anyway. A run that cannot read the whole list pushes nothing. A branch
+# ruleset or protection covering live-stars-data (or all branches) would refuse the force-push; and GitHub pauses
+# scheduled workflows in a public repository after 60 days without activity in it, until one is re-enabled.
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: live-stars
+  cancel-in-progress: false
+
+jobs:
+  snapshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5  # v4.3.1
+        with:
+          sparse-checkout: scripts/live_stars.mjs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
+        with:
+          node-version: '22'
+
+      - name: Read the open pull requests
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/live_stars.mjs "$RUNNER_TEMP/open-prs.json"
+
+      - name: Publish them on the live-stars-data branch
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir "$RUNNER_TEMP/publish" && cd "$RUNNER_TEMP/publish"
+          git init -q -b live-stars-data
+          cp "$RUNNER_TEMP/open-prs.json" .
+          git add open-prs.json
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -q -m "Open pull requests, $(date -u +%Y-%m-%dT%H:%MZ)"
+          # The token goes in a header given through git's environment, not in the address or a command line.
+          auth=$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
+            git push -q --force "https://github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/live-stars-data

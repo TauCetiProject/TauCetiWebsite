@@ -1,56 +1,87 @@
 name: Atlas checks
 
-# Pull requests that change the Atlas (atlas/**). Two jobs:
+# Checks of the Atlas (atlas/), on the same commit, in one job:
 #
-# equivalence: builds the Atlas from the pull request's merge base and from its head, on the same data and the
-#   same Tau Ceti snapshots (atlas/tests/build_equivalence_site.sh), and drives both pages through the same input in
-#   Chromium (atlas/tests/validate_equivalence_browser.py): after every step the chart's DOM, debugState(), tab order,
-#   pointer hit grid and, where marked, exported SVG must be the same. It is meant for changes that should look and
-#   behave exactly as before (refactors, speed-ups). A pull request that intends a visible change says so with the
-#   label `atlas-visible-change` or the text [atlas-visible-change] in its description: the check still runs and
-#   uploads its report as the artifact atlas-equivalence-report, but a difference does not fail it. A label takes
-#   effect at once (adding it runs the check again); a change to the description, at the next push or re-run.
+# 1. Equivalence. The Atlas is built from a base and from the head, on the same data and the same Tau Ceti snapshots,
+#    and atlas/tests/validate_equivalence_browser.py drives both pages through the same input in Chromium: after every
+#    step the chart's DOM, debugState(), tab order, pointer hit grid and, where marked, exported SVG must be the same.
+#    The base is built in full (atlas/tests/build_equivalence_site.sh). The head is made from it by replacing the
+#    page's own scripts and styles that changed (atlas/tests/rebundle_equivalence_site.py), when nothing else the
+#    build reads changed; otherwise it is built in full too.
+#    - On a pull request: the merge base against the head, the short set of sequences (--quick).
+#    - Nightly, and when started by hand: main as it was a day earlier against main now, every sequence (the base
+#      can be given when started by hand).
+#    A pull request meant to change what the Atlas shows says so with the text [atlas-visible-change] in its
+#    description: the check still runs and uploads its report (artifact atlas-equivalence-report), but pages that
+#    differ (exit status 1) do not fail it; a check that could not run (exit status 3) still does. The description is
+#    read from GitHub when the comparison ends, not from the event: after editing it, re-run the check.
 #
-# suites: builds the Atlas from the head as the Pages workflow does (scripts/build_atlas.sh) and runs the Atlas's own
-#   browser suites on it, as atlas/.github/workflows/atlas-check.yml did in the Atlas's own repository (that file does
-#   not run here: GitHub reads workflows only from the root .github/workflows/). validate_browser.py does not pass on
-#   main (it stops at its first failing check, and a few of its checks fail there), so its step reports but does not
-#   fail the job; the other suites must pass.
+# 2. The Atlas's own browser suites, on the head's build, as atlas/.github/workflows/atlas-check.yml ran them in the
+#    Atlas's own repository (that file does not run here: GitHub reads workflows only from the root .github/).
+#    validate_browser.py does not pass on main (it stops at its first failing check, and a few fail there), so its step
+#    reports but does not fail the job; the other suites must pass.
+#
+# Advisory by design, not meant to be a required status: the description marker can be set by the pull request's
+# author. It runs only for pull requests that change atlas/ (paths below); others never get it.
 on:
   pull_request:
     paths: ['atlas/**']
-    types: [opened, synchronize, reopened, labeled, unlabeled]
+  schedule:
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+    inputs:
+      base:
+        description: 'Base commit or ref (default: main as it was 24 hours ago)'
+        required: false
+        default: ''
 
 permissions:
   contents: read
+  pull-requests: read  # the description, for [atlas-visible-change]
 
 concurrency:
-  group: atlas-checks-${{ github.event.pull_request.number }}
+  group: atlas-checks-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
-  equivalence:
+  atlas:
     # Playwright 1.57 can't install Chromium's dependencies on Ubuntu 26.04, which ubuntu-latest now is.
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
-      VISIBLE_CHANGE: ${{ contains(github.event.pull_request.labels.*.name, 'atlas-visible-change') || contains(github.event.pull_request.body, '[atlas-visible-change]') }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ env.HEAD_SHA }}
           fetch-depth: 0
           path: head
-      - name: Check out the merge base
+      # The base commit is fetched first: a pull request's branch may be behind it, and then it is not in the
+      # history checked out above.
+      - name: Check out the base
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_INPUT: ${{ inputs.base }}
         run: |
-          base=$(git -C head merge-base "$BASE_SHA" HEAD)
-          echo "merge base: $base"
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            git -C head fetch --quiet --no-tags origin "$BASE_SHA"
+            base=$(git -C head merge-base "$BASE_SHA" HEAD)
+            echo "QUICK=--quick" >> "$GITHUB_ENV"
+          elif [ -n "$BASE_INPUT" ]; then
+            git -C head fetch --quiet --no-tags origin "$BASE_INPUT" || true
+            base=$(git -C head rev-parse --verify "$BASE_INPUT^{commit}")
+          else
+            base=$(git -C head rev-list -1 --before="24 hours ago" origin/main)
+          fi
+          echo "base: $base, head: $HEAD_SHA"
           git -C head worktree add --detach "$RUNNER_TEMP/base" "$base"
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-1.57.0-chromium-${{ runner.os }}
       - name: Playwright and Chromium
         run: |
           python -m pip install -q playwright==1.57.0
@@ -60,25 +91,35 @@ jobs:
         run: |
           git clone --quiet --depth 1 --filter=blob:none --sparse https://github.com/cbirkbeck/tauceti-explorer.git "$RUNNER_TEMP/atlas-data"
           git -C "$RUNNER_TEMP/atlas-data" sparse-checkout set data research/blueprint/papers research/blueprint/keydefs
-      # The first build fetches the Tau Ceti progress and open-PR snapshots into snapshots/; the second reuses them.
-      - name: Build the base and the head
+      # The base's build fetches the Tau Ceti snapshots into snapshots/; a build of the head reuses them. Each build
+      # leaves the data checkout built (ATLAS_KEEP_BUILD), for the suites below.
+      - name: Build the base, and the head
         env:
           GH_TOKEN: ${{ github.token }}
+          ATLAS_KEEP_BUILD: '1'
         run: |
-          build=head/atlas/tests/build_equivalence_site.sh
-          $build "$RUNNER_TEMP/base" "$RUNNER_TEMP/atlas-data" "$RUNNER_TEMP/snapshots" "$RUNNER_TEMP/sites/base"
-          $build head "$RUNNER_TEMP/atlas-data" "$RUNNER_TEMP/snapshots" "$RUNNER_TEMP/sites/head"
+          tests=head/atlas/tests data="$RUNNER_TEMP/atlas-data" snapshots="$RUNNER_TEMP/snapshots" sites="$RUNNER_TEMP/sites"
+          $tests/build_equivalence_site.sh "$RUNNER_TEMP/base" "$data" "$snapshots" "$sites/base"
+          status=0
+          python $tests/rebundle_equivalence_site.py "$RUNNER_TEMP/base" head "$sites/base" "$sites/head" --work "$data" || status=$?
+          if [ "$status" -eq 4 ]; then
+            $tests/build_equivalence_site.sh head "$data" "$snapshots" "$sites/head"
+          elif [ "$status" -ne 0 ]; then
+            exit "$status"
+          fi
       - name: Compare the base and the head in the browser
-        shell: bash
+        id: compare
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
         run: |
           mkdir -p "$RUNNER_TEMP/report"
-          set +e
-          python head/atlas/tests/validate_equivalence_browser.py --base "$RUNNER_TEMP/sites/base" --head "$RUNNER_TEMP/sites/head" \
-            --report "$RUNNER_TEMP/report/equivalence.json" 2>&1 | tee "$RUNNER_TEMP/report/equivalence.log"
-          status=${PIPESTATUS[0]}
-          set -e
-          if [ "$status" -ne 0 ] && [ "$VISIBLE_CHANGE" = true ]; then
-            echo "::notice::The Atlas differs from the merge base; this pull request is marked atlas-visible-change, so that does not fail the check. See the atlas-equivalence-report artifact."
+          status=0
+          python head/atlas/tests/validate_equivalence_browser.py --base "$RUNNER_TEMP/sites/base" --head "$RUNNER_TEMP/sites/head" $QUICK \
+            --report "$RUNNER_TEMP/report/equivalence.json" > "$RUNNER_TEMP/report/equivalence.log" 2>&1 || status=$?
+          cat "$RUNNER_TEMP/report/equivalence.log"
+          if [ "$status" -eq 1 ] && [ -n "$PR" ] && gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .body | grep -qF '[atlas-visible-change]'; then
+            echo "::notice::The Atlas differs from the base; the description says [atlas-visible-change], so that does not fail the check. See the atlas-equivalence-report artifact."
             exit 0
           fi
           exit "$status"
@@ -89,44 +130,34 @@ jobs:
           path: ${{ runner.temp }}/report
           if-no-files-found: ignore
           retention-days: 14
-
-  suites:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - name: Playwright and Chromium
-        run: |
-          python -m pip install -q playwright==1.57.0
-          python -m playwright install --with-deps chromium
-      - name: Build the Atlas
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: scripts/build_atlas.sh "$RUNNER_TEMP/atlas-data" "$RUNNER_TEMP/atlas"
-      # The suites expect the Atlas's code, its data and the built pages side by side, as build_atlas.sh leaves them
-      # in its work folder.
-      - name: Put the tests beside the build
-        run: cp -R atlas/tests "$RUNNER_TEMP/atlas-data/tests"
+      # The suites expect the Atlas's code, its data and the built pages side by side, as the head's build (or the
+      # base's build with the head's pages and code put in) left them in the data checkout.
+      - name: Put the head's tests beside the build
+        if: ${{ !cancelled() && steps.compare.outcome != 'skipped' }}
+        run: rm -rf "$RUNNER_TEMP/atlas-data/tests" && cp -R head/atlas/tests "$RUNNER_TEMP/atlas-data/tests"
       - name: Mathlib disk
+        if: ${{ !cancelled() && steps.compare.outcome != 'skipped' }}
         working-directory: ${{ runner.temp }}/atlas-data
         run: python tests/validate_disk_browser.py
       - name: Text read on demand
+        if: ${{ !cancelled() && steps.compare.outcome != 'skipped' }}
         working-directory: ${{ runner.temp }}/atlas-data
         run: python tests/validate_lazy_browser.py
       - name: Tau Ceti page
+        if: ${{ !cancelled() && steps.compare.outcome != 'skipped' }}
         working-directory: ${{ runner.temp }}/atlas-data
         run: python tests/validate_tauceti_browser.py
       - name: Mathlib items
+        if: ${{ !cancelled() && steps.compare.outcome != 'skipped' }}
         working-directory: ${{ runner.temp }}/atlas-data
         run: python tests/validate_items_browser.py
       - name: Blueprints
+        if: ${{ !cancelled() && steps.compare.outcome != 'skipped' }}
         working-directory: ${{ runner.temp }}/atlas-data
         run: python tests/validate_blueprints_browser.py
       # Known to fail on main (see the top of this file): reported, not blocking.
       - name: Main page (known failures on main; does not fail the job)
+        if: ${{ !cancelled() && steps.compare.outcome != 'skipped' }}
         working-directory: ${{ runner.temp }}/atlas-data
         continue-on-error: true
         run: python tests/validate_browser.py

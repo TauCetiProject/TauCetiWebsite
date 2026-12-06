@@ -5,7 +5,9 @@
 # Usage: atlas/tests/build_equivalence_site.sh CHECKOUT DATA SNAPSHOTS OUT
 #   CHECKOUT  a checkout of this repository (the base or the head of a pull request)
 #   DATA      a checkout of the Atlas's data repository, as scripts/build_atlas.sh clones it; it is reset to its
-#             commit before the build and again after it, so the same DATA serves both builds
+#             commit before the build, so the same DATA serves both builds. Afterwards it is reset again, unless
+#             ATLAS_KEEP_BUILD=1: then it is left as scripts/build_atlas.sh leaves its work folder (CHECKOUT's code
+#             beside the data and the built pages), where the Atlas's own browser suites run.
 #   SNAPSHOTS a folder for the Tau Ceti progress and open-PR snapshots the build reads. When it is empty, they are
 #             fetched as scripts/build_atlas.sh fetches them (tauceti_progress.py --fetch, tauceti_prs.py --fetch,
 #             with CHECKOUT's scripts; this needs an authenticated gh) and kept there; when it holds them, they are used
@@ -14,7 +16,9 @@
 #             site bar the pages link to), to be served at /
 #
 # This is scripts/build_atlas.sh, except that it does not fetch the data repository's tip and fetches the snapshots
-# only once for the two builds, so that both read exactly the same data.
+# only once for the two builds, so that both read exactly the same data. The build itself writes no date or time into
+# the pages; scripts/atlas_nav.py stamps the site bar's links with the time (?v=...), which is set to a fixed value
+# here, so that two builds of the same code give the same pages.
 set -euo pipefail
 
 USAGE="usage: build_equivalence_site.sh CHECKOUT DATA SNAPSHOTS OUT"
@@ -27,7 +31,7 @@ OUT=$(cd "$4" && pwd)
 
 reset_data() { git -C "$DATA" reset --quiet --hard && git -C "$DATA" clean --quiet -fdx; }
 reset_data
-trap reset_data EXIT
+[ "${ATLAS_KEEP_BUILD:-}" = 1 ] || trap reset_data EXIT
 
 for d in src scripts vendor; do
   rm -rf "${DATA:?}/$d"
@@ -43,6 +47,9 @@ done
     git ls-files --modified --others -- data | while IFS= read -r f; do
       mkdir -p "$SNAPSHOTS/$(dirname "$f")"; cp "$f" "$SNAPSHOTS/$f"
     done
+    for f in tauceti-progress.json tauceti-prs.json tauceti-prs-readmes.json; do
+      [ -s "$SNAPSHOTS/data/$f" ] || { echo "the snapshot fetch wrote no data/$f" >&2; exit 1; }
+    done
   else
     cp -R "$SNAPSHOTS/." .
   fi
@@ -57,6 +64,7 @@ cp "$DATA/tauceti/index.html" "$DATA/tauceti/areas.json" "$OUT/atlas/tauceti/"
 cp -R "$DATA/atlas-data" "$OUT/atlas/atlas-data"
 cp -R "$DATA/tauceti/atlas-data" "$OUT/atlas/tauceti/atlas-data"
 python3 "$CHECKOUT/scripts/atlas_nav.py" "$OUT/atlas"
+sed -i -E 's/(sitebar\.(css|js)\?v=)[0-9]{14}/\1equivalence/g' "$OUT/atlas/index.html" "$OUT/atlas/tauceti/index.html"
 cp "$CHECKOUT/static/sitebar.css" "$OUT/static/"
 cp "$CHECKOUT/static/js/sitebar.js" "$OUT/static/js/"
 echo "built $(git -C "$CHECKOUT" rev-parse --short HEAD 2>/dev/null || echo "$CHECKOUT") into $OUT"

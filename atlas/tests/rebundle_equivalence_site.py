@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""Make the head's site for the browser equivalence check from the base's, without building again, when that is
+faithful: when the two checkouts differ only in the page's own code that scripts/build.py copies into the page as it
+is (the scripts and styles of atlas/src it inlines), and in nothing the build reads to make the data.
+
+Usage: python3 atlas/tests/rebundle_equivalence_site.py BASE_CHECKOUT HEAD_CHECKOUT BASE_SITE HEAD_SITE [--work DATA]
+
+BASE_SITE was built from BASE_CHECKOUT (atlas/tests/build_equivalence_site.sh). HEAD_SITE is written as a copy of it in
+which each changed file's text is replaced by the head's, exactly as build.py inlines it (safe_script for a script,
+the text itself for a stylesheet). Exit status 0: HEAD_SITE is written. 4: the change needs a full build (a file the
+build reads to make the data changed, the page's template or the website's site bar changed, a file was added or
+removed, or a changed file's old text is not found exactly once in a page); nothing is written. 2: bad arguments.
+
+--work DATA: DATA is the base's build left in the data checkout (build_equivalence_site.sh with ATLAS_KEEP_BUILD=1).
+Its pages get the same replacement and its src/ the head's files, so that it is what a build of the head would leave
+there, for the Atlas's own browser suites.
+
+What build.py derives with Node (scripts/derive.js) runs landmarks.js, presentation.js and references.js, so a change
+to any of them needs a full build too.
+"""
+import filecmp
+import re
+import shutil
+import sys
+from pathlib import Path
+
+# Inlined as they are (build.py, `assets` and `style_paths`). Not derive.js's three.
+SCRIPTS = ['src/markdown.js', 'src/universe.js', 'src/graph.js', 'src/camera.js', 'src/progress.js', 'src/lazy.js', 'src/live.js', 'src/app.js']
+STYLES = ['src/style.css', 'src/voyager.css']
+# What else in atlas/ the build reads: any change there needs a full build. (README, tests and the Atlas's own
+# workflows are not read by the build.)
+BUILD_INPUTS = ['src', 'scripts', 'vendor', 'NOTICE', 'LICENSE']
+# The website's files that put the site bar above the pages (scripts/build_atlas.sh, atlas_nav.py).
+SITE_BAR = ['scripts/atlas_nav.py', 'scripts/build_site.py', 'src/header.html', 'static/sitebar.css', 'static/js/sitebar.js']
+PAGES = ['atlas/index.html', 'atlas/tauceti/index.html']
+WORK_PAGES = ['index.html', 'tauceti/index.html']
+
+
+def safe_script(text):
+    return re.sub(r"</script", r"<\\/script", text, flags=re.IGNORECASE)
+
+
+def files(root):
+    root = Path(root)
+    if root.is_file():
+        return {'': root}
+    return {str(p.relative_to(root)): p for p in sorted(root.rglob('*')) if p.is_file() and '__pycache__' not in p.parts}
+
+
+def changes(base, head):
+    """Paths (relative to the checkout) that differ between the two checkouts among the build's inputs, and whether
+    any was added or removed."""
+    changed, added_or_removed = [], []
+    for part in [f'atlas/{p}' for p in BUILD_INPUTS] + SITE_BAR:
+        a, b = files(base / part) if (base / part).exists() else {}, files(head / part) if (head / part).exists() else {}
+        for rel in sorted(set(a) | set(b)):
+            path = f'{part}/{rel}' if rel else part
+            if rel not in a or rel not in b:
+                added_or_removed.append(path)
+            elif not filecmp.cmp(a[rel], b[rel], shallow=False):
+                changed.append(path)
+    return changed, added_or_removed
+
+
+def needs_build(reason):
+    print(f'rebundle: a full build is needed: {reason}')
+    sys.exit(4)
+
+
+def rebundled(text, page, base, head, changed):
+    """The page's text with each changed file's inlined text replaced by the head's."""
+    spans = []
+    for path in changed:
+        old, new = (base / path).read_text(encoding='utf-8'), (head / path).read_text(encoding='utf-8')
+        if path.endswith('.js'):
+            old, new = safe_script(old), safe_script(new)
+        count = text.count(old)
+        if count != 1:
+            needs_build(f'the text of {path} is found {count} times in {page}, not once')
+        at = text.index(old)
+        spans.append((at, at + len(old), new))
+    spans.sort()
+    if any(a[1] > b[0] for a, b in zip(spans, spans[1:])):
+        needs_build(f'two changed files overlap in {page}')
+    out, last = [], 0
+    for start, end, new in spans:
+        out += [text[last:start], new]; last = end
+    return ''.join(out) + text[last:]
+
+
+def main():
+    args = sys.argv[1:]
+    work = None
+    if '--work' in args:
+        i = args.index('--work'); work = Path(args[i + 1]).resolve(); del args[i:i + 2]
+    if len(args) != 4:
+        print(__doc__.split('\n\n')[1], file=sys.stderr)
+        return 2
+    base, head, base_site, head_site = (Path(a).resolve() for a in args)
+    changed, added_or_removed = changes(base, head)
+    if added_or_removed:
+        needs_build('added or removed: ' + ', '.join(added_or_removed))
+    inlined = {f'atlas/{p}' for p in SCRIPTS + STYLES}
+    other = [p for p in changed if p not in inlined]
+    if other:
+        needs_build('changed: ' + ', '.join(other))
+    pages = {page: rebundled((base_site / page).read_text(encoding='utf-8'), page, base, head, changed) for page in PAGES}
+    work_pages = {page: rebundled((work / page).read_text(encoding='utf-8'), page, base, head, changed) for page in WORK_PAGES} if work else {}
+    # Everything checked: now write.
+    tmp = head_site.with_name(head_site.name + '.tmp')
+    shutil.rmtree(tmp, ignore_errors=True)
+    shutil.copytree(base_site, tmp)
+    for page, text in pages.items():
+        (tmp / page).write_text(text, encoding='utf-8')
+    shutil.rmtree(head_site, ignore_errors=True)
+    tmp.rename(head_site)
+    for page, text in work_pages.items():
+        (work / page).write_text(text, encoding='utf-8')
+    if work:
+        for path in changed:
+            shutil.copyfile(head / path, work / path.removeprefix('atlas/'))
+    print(f'rebundle: {head_site} = {base_site} with ' + (', '.join(changed) if changed else 'nothing') + ' replaced' + (f'; {work} likewise' if work else ''))
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

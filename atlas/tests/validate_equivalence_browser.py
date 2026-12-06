@@ -20,7 +20,11 @@ a fixed viewport, device scale 1, no request leaving the machine. After every st
   - export: graph.exportSVG(), on the steps marked so.
 The head's record must equal the base's at every step. The first difference in each sequence is printed with the
 step, what differs and where; the sequence's later steps are not compared (they follow from the first difference).
-Exit status: 0 when every step of every sequence run is equal, 1 when any differs, 2 on bad arguments.
+Exit status: 0 when every step of every sequence run is equal; 1 when any differs, or the head's page throws an error
+(or throws different errors from the base's); 2 on bad arguments; 3 when the check itself could not run as it should:
+the base page did not load or did not settle, a sequence did not find on the base what it needs (a disk item in
+reach, two layers with progress records, a roadmap to tap, ...) or took fewer steps than it should, or the browser
+failed. A check that cannot do its work never passes.
 
 --quick runs the short subset marked below (the overview and the three cases a review of the highlight paint asked
 to keep covered: coarse-focus-selected, disk-active-items, same-frame). --report FILE writes the
@@ -28,8 +32,9 @@ outcome of every sequence, with its first difference, as JSON. --fail-fast stops
 
 Determinism: the page asks GitHub for open pull requests (the live stars) and loads a web font; every request off the
 local server is refused, on both pages alike, so the live stars are off. Pointer moves wait until the page has no
-frame pending, so a move never depends on how fast a page draws. Sequences that open the Mathlib disk run with
-reduced motion, so the disk opens at once instead of over frames that would vary from run to run.
+frame pending, so a move never depends on how fast a page draws. Sequences in which a step makes the camera travel
+or opens the Mathlib disk run with reduced motion, so that it happens at once instead of over frames that would vary
+from run to run (see SEQUENCES).
 """
 import argparse
 import functools
@@ -49,6 +54,7 @@ VERBOSE = False
 # The pointer hit grid's spacing, in CSS pixels: about 600 points on the desktop chart. Each point is a hit test over
 # thousands of elements; a 24 px grid took 1.5 s a step, 48 px takes a quarter of that.
 HIT_GRID = 48
+MIN_DOM = 100_000
 
 # ----- in-page probes --------------------------------------------------------------------------------------------
 
@@ -262,7 +268,17 @@ def unpack(rec):
 
 
 class Differs(Exception):
-    pass
+    """The head's record differs from the base's (Run.first says how)."""
+
+
+class Precondition(Exception):
+    """A sequence cannot do what it is for on this page: an object it needs is not there. On the base this is an
+    error of the check (exit status 3), never a pass; on the head, a difference."""
+
+
+def need(condition, what):
+    if not condition:
+        raise Precondition(what)
 
 
 class Run:
@@ -275,7 +291,10 @@ class Run:
 
     def settle(self, extra=0):
         if extra: self.page.wait_for_timeout(extra)
-        return self.page.evaluate(SETTLE)
+        frames = self.page.evaluate(SETTLE)
+        if frames == -1:
+            raise Precondition('the page did not settle: a frame was still pending after 120 frames')
+        return frames
 
     def ev(self, js, arg=None):
         return self.page.evaluate(js, arg)
@@ -292,6 +311,8 @@ class Run:
         rec = {'step': name, 'state': self.ev(STATE), 'debug': self.ev('() => JSON.stringify(TauExplorer.graph.debugState())'),
                'dom': self.ev(DOM), 'tabs': self.ev(TABS), 'hits': self.ev(HITS, HIT_GRID), 'export': self.ev('() => TauExplorer.graph.exportSVG()') if export else None}
         self.settle()
+        # The chart holds thousands of elements; a few kilobytes means the page did not draw it.
+        need(len(rec['dom']) > MIN_DOM and 'tau-graph' in rec['dom'], f'the chart is all but empty ({len(rec["dom"])} characters of DOM)')
         self.count += 1
         if VERBOSE:
             st = rec['state']
@@ -326,7 +347,7 @@ class Run:
         """From the hovered object o onto one of its links, along it, then (optionally) click it and click it again."""
         self.move(o['x'], o['y'])
         link = self.ev(LINK, [o['id'], [.3, .5, .4, .2, .6, .12, .7], 0])
-        if not link: self.snap(f'{tag}: {o["id"]} has no link drawn'); return None
+        need(link, f'{tag}: {o["id"]} has no link the pointer can reach')
         self.move(*link['points'][0]); self.snap(f'{tag}: onto its link {link["source"]} -> {link["target"]}')
         self.move(*link['points'][1]); self.snap(f'{tag}: along the link')
         if click:
@@ -354,16 +375,15 @@ def seq_overview(r):
     r.off('loaded, pointer on the bare map')
     picks = r.hover_objects('constellation', 5, 'overview', linked=True)
     r.off()
-    if picks:
-        r.onto_link(picks[0], 'overview', click=True)
-        r.off('off the link')
-        if len(picks) > 2:
-            r.move(picks[1]['x'], picks[1]['y']); r.move(picks[2]['x'], picks[2]['y']); r.snap('roadmap to roadmap directly')
-            r.move(picks[1]['x'], picks[1]['y']); r.snap('and back')
-        # Over many roadmaps with no wait between moves.
-        many = r.ev(PICK, ['constellation', 20, True])
-        for p in many: r.page.mouse.move(p['x'], p['y'])
-        r.snap(f'rapid hover over {len(many)} roadmaps', 500)
+    need(len(picks) >= 3, 'fewer than three roadmaps whose mark takes the pointer')
+    r.onto_link(picks[0], 'overview', click=True)
+    r.off('off the link')
+    r.move(picks[1]['x'], picks[1]['y']); r.move(picks[2]['x'], picks[2]['y']); r.snap('roadmap to roadmap directly')
+    r.move(picks[1]['x'], picks[1]['y']); r.snap('and back')
+    # Over many roadmaps with no wait between moves.
+    many = r.ev(PICK, ['constellation', 20, True])
+    for p in many: r.page.mouse.move(p['x'], p['y'])
+    r.snap(f'rapid hover over {len(many)} roadmaps', 500)
     r.off()
 
 
@@ -371,7 +391,8 @@ def seq_tauceti(r):
     """The Tau Ceti page: roadmaps hovered, a link chosen."""
     r.off('loaded')
     picks = r.hover_objects('constellation', 3, 'tauceti', linked=True)
-    if picks: r.onto_link(picks[0], 'tauceti', click=True)
+    need(picks, 'no roadmap whose mark takes the pointer')
+    r.onto_link(picks[0], 'tauceti', click=True)
     r.off()
 
 
@@ -386,7 +407,8 @@ def seq_names(r):
     r.zoom_to(area, 'area')
     for n in r.ev(NAMES, 'galaxy')[:1]: r.move(n['x'], n['y']); r.snap(f'inside the area: hover area name {n["id"]}')
     picks = r.hover_objects('constellation', 3, 'inside the area', linked=True)
-    if picks: r.onto_link(picks[0], 'inside the area', click=True)
+    need(picks, 'no roadmap in the area whose mark takes the pointer')
+    r.onto_link(picks[0], 'inside the area', click=True)
     r.off()
 
 
@@ -398,18 +420,18 @@ def seq_stars(r):
     if stars: r.onto_link(stars[0], 'layer link', click=True)
     r.off()
     sid = r.ev("""(rid) => { const u = TauExplorer.getUniverse(), s = u.byId.get(rid).starIds.map(id => u.byId.get(id)).filter(s => s.planetIds.length).sort((a, b) => b.planetIds.length - a.planetIds.length || (a.id < b.id ? -1 : 1))[0]; return s ? s.id : null; }""", rid)
-    if sid:
-        r.zoom_to(sid, 'layer')
-        r.hover_objects('planet', 3, 'layer system')
-        r.hover_objects('star', 2, 'layer system')
-        r.off()
+    need(sid, f'no layer of {rid} with planets')
+    r.zoom_to(sid, 'layer')
+    r.hover_objects('planet', 3, 'layer system')
+    r.hover_objects('star', 2, 'layer system')
+    r.off()
 
 
 def seq_focus(r):
     """Keyboard: focus, Tab and Shift+Tab over the roadmaps; a link focused and chosen with Enter."""
     r.off('loaded')
     picks = r.ev(PICK, ['constellation', 2, True])
-    if not picks: return
+    need(picks, 'no roadmap whose mark takes the pointer')
     r.focus(picks[0]['id'], f'focus() on roadmap {picks[0]["id"]}')
     for i in range(3): r.key('Tab', f'Tab {i + 1}')
     r.key('Shift+Tab', 'Shift+Tab')
@@ -429,7 +451,7 @@ def seq_selected(r):
     """A roadmap clicked (selected, its panel open), others hovered and focused while it stays selected; Escape."""
     r.off('loaded')
     picks = r.ev(PICK, ['constellation', 3, True])
-    if not picks: return
+    need(picks, 'no roadmap whose mark takes the pointer')
     o = picks[0]
     r.move(o['x'], o['y']); r.page.mouse.click(o['x'], o['y']); r.snap(f'click roadmap {o["id"]} (selected, panel open)', 1800, export=True)
     r.off('pointer off, the selection stays')
@@ -440,10 +462,10 @@ def seq_selected(r):
     me = r.ev(POINT, o['id'])
     if me: r.onto_link(me, 'selected roadmap', click=True)
     r.off()
-    if others:
-        r.focus(others[-1]['id'], 'focus() on another roadmap while selected')
-        r.key('Tab', 'Tab while selected')
-        r.ev(BLUR); r.snap('blur')
+    need(others, 'no roadmap whose mark takes the pointer at the overview')
+    r.focus(others[-1]['id'], 'focus() on another roadmap while selected')
+    r.key('Tab', 'Tab while selected')
+    r.ev(BLUR); r.snap('blur')
     r.key('Escape', 'Escape clears the selection', 1500)
     r.off()
 
@@ -452,18 +474,18 @@ def seq_camera(r):
     """Pan by dragging from a hovered roadmap, wheel zoom over one, a fast sweep with no waits."""
     r.off('loaded')
     picks = r.ev(PICK, ['constellation', 2, True])
-    if not picks: return
+    need(picks, 'no roadmap whose mark takes the pointer')
     x, y = picks[0]['x'], picks[0]['y']
     r.move(x, y); r.snap(f'hover {picks[0]["id"]}')
     r.page.mouse.down()
     for i in range(1, 11): r.page.mouse.move(x + 18 * i, y + 9 * i); r.settle()
     r.page.mouse.up(); r.snap('pan by dragging from the hovered roadmap', 400)
     picks = r.hover_objects('constellation', 2, 'after the pan', linked=True)
-    if picks:
-        r.move(picks[0]['x'], picks[0]['y'])
-        for _ in range(3): r.page.mouse.wheel(0, -120); r.settle(60)
-        r.snap('wheel zoom in over a hovered roadmap', 400)
-        r.hover_objects('constellation', 2, 'after the zoom', linked=True)
+    need(picks, 'no roadmap whose mark takes the pointer after the pan')
+    r.move(picks[0]['x'], picks[0]['y'])
+    for _ in range(3): r.page.mouse.wheel(0, -120); r.settle(60)
+    r.snap('wheel zoom in over a hovered roadmap', 400)
+    r.hover_objects('constellation', 2, 'after the zoom', linked=True)
     box = r.ev("() => { const b = TauExplorer.graph.svg.node().getBoundingClientRect(); return [b.left, b.top, b.width, b.height]; }")
     for i in range(80):
         t = i / 79; r.page.mouse.move(box[0] + box[2] * (.1 + .8 * t), box[1] + box[3] * (.3 + .4 * ((i % 10) / 9)))
@@ -475,18 +497,18 @@ def seq_disk(r):
     """The Mathlib disk: the sun hovered (the disk peeks), clicked (it opens), its items hovered and one chosen."""
     r.off('loaded')
     sun = r.ev(SUN)
-    if not sun: r.snap('no disk on this page'); return
+    need(sun, 'no Mathlib disk on this page')
     r.move(*sun); r.snap('hover the sun (the disk peeks)', 700)
     for p in r.ev(PICK, ['constellation', 2, True]): r.move(p['x'], p['y']); r.snap(f'from the sun to {p["id"]}', 600)
     r.move(*sun); r.page.mouse.click(*sun); r.snap('click the sun (the disk opens)', 1500)
     for o in r.ev(DISK_PICK, [3, 0]): r.move(o['x'], o['y']); r.snap(f'open disk: hover item {o["id"]}')
     r.off()
     items = r.ev(DISK_PICK, [3, 0])
-    if items:
-        o = items[0]; r.move(o['x'], o['y']); r.page.mouse.click(o['x'], o['y']); r.snap(f'click disk item {o["id"]} (selected)', 1500, export=True)
-        r.off('pointer off, the disk item selected')
-        for p in items[1:]: r.move(p['x'], p['y']); r.snap(f'hover {p["id"]} while a disk item is selected')
-        r.key('Escape', 'Escape', 1500)
+    need(items, 'no disk item in reach on the open disk')
+    o = items[0]; r.move(o['x'], o['y']); r.page.mouse.click(o['x'], o['y']); r.snap(f'click disk item {o["id"]} (selected)', 1500, export=True)
+    r.off('pointer off, the disk item selected')
+    for p in items[1:]: r.move(p['x'], p['y']); r.snap(f'hover {p["id"]} while a disk item is selected')
+    r.key('Escape', 'Escape', 1500)
     r.off()
 
 
@@ -494,7 +516,7 @@ def seq_phone(r):
     """A phone: a roadmap tapped (selected), its links tapped, another roadmap tapped."""
     r.snap('loaded (phone)')
     picks = r.ev(PICK, ['constellation', 3, True])
-    if not picks: return
+    need(picks, 'no roadmap whose mark takes the pointer')
     o = picks[0]
     r.page.touchscreen.tap(o['x'], o['y']); r.snap(f'tap roadmap {o["id"]} (selected)', 1800, export=True)
     link = r.ev(LINK, [o['id'], [.5, .4, .3, .2, .12, .08, .6], 0])
@@ -509,7 +531,7 @@ def seq_coarse_focus_selected(r):
     follows the selection, not the focus, so the focus changes only which roadmap is marked hovered."""
     r.snap('loaded (phone)')
     picks = r.ev(PICK, ['constellation', 4, True])
-    if not picks: r.snap('no roadmap to tap here'); return
+    need(picks, 'no roadmap to tap')
     o = picks[0]
     r.page.touchscreen.tap(o['x'], o['y']); r.snap(f'tap roadmap {o["id"]} (selected)', 1800)
     r.focus(o['id'], f'focus() on the selected roadmap {o["id"]}')
@@ -527,10 +549,10 @@ def seq_disk_active_items(r):
     """Mathlib disk items that exist only while highlighted: a header item (tier 2), drawn far out only while it is
     the one highlighted, appears and disappears as the pointer and the focus move away and back, the camera still."""
     r.off('loaded')
-    if not r.ev(INTO_DISK, [2.6, -2.2]): r.snap('no disk on this page'); return
+    need(r.ev(INTO_DISK, [2.6, -2.2]), 'no Mathlib disk on this page')
     r.snap('disk open, camera in close (header items drawn)', 600)
     items = r.ev(DISK_PICK, [6, 2])
-    if not items: r.snap('no header item in reach'); return
+    need(items, 'no Mathlib header item (tier 2) in reach')
     t = items[0]
     r.move(t['x'], t['y']); r.snap(f'hover header item {t["id"]}')
     r.page.mouse.click(t['x'], t['y']); r.snap(f'click {t["id"]} (selected)', 1500)
@@ -541,12 +563,13 @@ def seq_disk_active_items(r):
     for m in marks[:2]:
         r.move(m['x'], m['y']); r.snap(f'hover landmark {m["id"]} while {t["id"]} is selected')
         r.off(f'pointer off {m["id"]}')
-    if marks:
-        r.focus(marks[0]['id'], f'focus() on landmark {marks[0]["id"]}')
-        r.key('Tab', 'Tab to the next disk item')
-        r.ev(BLUR); r.snap('blur')
+    need(marks, 'no Mathlib landmark in reach on the framed disk')
+    r.focus(marks[0]['id'], f'focus() on landmark {marks[0]["id"]}')
+    r.key('Tab', 'Tab to the next disk item')
+    r.ev(BLUR); r.snap('blur')
     sun = r.ev(SUN)
-    if sun: r.move(*sun); r.snap('hover the sun'); r.off()
+    need(sun, 'no sun')
+    r.move(*sun); r.snap('hover the sun'); r.off()
     r.key('Escape', 'Escape clears the selection', 1500)
     r.off()
 
@@ -559,9 +582,10 @@ def seq_same_frame(r):
     stages = r.ev("""(rid) => { const u = TauExplorer.getUniverse(); return u.byId.get(rid).starIds.map(id => (""" + STAGE_OF + """)(id)).filter(Boolean).slice(0, 2); }""", r.ev(BIG_ROADMAP))
     areas = r.ev("() => [...document.querySelectorAll('#graph g.tau-label-galaxy')].map(el => el.getAttribute('data-label-for')).slice(0, 2)")
     picks = r.ev(PICK, ['constellation', 1, True])
-    if len(stages) < 2 or len(areas) < 2: r.snap('no two layers with progress records and two area names here'); return
+    need(len(stages) == 2, 'fewer than two layers with progress records'); need(len(areas) == 2, 'fewer than two area names')
     (sa, sb), (n1, n2) = stages, areas
-    if picks: r.move(picks[0]['x'], picks[0]['y']); r.snap(f'hover roadmap {picks[0]["id"]}')
+    need(picks, 'no roadmap whose mark takes the pointer')
+    r.move(picks[0]['x'], picks[0]['y']); r.snap(f'hover roadmap {picks[0]["id"]}')
     r.off()
     # A progress change takes every roadmap's element out and asks for a full render; an area's name stays. The
     # pointer entering and leaving it is dispatched from the page's script, since a real pointer move cannot be put in
@@ -576,22 +600,29 @@ def seq_same_frame(r):
     r.off()
 
 
-# name, path, viewport, coarse (touch emulation), reduced motion, in --quick, sequence
+# name, path, viewport, coarse (touch emulation), reduced motion, in --quick, at least this many steps, sequence.
+#
+# Reduced motion wherever a step makes the camera travel (a click, tap or Enter that selects travels to what it
+# selects) or opens the disk: a name first measured mid-travel has a width that depends on the scale then, and differs
+# in its last digits between two runs of the same build. The sequences that keep motion move the camera only without
+# animation (zoomTo and fitAll with animate false, a drag, wheel notches) and choose links and names, which open a card
+# and do not travel; four passes of the same build against itself were equal there.
+#
+# The minimum step counts are what the sequences take on today's pages; a sequence that takes fewer has skipped part
+# of what it is for, and that is an error of the check (exit status 3), not a pass.
 SEQUENCES = [
-    ('overview', '/atlas/', DESKTOP, False, False, True, seq_overview),
-    # Reduced motion: Enter travels to the roadmap it selects, and a name first measured mid-travel (its width depends
-    # on the scale then) differs in its last digits from run to run, the same build against itself.
-    ('coarse-focus-selected', '/atlas/', PHONE, True, True, True, seq_coarse_focus_selected),
-    ('disk-active-items', '/atlas/', DESKTOP, False, True, True, seq_disk_active_items),
-    ('same-frame', '/atlas/', DESKTOP, False, False, True, seq_same_frame),
-    ('names', '/atlas/', DESKTOP, False, False, False, seq_names),
-    ('stars', '/atlas/', DESKTOP, False, False, False, seq_stars),
-    ('focus', '/atlas/', DESKTOP, False, False, False, seq_focus),
-    ('selected', '/atlas/', DESKTOP, False, False, False, seq_selected),
-    ('camera', '/atlas/', DESKTOP, False, False, False, seq_camera),
-    ('disk', '/atlas/', DESKTOP, False, True, False, seq_disk),
-    ('phone', '/atlas/', PHONE, True, False, False, seq_phone),
-    ('tauceti', '/atlas/tauceti/', DESKTOP, False, False, False, seq_tauceti),
+    ('overview', '/atlas/', DESKTOP, False, False, True, 15, seq_overview),
+    ('coarse-focus-selected', '/atlas/', PHONE, True, True, True, 13, seq_coarse_focus_selected),
+    ('disk-active-items', '/atlas/', DESKTOP, False, True, True, 15, seq_disk_active_items),
+    ('same-frame', '/atlas/', DESKTOP, False, False, True, 7, seq_same_frame),
+    ('names', '/atlas/', DESKTOP, False, False, False, 12, seq_names),
+    ('stars', '/atlas/', DESKTOP, False, False, False, 9, seq_stars),
+    ('focus', '/atlas/', DESKTOP, False, False, False, 12, seq_focus),
+    ('selected', '/atlas/', DESKTOP, False, True, False, 14, seq_selected),
+    ('camera', '/atlas/', DESKTOP, False, False, False, 8, seq_camera),
+    ('disk', '/atlas/', DESKTOP, False, True, False, 12, seq_disk),
+    ('phone', '/atlas/', PHONE, True, True, False, 3, seq_phone),
+    ('tauceti', '/atlas/tauceti/', DESKTOP, False, False, False, 8, seq_tauceti),
 ]
 
 
@@ -605,7 +636,13 @@ def serve(site):
     return server, f'http://127.0.0.1:{server.server_address[1]}'
 
 
+class CheckError(Exception):
+    """The check could not compare: the base page did not load, or a sequence could not run on it (exit status 3)."""
+
+
 def run(browser, origin, label, path, viewport, coarse, still, fn, reference=None):
+    """One sequence on one page. On the base (no reference) any failure is a CheckError. On the head a failure is a
+    difference, recorded in Run.first, since the base did the same and succeeded."""
     ctx = browser.new_context(viewport={'width': viewport[0], 'height': viewport[1]}, device_scale_factor=1, has_touch=coarse, is_mobile=coarse,
                               reduced_motion='reduce' if still else 'no-preference')
     errors = []
@@ -614,17 +651,20 @@ def run(browser, origin, label, path, viewport, coarse, still, fn, reference=Non
         ctx.route('**/*', lambda route: route.continue_() if route.request.url.startswith(origin + '/') else route.abort())
         page = ctx.new_page()
         page.on('pageerror', lambda e: errors.append(str(e)))
-        page.goto(origin + path)
-        page.wait_for_function('window.TauExplorer && TauExplorer.graph && TauExplorer.lazy && (!TauExplorer.lazy.enabled || TauExplorer.lazy.complete())', timeout=180000)
-        page.wait_for_timeout(1000)
         r = Run(page, label, reference)
-        r.settle()
         try:
+            page.goto(origin + path)
+            page.wait_for_function('window.TauExplorer && TauExplorer.graph && TauExplorer.lazy && (!TauExplorer.lazy.enabled || TauExplorer.lazy.complete())', timeout=180000)
+            page.wait_for_timeout(1000)
+            r.settle()
             fn(r)
         except Differs:
             pass
-        except Exception as error:  # a step the page could not take (an element gone, a probe that threw) differs too
-            r.first = {'step': r.count + 1, 'name': f'(after step {r.count})', 'problems': [f'{label}: {type(error).__name__}: {str(error)[:600]}']}
+        except Exception as error:  # a page that did not load, an object a sequence needs, a probe that threw
+            what = f'{type(error).__name__}: {str(error)[:600]}'
+            if reference is None:
+                raise CheckError(f'{label} page, after step {r.count}: {what}') from error
+            r.first = {'step': r.count + 1, 'name': f'(after step {r.count})', 'problems': [f'{label}: {what}']}
         if reference is not None and r.first is None and r.count < len(reference):
             r.first = {'step': r.count + 1, 'name': unpack(reference[r.count])['step'], 'problems': ['the head takes fewer steps than the base']}
         return r, errors
@@ -633,7 +673,8 @@ def run(browser, origin, label, path, viewport, coarse, still, fn, reference=Non
 
 
 def main():
-    ap = argparse.ArgumentParser(description='Compare the Atlas of two built sites in the browser, step by step.')
+    ap = argparse.ArgumentParser(description='Compare the Atlas of two built sites in the browser, step by step. '
+                                 'Exit status: 0 every step equal, 1 the pages differ, 2 bad arguments, 3 the check could not run as it should.')
     ap.add_argument('--base', type=Path, help='the reference site (the folder served at /, holding atlas/index.html)')
     ap.add_argument('--head', type=Path, help='the site under test')
     ap.add_argument('--quick', action='store_true', help='only the short subset')
@@ -646,7 +687,7 @@ def main():
     global VERBOSE
     VERBOSE = args.verbose
     if args.list:
-        for name, path, vp, coarse, still, quick, fn in SEQUENCES:
+        for name, path, vp, coarse, still, quick, least, fn in SEQUENCES:
             print(f'{name:24s} {path:16s} {vp[0]}x{vp[1]}{" touch" if coarse else ""}{" reduced-motion" if still else ""}{" (quick)" if quick else ""}  {fn.__doc__.split(".")[0].strip()}')
         return 0
     if not args.base or not args.head:
@@ -660,39 +701,51 @@ def main():
         ap.error(f'unknown sequence(s): {", ".join(sorted(unknown))}')
     chosen = [s for s in SEQUENCES if (s[0] in only if only else (s[5] or not args.quick))]
 
+    report, failed, error, t0 = [], 0, None, time.time()
     servers = [serve(args.base), serve(args.head)]
-    report, failed, t0 = [], 0, time.time()
     try:
         with sync_playwright() as p:
             browser = p.chromium.launch(args=['--hide-scrollbars'])
             try:
-                for name, path, viewport, coarse, still, quick, fn in chosen:
+                for name, path, viewport, coarse, still, quick, least, fn in chosen:
                     t = time.time()
-                    base, base_errors = run(browser, servers[0][1], 'base', path, viewport, coarse, still, fn)
-                    if base.first:  # the sequence itself failed on the reference: nothing to compare with
-                        head, head_errors = base, []
-                    else:
-                        head, head_errors = run(browser, servers[1][1], 'head', path, viewport, coarse, still, fn, base.records)
-                    entry = {'sequence': name, 'steps': len(base.records), 'seconds': round(time.time() - t, 1), 'ok': head.first is None,
+                    try:
+                        base, base_errors = run(browser, servers[0][1], 'base', path, viewport, coarse, still, fn)
+                        if len(base.records) < least:
+                            raise CheckError(f'the base took {len(base.records)} steps, fewer than the {least} this sequence takes when it does all it is for')
+                    except CheckError as e:
+                        error = f'{name}: {e}'
+                        report.append({'sequence': name, 'ok': False, 'error': str(e)})
+                        print(f'ERROR {error}', flush=True)
+                        break
+                    head, head_errors = run(browser, servers[1][1], 'head', path, viewport, coarse, still, fn, base.records)
+                    problems = list(head.first['problems']) if head.first else []
+                    # An error the head's page throws is a difference even where the DOM agrees; so is one the base
+                    # throws that the head does not, or throws differently.
+                    if head_errors or base_errors != head_errors:
+                        problems.append(f'page errors: base {base_errors[:3]} / head {head_errors[:3]}')
+                    entry = {'sequence': name, 'steps': len(base.records), 'seconds': round(time.time() - t, 1), 'ok': not problems,
                              'first_difference': head.first, 'page_errors': {'base': base_errors, 'head': head_errors}}
                     report.append(entry)
-                    if head.first:
+                    if problems:
                         failed += 1
-                        f = head.first
+                        f = head.first or {'step': len(base.records), 'name': '(the whole sequence)'}
                         print(f'FAIL {name}: step {f["step"]} of {len(base.records)}, "{f["name"]}":', flush=True)
-                        for problem in f['problems']: print('      ' + problem, flush=True)
+                        for problem in problems: print('      ' + problem, flush=True)
                     else:
                         print(f'ok   {name}: {len(base.records)} steps equal ({entry["seconds"]} s)', flush=True)
-                    if base_errors != head_errors: print(f'     page errors differ: base {base_errors[:3]} / head {head_errors[:3]}', flush=True)
                     if failed and args.fail_fast: break
             finally:
                 browser.close()
+    except Exception as e:  # the browser or its driver failed
+        error = error or f'{type(e).__name__}: {e}'
+        print(f'ERROR {error}', flush=True)
     finally:
         for server, _ in servers: server.shutdown()
-    print(f'{len(report)} sequences, {sum(e["steps"] for e in report)} steps, {failed} with differences ({time.time() - t0:.0f} s)')
-    if args.report:
-        args.report.write_text(json.dumps(report, indent=1))
-    return 1 if failed else 0
+        if args.report:
+            args.report.write_text(json.dumps({'status': 3 if error else 1 if failed else 0, 'error': error, 'sequences': report}, indent=1))
+    print(f'{len(report)} sequences, {sum(e.get("steps", 0) for e in report)} steps, {failed} with differences{", stopped by an error" if error else ""} ({time.time() - t0:.0f} s)')
+    return 3 if error else 1 if failed else 0
 
 
 if __name__ == '__main__':

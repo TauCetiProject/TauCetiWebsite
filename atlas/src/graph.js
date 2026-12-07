@@ -1555,17 +1555,18 @@
       const onOtherDisc = (box, label) => (label.kind === 'galaxy' && onDisc(box, label.nodeId)) || (label.kind === 'field' && onDisc(box, label.members));
       const collides = (box, label) => nearName(box) || onOtherDisc(box, label) || onSolid(box, label.ownerId || label.nodeId, label);
       // The roadmap points under a box, or -1 when anything else solid is there (the test of onSolid, but counting the
-      // points instead of stopping at them).
-      const pointsUnder = (box, own, label) => {
+      // points instead of stopping at them), or when there are `limit` points or more: such a box would not be chosen.
+      const pointsUnder = (box, own, label, limit) => {
+        if (overlays.some(o => Math.min(box.x + box.w, o.x + o.w) - Math.max(box.x, o.x) > 0 && Math.min(box.y + box.h, o.y + o.h) - Math.max(box.y, o.y) > 0)) return -1;
         let points = 0, blocked = false;
         stamp++;
         cellsOf(box.x, box.x + box.w, box.y, box.y + box.h, cell => {
           const list = cells[cell];
           if (blocked || !list) return;
           for (let i = 0; i < list.length && !blocked; i++) { const index = list[i]; if (seen[index] === stamp) continue; seen[index] = stamp;
-            if (hitsSolid(box, own, label, solids[index])) { if (solids[index].point) points++; else blocked = true; } }
+            if (hitsSolid(box, own, label, solids[index])) { if (!solids[index].point || ++points >= limit) blocked = true; } }
         });
-        return blocked || overlays.some(o => Math.min(box.x + box.w, o.x + o.w) - Math.max(box.x, o.x) > 0 && Math.min(box.y + box.h, o.y + o.h) - Math.max(box.y, o.y) > 0) ? -1 : points;
+        return blocked ? -1 : points;
       };
       const byId = new Map(labels.map(label => [label.id, label]));
       // A name is drawn only when the whole of it fits the chart; a clipped
@@ -1629,11 +1630,15 @@
       missed.forEach(({ label, spots, w, h }) => {
         if (!room) return;
         let best = null, fewest = Infinity;
+        // The cheap tests first; the other sectors' wedges only for a spot that would be chosen so far. A spot under no
+        // point would have been taken above, so one point is the least there can be.
         for (const spot of spots) {
           const at = spotBox(label, spot, w, h);
-          if (!onScreen(at.box) || nearName(at.box) || onOtherDisc(at.box, label)) continue;
-          const points = pointsUnder(at.box, label.ownerId || label.nodeId, label);
-          if (points >= 0 && points < fewest) { best = { spot, at }; fewest = points; }
+          if (!onScreen(at.box) || nearName(at.box)) continue;
+          const points = pointsUnder(at.box, label.ownerId || label.nodeId, label, fewest);
+          if (points < 0 || onOtherDisc(at.box, label)) continue;
+          best = { spot, at }; fewest = points;
+          if (points <= 1) break;
         }
         if (best) { show(label, best.spot, best.at); label.fallback = true; room--; }
       });

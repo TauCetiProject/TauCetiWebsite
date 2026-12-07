@@ -164,18 +164,20 @@
         if (!saved || saved.repo !== repo || !Array.isArray(saved.prs) || !(Date.now() - saved.at < CACHE_AGE)) return false;
         const prs = saved.prs.map(pr => ({ ...pr, fresh: false, roadmaps: (pr.roadmaps || []).filter(id => known.has(id)) }));
         prs.forEach(pr => open.set(pr.number, pr));
-        // A whole list is held as of its snapshot, so the same or an older one changes nothing and search catches up
-        // from it; one from a fallback look may lack pull requests that are open, so any snapshot is applied over it.
-        // Either way what search said since stands. A list kept without these (an older page) is held as before, and
-        // so is an empty one, or one whose snapshot time is after the time it was kept.
+        // The snapshot a list is based on is held as applied, so an older one is not: a whole list is held as of it,
+        // so the same one changes nothing and search catches up from it; one from a fallback look may lack pull
+        // requests that are open, so the same or a newer one is applied over it, and an older one leaves the page
+        // paging. Either way what search said since stands. A list kept without these (an older page) is held as
+        // before, and so is one whose snapshot time is after the time it was kept; an empty one is not whole.
         if (snapshotUrl) {
           const pairs = list => (Array.isArray(list) ? list : []).filter(e => Array.isArray(e) && Number.isSafeInteger(e[0])
                                                                             && Number.isFinite(e[1]));
           pairs(saved.seen).forEach(([number, t]) => seenAt.set(number, t));
           pairs(saved.closed).forEach(([number, t]) => closedAt.set(number, t));
-          if (saved.whole === true && open.size && Number.isFinite(saved.at) && Number.isFinite(saved.based) && saved.based > 0
+          if (Number.isFinite(saved.at) && Number.isFinite(saved.based) && saved.based > 0
               && saved.based <= Math.min(saved.at, Date.now()) + FUTURE) {
-            applied = saved.based; whole = true; confirmed = saved.at;
+            applied = saved.based;
+            if (saved.whole === true && open.size) { whole = true; confirmed = saved.at; }
           }
         }
         const at = new Date(saved.at);

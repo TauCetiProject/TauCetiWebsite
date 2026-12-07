@@ -379,6 +379,34 @@ test('an older snapshot read during a fallback does not end it while the list la
   assert.equal(p.stars().size, 1500, 'the snapshot it had applied, read again');
 });
 
+test('a reload of a fallback list does not take an older snapshot than the one it came from', async () => {
+  const github = new GitHub(1500, T0);
+  github.close(20, T0 - 90e3);                 // 18:28:30: after the older snapshot, before the newer
+  let reads = 0;
+  const storage = new Map();
+  const p = page(SOURCE, {github, snapshot: SNAPSHOT, snapshotAt: () => T0 - 60e3, storage, snapshotStatus: () => (reads++ ? 404 : 200)});
+  p.live.start();
+  await p.advance(11 * 60e3);                  // the 18:29 snapshot, then not found: paging
+  assert.equal(p.stars().size, 1000);
+  const kept = storage.get('tauceti-live-v1');
+  assert.equal(JSON.parse(kept).whole, false);
+  github.refuse = true;
+  let written = T0 - 120e3;                    // the host serves an older file, from 18:28, with pull request 20
+  const q = page(SOURCE, {github, snapshot: SNAPSHOT, snapshotAt: () => written, storage});
+  q.live.start();
+  await q.advance(0);
+  assert.deepEqual(q.kinds(), ['snapshot', 'open'], 'passed over: paging, which search refuses');
+  assert.ok(!q.stars().has(20));
+  assert.equal(q.stars().size, 1000);
+  assert.equal(storage.get('tauceti-live-v1'), kept);
+  assert.match(q.last().status.error, /^Showing the pull requests open at .*; GitHub asked us to wait$/);
+  github.refuse = false;
+  written = T0 - 60e3;                         // the file it came from again: applied over the list
+  await q.advance(6 * 60e3);
+  assert.equal(q.stars().size, 1499);
+  assert.ok(!q.stars().has(20));
+});
+
 test('a list kept by an older page (without what the snapshot was) is held as before', async () => {
   const github = new GitHub(1500, T0);
   github.close(20, T0 - 30e3);

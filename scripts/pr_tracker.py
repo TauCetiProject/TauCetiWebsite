@@ -4,7 +4,8 @@ with whose turn each one is.
 
 A pull request is infrastructure if its repository is all infrastructure (the worker, the tools, the
 review engine, ...) or, in TauCeti and TauCetiRoadmap, if it changes a file outside the library or
-the roadmaps. tracker/config.json lists the repositories and the accounts that are bots;
+the roadmaps. tracker/config.json lists the repositories (one outside the organization names its
+"owner" and is shown as owner/name) and the accounts that are bots;
 tracker/annotations.json gives a pull request its topic group, a one-line note and its place in the
 group, which nothing here can work out.
 
@@ -309,6 +310,11 @@ def resolution(repo: str, pr: dict, cfg: dict) -> dict:
     return out
 
 
+def repo_key(repo: dict, cfg: dict) -> str:
+    """How a repository is named in ids: its name, or owner/name outside the organization."""
+    return repo["name"] if repo.get("owner", cfg["owner"]) == cfg["owner"] else f"{repo['owner']}/{repo['name']}"
+
+
 def annotate(prs: list[dict], notes: dict) -> None:
     """Add each pull request's group, note and rank; drop those annotated "hidden" (a roadmap that
     also touches the repository's README, say, which the file rule cannot tell from infrastructure)."""
@@ -321,13 +327,12 @@ def annotate(prs: list[dict], notes: dict) -> None:
 
 
 def build(cfg: dict, notes: dict, cache: dict) -> dict:
-    owner = cfg["owner"]
     cutoff = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=cfg.get("resolved_days", 3))).isoformat().replace("+00:00", "Z")
     was_open = set(cache.get("open", []))
     heads = cache.setdefault("heads", {})
     prs, resolved, failures = [], {r["id"]: r for r in cache.get("resolved", []) if r["at"] and r["at"] >= cutoff}, []
     for repo in cfg["repos"]:
-        name = repo["name"]
+        name, owner = repo_key(repo, cfg), repo.get("owner", cfg["owner"])
         try:
             if "outside" in repo:
                 numbers = classify(owner, repo, heads.setdefault(name, {}))
@@ -336,11 +341,11 @@ def build(cfg: dict, notes: dict, cache: dict) -> dict:
                 nodes = []
                 for i in range(0, len(wanted), 20):
                     parts = " ".join(f"p{n}: pullRequest(number: {n}) {{ {FIELDS} }}" for n in wanted[i:i + 20])
-                    data = graphql(FILES_QUERY % parts, owner=owner, name=name)["repository"]
+                    data = graphql(FILES_QUERY % parts, owner=owner, name=repo["name"])["repository"]
                     nodes += [v for v in data.values() if v]
             else:
-                nodes = list(pages(OPEN_QUERY, owner, name))
-                nodes += list(pages(CLOSED_QUERY, owner, name, stop=lambda n: n["updatedAt"] < cutoff))
+                nodes = list(pages(OPEN_QUERY, owner, repo["name"]))
+                nodes += list(pages(CLOSED_QUERY, owner, repo["name"], stop=lambda n: n["updatedAt"] < cutoff))
             for pr in nodes:
                 if pr["state"] == "OPEN":
                     # Open but no longer listed: its files or the rules changed, and it is not tracked.
@@ -359,7 +364,9 @@ def build(cfg: dict, notes: dict, cache: dict) -> dict:
     for pr in prs:
         pr["stacked_on"] = [d for d in pr["stacked_on"] if d in known]
     cache.update(open=sorted(known), resolved=list(resolved.values()), prs=prs)
-    return {"generated_at": now_iso(), "owner": owner, "repos": [r["name"] for r in cfg["repos"]], "failed": failures,
+    return {"generated_at": now_iso(), "owner": cfg["owner"], "repos": [repo_key(r, cfg) for r in cfg["repos"]],
+            "mixed": [repo_key(r, cfg) for r in cfg["repos"] if "outside" in r], "refresh_hours": cfg.get("refresh_hours", 3),
+            "failed": failures,
             "groups": notes.get("groups", []), "prs": sorted(prs, key=lambda p: (p["repo"], -p["number"])),
             "resolved": sorted(resolved.values(), key=lambda r: r["at"], reverse=True), "resolved_days": cfg.get("resolved_days", 3)}
 

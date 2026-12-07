@@ -23,7 +23,68 @@ document.addEventListener("DOMContentLoaded", function () {
     history.replaceState(null, "", p.toString() ? "#" + p.toString() : location.pathname + location.search);
   }
 
-  function short(repo) { return repo.replace(/^TauCeti(?=.)/, ""); }
+  function short(repo) { return repo.replace(/^.*\//, "").replace(/^TauCeti(?=.)/, ""); }
+  function slug(repo) { return repo.indexOf("/") < 0 ? data.owner + "/" + repo : repo; }
+
+  /* ---------- how old the snapshot is, and where the current state can be read ---------- */
+  // GitHub's pull-request search for the repositories on this page, plus `extra` qualifiers.
+  function search(extra, repos) {
+    var q = ["is:pr"].concat(extra, (repos || data.repos).map(function (r) { return "repo:" + slug(r); })).join(" ");
+    return "https://github.com/search?type=pullrequests&s=updated&o=desc&q=" + encodeURIComponent(q);
+  }
+  function duration(ms) {
+    var m = Math.round(ms / 60000);
+    return m < 60 ? m + " min" : Math.floor(m / 60) + " h " + (m % 60) + " min";
+  }
+  var live = null;   // what the live check found: {id: "merged" | "closed" | "updated"}, or an error
+  function ageBox() {
+    var s = state(), old = Date.now() - new Date(data.generated_at).getTime(), due = data.refresh_hours * 3600000;
+    var infra = data.repos.filter(function (r) { return data.mixed.indexOf(r) < 0; });
+    var scope = s.repo ? [s.repo] : null;
+    function link(text, href) { return TC.el("a", { href: href, text: text }); }
+    var links = [link("everything changed since this snapshot", search(["updated:>" + data.generated_at], scope || infra)),
+      link("all open pull requests", search(["is:open"], scope || infra))];
+    if (s.person) {
+      links.push(link("open, by " + s.person, search(["is:open", "author:" + s.person], scope)),
+        link("open, awaiting " + s.person + "’s review", search(["is:open", "review-requested:" + s.person], scope)),
+        link("open, involving " + s.person, search(["is:open", "involves:" + s.person], scope)));
+    }
+    var kids = [TC.el("b", { text: "Snapshot from " + data.generated_at.replace("T", " ").slice(0, 16) + " UTC, " + duration(old) + " old." }),
+      document.createTextNode(" The site reads the repositories again about every " + data.refresh_hours + " hours" +
+        (old > 1.5 * due ? "; this one is overdue, so the last rebuild may have failed" : "") + "." +
+        (data.failed.length ? " Not refreshed in this snapshot: " + data.failed.join(", ") + "." : ""))];
+    if (live && live.error) kids.push(document.createTextNode(" GitHub could not be asked what has changed since (" + live.error + ")."));
+    else if (live) {
+      var n = Object.keys(live.changed).length;
+      kids.push(document.createTextNode(" Since then, in the infrastructure repositories: " + (n ? n + " of these pull requests changed (marked below)" : "none of these pull requests changed") +
+        (live.opened.length ? ", and " + live.opened.length + " opened" : "") + (live.more ? "; GitHub listed only the latest 100 changes" : "") + "."));
+      if (live.opened.length) kids.push(TC.el("ul", { class: "opened" }, live.opened.map(function (o) { return TC.el("li", null, [link(o.id, o.url), document.createTextNode(" " + o.title + " (" + o.author + ")")]); })));
+    }
+    var list = TC.el("p", { class: "small" }, [document.createTextNode("Current on GitHub: ")]);
+    links.forEach(function (l, i) { if (i) list.append(document.createTextNode(" · ")); list.append(l); });
+    var box = TC.$("#infra-age");
+    box.className = "callout" + (old > 1.5 * due ? "" : " teal");
+    box.replaceChildren(TC.el("p", null, kids), list);
+  }
+
+  // One unauthenticated search: what changed in the infrastructure repositories since the snapshot.
+  // TauCeti and TauCetiRoadmap are left out: far more than one page of their pull requests changes.
+  function liveCheck() {
+    var infra = data.repos.filter(function (r) { return data.mixed.indexOf(r) < 0; });
+    var q = ["is:pr", "updated:>" + data.generated_at].concat(infra.map(function (r) { return "repo:" + slug(r); })).join(" ");
+    return fetch("https://api.github.com/search/issues?per_page=100&sort=updated&q=" + encodeURIComponent(q), { headers: { Accept: "application/vnd.github+json" } })
+      .then(function (r) { if (!r.ok) throw new Error(r.status === 403 || r.status === 429 ? "its limit for anonymous questions is used up; try again in a minute" : "HTTP " + r.status); return r.json(); })
+      .then(function (res) {
+        var known = {}, out = { changed: {}, opened: [], more: res.total_count > res.items.length };
+        data.prs.forEach(function (p) { known[p.id] = p; });
+        res.items.forEach(function (it) {
+          var full = it.repository_url.split("/repos/")[1], id = (full.indexOf(data.owner + "/") === 0 ? full.slice(data.owner.length + 1) : full) + "#" + it.number;
+          if (known[id]) out.changed[id] = it.state === "open" ? "updated" : it.pull_request && it.pull_request.merged_at ? "merged" : "closed";
+          else if (it.state === "open" && it.created_at > data.generated_at) out.opened.push({ id: id, url: it.html_url, title: it.title, author: it.user.login });
+        });
+        live = out;
+      }).catch(function (e) { live = { error: e.message || String(e) }; });
+  }
   function days(iso) { return (Date.now() - new Date(iso).getTime()) / 86400000; }
   function age(iso) {
     var d = days(iso);
@@ -63,6 +124,8 @@ document.addEventListener("DOMContentLoaded", function () {
     if (pr.turn.stale_approval.length) pill("warning", "approval stale", "Approved by " + pr.turn.stale_approval.join(", ") + " before the last push");
     else if (pr.turn.approved_by.length) pill("good", "approved", "By " + pr.turn.approved_by.join(", "));
     if (pr.turn.code_only) pill("warning", "pushed, no reply");
+    var now = live && live.changed && live.changed[pr.id];
+    if (now) pill(now === "updated" ? "warning" : "critical", now === "updated" ? "changed since" : now + " since", "After this snapshot was taken; the row shows the earlier state");
     return out;
   }
 
@@ -118,6 +181,7 @@ document.addEventListener("DOMContentLoaded", function () {
     var s = state();
     var prs = data.prs.filter(function (p) { return matches(p, s); });
     shown = sections(prs, s.group);
+    ageBox();
     var root = TC.$("#infra");
     if (!prs.length) { root.replaceChildren(TC.el("p", { class: "muted", text: "No open pull request matches." })); return; }
     root.replaceChildren.apply(root, shown.map(function (sec) {
@@ -134,7 +198,7 @@ document.addEventListener("DOMContentLoaded", function () {
     var s = state(), lines = [];
     var when = data.generated_at.replace("T", " ").slice(0, 16) + " UTC";
     var scope = s.person ? (s.role === "author" ? " by " + s.person : s.role === "waiting" ? " waiting on " + s.person : " involving " + s.person) : "";
-    lines.push("**Open infrastructure PRs" + scope + ", " + when + "** ([live page](" + location.href + "))", "");
+    lines.push("**Open infrastructure PRs" + scope + ", as of " + when + "** ([live page](" + location.href + "))", "");
     shown.forEach(function (sec) {
       lines.push("**" + sec.title + "**");
       sec.prs.forEach(function (pr) {
@@ -172,8 +236,6 @@ document.addEventListener("DOMContentLoaded", function () {
     prs.forEach(function (p) { people[p.author] = 1; p.turn.on.forEach(function (w) { people[w] = 1; }); });
     Object.keys(people).sort(function (a, b) { return a.toLowerCase() < b.toLowerCase() ? -1 : 1; }).forEach(function (w) { TC.$("#f-person").append(TC.el("option", { value: w, text: w })); });
     d.repos.forEach(function (r) { TC.$("#f-repo").append(TC.el("option", { value: r, text: short(r) })); });
-    TC.$("#infra-meta").textContent = "Read " + TC.ago(d.generated_at) + " (" + d.generated_at.replace("T", " ").slice(0, 16) + " UTC) from " + d.repos.length + " repositories." +
-      (d.failed.length ? " Not refreshed this time: " + d.failed.join(", ") + "." : "");
     function count(f) { return prs.filter(f).length; }
     TC.set("open", TC.fmt(prs.length), count(function (p) { return p.draft; }) + " drafts · " + count(function (p) { return p.conflict; }) + " with conflicts");
     TC.set("ready", TC.fmt(count(function (p) { return p.ready; })), count(function (p) { return p.ready && p.turn.approved_by.length && !p.turn.stale_approval.length; }) + " of them approved");
@@ -183,6 +245,8 @@ document.addEventListener("DOMContentLoaded", function () {
     readHash();
     render();
     resolved();
+    liveCheck().then(render);
+    setInterval(ageBox, 60000);
     FILTERS.forEach(function (k) { TC.$("#f-" + k).addEventListener("change", function () { writeHash(); render(); }); });
     window.addEventListener("hashchange", function () { readHash(); render(); });
     TC.$("#copy-zulip").addEventListener("click", function () {
@@ -192,6 +256,6 @@ document.addEventListener("DOMContentLoaded", function () {
         setTimeout(function () { b.textContent = "Copy for Zulip"; }, 4000);
       });
     });
-    window.TCInfra = { zulip: zulip };
+    window.TCInfra = { zulip: zulip, live: function () { return live; } };
   }).catch(function (e) { TC.fail("#infra", e); TC.fail("#resolved", e); });
 });

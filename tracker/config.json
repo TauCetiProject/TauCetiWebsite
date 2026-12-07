@@ -38,6 +38,16 @@
     },
     {
       "name": "TauCetiWebsite"
+    },
+    {
+      "name": "TauCetiReviewSite"
+    },
+    {
+      "name": "TauCetiCI"
+    },
+    {
+      "name": "bubble",
+      "owner": "kim-em"
     }
   ],
   "resolved_days": 3,
@@ -63,5 +73,6 @@
     ]
   ],
   "self_review": "^\\W*(?:\\w+ ){0,3}(?:re-?reviewed|reviewed|review of|follow-up review|ai-assisted review|\\w+ review of)\\b",
-  "flaky_checks": []
+  "flaky_checks": [],
+  "refresh_hours": 3
 }

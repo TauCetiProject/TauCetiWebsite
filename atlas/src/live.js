@@ -24,7 +24,8 @@
    scheduled workflow writes with a token every five minutes, scripts/live_stars.mjs), the
    whole list comes from that file at once, and none is missed. The page then asks search
    once a look for the pull requests updated since the file was written, or since its last
-   look, open or closed, and applies the answer. The file may be 5 to 25 minutes old (the
+   look, open or closed, and applies the answer, except where search has not yet caught up
+   with the file or with an earlier answer. The file may be 5 to 25 minutes old (the
    schedule runs late, and its host caches it for five), so the first look after reading it
    may take a few pages to catch up. When more changed than one answer holds, or the page
    comes back after a long time hidden, it reads the file again and catches up from there;
@@ -321,14 +322,26 @@
       return { items, complete: items.length >= total && !partial };
     }
 
+    // What search says of a pull request is applied only when it is no older than what the page already holds for
+    // it: its `updated_at` must be at or after both the applied snapshot's `generated` time and the `updated_at` of
+    // the last search answer applied for it. Search lags (hence the overlap of MARGIN in what is asked for), so an
+    // answer from before the snapshot is search not yet having caught up with the file, which already shows the pull
+    // request as it was at `generated` or later: listed if open then, absent if closed, so one that is not in the
+    // list is held by the snapshot's time too. The generator stamps `generated` before it starts reading, so the
+    // file holds every update before that time. No margin is allowed for the two clocks (the workflow's runner, and
+    // GitHub's for `updated_at`), both kept to network time: one ahead by a few seconds would pass over a change made
+    // in those seconds that the file missed, until the next file; one behind would let a stale answer from those
+    // seconds through, until search catches up. A passed-over answer still moves `since` on.
+    const heldAt = number => Math.max(applied, seenAt.get(number) || 0);
+
     async function applyChanges(found, quiet, now, advance) {
+      const newest = Math.max(0, ...found.map(item => Date.parse(item.updated_at) || 0));
+      found = found.filter(item => (Date.parse(item.updated_at) || 0) >= heldAt(item.number));
       const landing = !quiet && found.some(item => item.state !== 'open' && open.has(item.number)
                                                    && !(item.pull_request && item.pull_request.merged_at));
       const landed = landing ? await landedOnMain() : new Set();
-      let newest = 0;
       found.forEach(item => {
         const updated = Date.parse(item.updated_at) || 0;
-        newest = Math.max(newest, updated);
         const number = item.number;
         seenAt.set(number, Math.max(seenAt.get(number) || 0, updated));
         if (item.state === 'open') {

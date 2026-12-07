@@ -23,6 +23,7 @@ class GitHub {
     this.prs = new Map();
     this.commits = [];
     this.later = [];                  // changes to make when their time comes: {at, fn}
+    this.lag = new Map();             // number -> what search still says of it (an older state), while it lags
     for (let n = 1; n <= count; n += 1) this.open(n, now - (count - n + 10) * 60e3, now - (count - n + 10) * 60e3);
   }
   open(number, at, created = at) {
@@ -84,7 +85,7 @@ function page(source, {github, snapshot = '', snapshotAt = () => T0, snapshotSta
       if (github.hold) await github.hold;    // a search that answers only when the test says so
       if (github.refuse) return json({message: 'rate limited'}, 403, {'x-ratelimit-reset': String(Math.ceil(clock.now / 1000) + 30)});
       const q = u.searchParams.get('q'), page = Number(u.searchParams.get('page')), per = Number(u.searchParams.get('per_page'));
-      let list = [...github.prs.values()].filter(pr => pr.created <= clock.now);
+      let list = [...github.prs.values()].filter(pr => pr.created <= clock.now).map(pr => ({...pr, ...github.lag.get(pr.number)}));
       if (q.includes('is:open')) list = list.filter(pr => pr.state === 'open').sort((a, b) => a.created - b.created);
       else {
         const from = Date.parse(/updated:>=(\S+)/.exec(q)[1]);
@@ -242,6 +243,33 @@ test('a snapshot is shown and kept when search refuses, and a reload shows it as
   assert.equal(q.changes[0].items.filter(i => i.state === 'open').length, p.last().items.length);
   assert.match(q.changes[0].status.error, /^Showing the pull requests open at /);
   assert.equal(q.changes[0].status.updated, iso(T0 - 60e3).replace('Z', '.000Z'));
+});
+
+test('search lagging behind the snapshot does not undo it; a change after the snapshot, or a newer answer, does apply', async () => {
+  const github = new GitHub(10, T0);
+  // The snapshot is written at 18:29:00 and the first look, at 18:30:00, asks for what changed from 18:27:00.
+  github.close(3, T0 - 95e3);                  // 18:28:25 closed,
+  github.reopen(3, T0 - 70e3);                 // 18:28:50 reopened: open in the snapshot,
+  github.lag.set(3, {state: 'closed', closed: T0 - 95e3, updated: T0 - 95e3});      // but search still has it closed
+  github.close(5, T0 - 70e3);                  // 18:28:50 closed: not in the snapshot,
+  github.lag.set(5, {state: 'open', closed: null, updated: T0 - 95e3});             // but search still has it open
+  github.close(7, T0 - 30e3);                  // 18:29:30 closed, after the snapshot: in it, and search is right
+  const p = page(SOURCE, {github, snapshot: SNAPSHOT, snapshotAt: () => T0 - 60e3});
+  p.live.start();
+  await p.advance(0);
+  assert.deepEqual(p.kinds(), ['snapshot', 'changes']);
+  assert.match(decodeURIComponent(p.requests[1].url), /updated:>=2026-12-06T18:27:00Z/);
+  assert.deepEqual([...p.stars()].sort((a, b) => a - b), [1, 2, 3, 4, 6, 8, 9, 10]);
+  // A search answer applied for a pull request is not undone by an older one that turns up later.
+  github.lag.clear();
+  github.edit(8, T0 + 20e3, 'Renamed at 18:30:20');
+  await p.advance(90e3);
+  assert.equal(p.last().items.find(i => i.number === 8).title, 'Renamed at 18:30:20');
+  github.lag.set(8, {title: 'Renamed at 18:30:10', updated: T0 + 10e3});
+  github.close(9, T0 + 100e3);                 // and a close search sees in time is applied
+  await p.advance(90e3);
+  assert.equal(p.last().items.find(i => i.number === 8).title, 'Renamed at 18:30:20');
+  assert.ok(!p.stars().has(9) && p.stars().has(3));
 });
 
 test("more than a hundred changes read the snapshot again instead of paging", async () => {

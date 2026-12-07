@@ -2,7 +2,7 @@
 """Browser equivalence check: does a change to the Atlas's code leave the map drawing and behaving exactly as before?
 
   python3 atlas/tests/validate_equivalence_browser.py --base SITE --head SITE [--quick] [--only NAME,NAME]
-                                                      [--report FILE] [--fail-fast] [--list] [--verbose]
+                                                      [--report FILE] [--fail-fast] [--past-structure] [--list] [--verbose]
 
 SITE is a built site, the folder served at / that holds atlas/index.html (and static/, the site bar the page links
 to): atlas/tests/build_equivalence_site.sh makes one from a checkout. Both sites should be built from the same data,
@@ -19,12 +19,28 @@ every step it records, on both pages:
             its attributes sorted by name and its text; the canvas's pixels are not compared;
   - tabs:   the chart's focusable elements in tab order;
   - hits:   what the pointer reaches (document.elementFromPoint) on a 48 px grid over the chart;
+  - disk:   the Mathlib disk as the browser renders it (DISK_LOOK), null while it is closed: each item's star (place on
+            screen, computed widths and opacities) and its ring as seen (box on screen, opacity, colour, width; null
+            where none is seen), in paint order. It does not depend on how the DOM is built: a ring that is not there
+            and one there at opacity 0 are both null;
   - export: graph.exportSVG(), on the steps marked so.
 The head's record must equal the base's at every step. Each page hashes its record (SHA-256) and only the digests
 are compared; where they differ, the texts are fetched from both pages and the first difference is printed with the
 step, what differs and where. The sequence stops there (what follows would follow from it).
-Exit status: 0 when every step of every sequence run is equal; 1 when any differs, or the head's page throws errors
-the base's does not (or the base's throws errors the head's does not); 2 on bad arguments (a site folder missing or
+
+--past-structure is for a change meant to alter how the chart's DOM is built while it draws and behaves the same
+(elements that were there unseen no longer made, a path written differently): there a sequence would stop at its
+first step and say nothing of the rest. With it, a step at which only the structure differs (dom, and the export's
+text) is counted as "structure differs" and the sequence goes on; everything else (state, debugState(), tab order,
+pointer hits, the disk as drawn, the probes a sequence reads to choose its next input, page errors, and on the steps
+marked so the export reduced to what it draws: EXPORT_DRAWN) is still compared at every step, and the first
+difference there is "behaviour differs" and ends the sequence as without the option. Each sequence's line and its
+report entry then give the steps equal, the steps where only the structure differs (with the first such difference),
+and the first difference in behaviour, if any. The texts of a difference are then those the digests were made from,
+kept in the page (fetching them again could read a page that has moved on: exportSVG() reads every element's style).
+Exit status: 0 when every step of every sequence run is equal; 1 when any differs (with --past-structure: in
+behaviour), or the head's page throws errors the base's does not (or the base's throws errors the head's does not);
+5, with --past-structure only, when no behaviour differs but the structure does at some step; 2 on bad arguments (a site folder missing or
 without atlas/index.html, an unknown sequence); 3 when the check itself could not run as it should: the base page did
 not load or did not settle, a sequence did not find on the base what it needs (a disk item in reach, two layers with
 progress records, a roadmap to tap, ...) or took fewer steps than it should, the browser failed, or the base's page
@@ -97,6 +113,45 @@ HITS = """(step) => { const box = TauExplorer.graph.container.getBoundingClientR
     out.push(Math.round(x) + ',' + Math.round(y) + ' ' + (e ? e.localName + '.' + (e.getAttribute('class') || '') : '-') + (owner ? ' ' + owner.getAttribute('data-node-id') : '')); }
   return out; }"""
 
+# The Mathlib disk as drawn, read from what the browser renders rather than from how the DOM is built, so that it
+# stays the same across a change of structure that draws the same: null while the disk is closed; else the disk's
+# effective opacity and, for each item in paint order (which item lies on top), its id, its star's place on screen
+# (its core's box, relative to the chart), the computed opacity of the item and the stroke width and opacity of its
+# core, glow and halo, and its ring as rendered: its box on screen, opacity, colour and width, or null when no ring is
+# seen (none there, or there at opacity 0, display none, no stroke). Positions in hundredths of a pixel.
+DISK_LOOK = """() => { const g = TauExplorer.graph, layer = g.diskGroup && g.diskGroup.node(), box = g.container.getBoundingClientRect();
+  if (!layer || !layer.isConnected) return null;
+  const r2 = v => Math.round(v * 100) / 100, seen = cs => cs.display !== 'none' && cs.visibility !== 'hidden';
+  let opacity = 1; for (let e = layer; e && e !== g.container; e = e.parentNode) { const cs = getComputedStyle(e); if (!seen(cs)) { opacity = 0; break; } opacity *= +cs.opacity; }
+  const items = [];
+  if (opacity > 0) layer.querySelectorAll('g.tau-disk-item').forEach(item => {
+    const cs = getComputedStyle(item), paths = {}; for (const c of item.children) paths[c.getAttribute('class')] = c;
+    const star = name => { const p = paths[name]; if (!p) return null; const s = getComputedStyle(p); return seen(s) ? [s.strokeWidth, s.strokeOpacity] : null; };
+    const at = paths['tau-disk-core'] ? paths['tau-disk-core'].getBoundingClientRect() : null;
+    let ring = item.querySelector(':scope > circle.tau-disk-ring');
+    if (ring) { const s = getComputedStyle(ring), b = ring.getBoundingClientRect();
+      ring = seen(s) && +s.opacity > 0 && +s.strokeOpacity > 0 && s.stroke !== 'none' && !/rgba\\(.*,\\s*0\\)$/.test(s.stroke) && parseFloat(s.strokeWidth) > 0
+        ? [r2(b.left - box.left), r2(b.top - box.top), r2(b.width), r2(b.height), s.opacity, s.stroke, s.strokeWidth] : null; }
+    items.push([item.getAttribute('data-node-id'), at && r2(at.left - box.left), at && r2(at.top - box.top), seen(cs) ? cs.opacity : 'unseen',
+      star('tau-disk-core'), star('tau-disk-glow'), star('tau-disk-halo'), ring]); });
+  return { opacity: r2(opacity), items }; }"""
+
+# An exported SVG reduced to what it draws, for --past-structure: elements that draw nothing in the file are taken out
+# (with their subtree, those at opacity 0, display none or visibility hidden; shapes and text with neither a fill nor
+# a stroke that shows), so that marks that were there unseen and are now not there leave the file the same.
+EXPORT_DRAWN = """(svg) => { if (svg == null) return null; const doc = new DOMParser().parseFromString(svg, 'image/svg+xml');
+  const style = e => { const out = {}; (e.getAttribute('style') || '').split(';').forEach(p => { const i = p.indexOf(':'); if (i > 0) out[p.slice(0, i).trim()] = p.slice(i + 1).replace('!important', '').trim(); }); return out; };
+  const none = v => !v || v === 'none' || v === 'transparent' || /rgba\\(.*,\\s*0\\)$/.test(v);
+  const shapes = new Set(['path', 'circle', 'ellipse', 'line', 'rect', 'polygon', 'polyline', 'text']);
+  const drop = [];
+  const walk = e => { const s = style(e);
+    if (s.display === 'none' || s.visibility === 'hidden' || s.opacity !== undefined && +s.opacity === 0) { drop.push(e); return; }
+    if (shapes.has(e.localName)) { const fill = !none(s.fill) && s['fill-opacity'] !== '0', stroke = !none(s.stroke) && s['stroke-opacity'] !== '0' && parseFloat(s['stroke-width']) !== 0;
+      if (!fill && !stroke) { drop.push(e); return; } }
+    for (const c of [...e.children]) walk(c); };
+  walk(doc.documentElement); drop.forEach(e => e.remove());
+  return new XMLSerializer().serializeToString(doc); }"""
+
 # Objects of one level drawn now whose own mark takes the pointer, nearest the chart's middle first (with links first
 # if asked): [{id, x, y, degree}].
 PICK = """([level, n, linked]) => { const g = TauExplorer.graph, u = TauExplorer.getUniverse(), r = g.svg.node().getBoundingClientRect(), t = g.transform;
@@ -126,6 +181,18 @@ DISK_PICK = """([n, tier]) => { const g = TauExplorer.graph, r = g.svg.node().ge
     out.push({ id: d.id, x, y, tier: d.tier, d: Math.hypot(x - (r.left + r.width / 2), y - (r.top + r.height / 2)) }); });
   out.sort((a, b) => a.d - b.d || (a.id < b.id ? -1 : 1));
   return out.slice(0, n); }"""
+
+# A Mathlib disk item's star on screen, whether the pointer there reaches it or not: [x, y], or null where it is not
+# drawn.
+DISK_POINT = """(id) => { const el = document.querySelector('#graph g.tau-disk-item[data-node-id="' + CSS.escape(id) + '"]'), hit = el && el.querySelector('.tau-disk-hit'), d = hit && hit.__data__;
+  if (!d) return null; const p = new DOMPoint(d.x, d.y).matrixTransform(hit.getScreenCTM()); return [p.x, p.y]; }"""
+
+# A point of the chart, in the band of its width from fraction f0 to f1, where the pointer reaches no object, name or
+# card (the bare map or the disk's ground), top to bottom: [x, y], or null.
+BARE = """([f0, f1]) => { const r = TauExplorer.graph.svg.node().getBoundingClientRect();
+  for (let i = 0; i <= 8; i++) for (let j = 1; j < 16; j++) { const x = r.left + r.width * (f0 + (f1 - f0) * i / 8), y = r.top + r.height * j / 16, e = document.elementFromPoint(x, y);
+    if (e && TauExplorer.graph.svg.node().contains(e) && !e.closest('[data-node-id], .tau-label, [tabindex]')) return [x, y]; }
+  return null; }"""
 
 # An object's screen point, if the pointer there reaches the object itself.
 POINT = """(id) => { const g = TauExplorer.graph, n = TauExplorer.getUniverse().byId.get(id), r = g.svg.node().getBoundingClientRect(), t = g.transform;
@@ -266,12 +333,27 @@ def compare(a, b):
     if a['hits'] != b['hits']:
         diffs = [(x, y) for x, y in zip(a['hits'], b['hits']) if x != y]
         out.append(f'pointer hit grid: {len(diffs) or "length"} points differ; first: base {clip(diffs[0][0]) if diffs else len(a["hits"])} / head {clip(diffs[0][1]) if diffs else len(b["hits"])}')
+    if a.get('disk') != b.get('disk'):
+        p, x, y = json_diff(a.get('disk'), b.get('disk')) or ('', '(same values, different text)', '')
+        m = re.match(r'\.items\[(\d+)\](?:\[(\d)\])?', p)
+        if m and a['disk'] and int(m[1]) < len(a['disk']['items']):
+            column = ['id', 'x', 'y', 'opacity', 'core', 'glow', 'halo', 'ring'][int(m[2])] if m[2] else 'item'
+            p += f' (item {a["disk"]["items"][int(m[1])][0]}, its {column})'
+        out.append(f'disk as drawn{p}: {both_at(x, y)}')
+    if a.get('exportDrawn') != b.get('exportDrawn'):
+        out.append('exportSVG() reduced to what it draws, ' + both_at(a['exportDrawn'] or '', b['exportDrawn'] or '', n=0))
     if a['export'] != b['export']:
         out.append('exportSVG(), ' + both_at(a['export'] or '', b['export'] or '', n=0))
     return out
 
 
 # ----- driving the two pages in lock-step -------------------------------------------------------------------------
+
+# With --past-structure, the records that describe how the chart's DOM is built rather than what it draws or does: a
+# step at which only these differ does not end the sequence. The exported file's text is one (the marks it holds that
+# draw nothing are structure); what it draws (exportDrawn) is behaviour, with every other record.
+STRUCTURE = ('dom', 'export')
+
 
 class Differs(Exception):
     """The head differs from the base: the problems, most telling first."""
@@ -312,16 +394,26 @@ IDLE = """async () => { const frame = () => new Promise(r => requestAnimationFra
   return -1; }"""
 # One record of a step: the state, and a SHA-256 digest of each long field (the texts stay in the page unless the two
 # pages' digests differ; FIELDS then fetches them).
-FIELDS = """async ([grid, withExport, only]) => { const g = TauExplorer.graph;
+#   The export is made last: exportSVG() reads every element's computed style, after which what is read from the page
+#   may no longer show what the steps left in it. exportDrawn (--past-structure only) is the export reduced to what it
+#   draws (EXPORT_DRAWN), made from the same export.
+FIELDS = """async ([grid, withExport, only]) => { const g = TauExplorer.graph; let svg;
+  const exported = () => svg === undefined ? (svg = withExport ? g.exportSVG() : null) : svg;
   const all = { state: () => (""" + STATE + """)(), debug: () => JSON.stringify(g.debugState()), dom: () => (""" + DOM + """)(),
-    tabs: () => (""" + TABS + """)(), hits: () => (""" + HITS + """)(grid), export: () => withExport ? g.exportSVG() : null };
+    tabs: () => (""" + TABS + """)(), hits: () => (""" + HITS + """)(grid), disk: () => (""" + DISK_LOOK + """)(), export: exported,
+    exportDrawn: () => (""" + EXPORT_DRAWN + """)(exported()) };
   const out = {}; for (const k of only) out[k] = all[k](); return out; }"""
-DIGESTS = """async ([grid, withExport]) => { const fields = await (""" + FIELDS + """)([grid, withExport, ['state', 'debug', 'dom', 'tabs', 'hits', 'export']]);
+# With --past-structure (keep), the texts the digests were made from are kept in the page (window.__eqFields), and the
+# details of a difference are read from them (KEPT), not made again later.
+DIGESTS = """async ([grid, withExport, keep]) => { const keys = ['debug', 'dom', 'tabs', 'hits', 'disk', 'export'].concat(keep ? ['exportDrawn'] : []);
+  const fields = await (""" + FIELDS + """)([grid, withExport, ['state'].concat(keys)]);
   const hex = async v => { const t = typeof v === 'string' ? v : JSON.stringify(v); const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t));
     return [...new Uint8Array(d)].map(b => b.toString(16).padStart(2, '0')).join(''); };
   const out = { state: fields.state, domLength: fields.dom.length, drawn: fields.dom.includes('tau-graph'), digests: {} };
-  for (const k of ['debug', 'dom', 'tabs', 'hits', 'export']) out.digests[k] = await hex(fields[k]);
+  for (const k of keys) out.digests[k] = await hex(fields[k]);
+  window.__eqFields = keep ? fields : null;
   return out; }"""
+KEPT = "(only) => { const out = {}; for (const k of only) out[k] = window.__eqFields[k]; return out; }"
 LAUNCH_ARGS = ['--hide-scrollbars', '--disable-dev-shm-usage',
                # Each page runs in its own browser, side by side; neither may be slowed as if in the background.
                '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows']
@@ -410,10 +502,12 @@ class Run:
     sequence reads must give the same answer on both; every step's record must be the same. The first difference
     stops the sequence (Differs)."""
 
-    def __init__(self, base, head, still):
-        self.base, self.head, self.still = base, head, still
+    def __init__(self, base, head, still, past=False):
+        self.base, self.head, self.still, self.past = base, head, still, past
         self.page, self.count, self.where = Proxy(self), 0, 'at the start'
         self.notes = []  # parts of a sequence the page did not offer, said in the output (see seq_phone)
+        # Steps whose records are all equal, and (--past-structure) those where only the structure differs (STRUCTURE).
+        self.equal, self.structure = 0, []
 
     def both(self, fn, timeout=600):
         boxes = [self.base.submit(fn), self.head.submit(fn)]
@@ -451,16 +545,23 @@ class Run:
     def move(self, x, y):
         self.page.mouse.move(x, y); self.settle()
 
-    def details(self, export=False):
-        """Where the two pages differ now, field by field, from their digests and then their texts."""
+    def details(self, export=False, records=None, only=None):
+        """Where the two pages differ now, field by field, from their digests and then their texts. With
+        --past-structure, the texts are those the digests were made from (records: a step's digests, already taken;
+        only: the fields to look at)."""
         try:
-            a, b = self.both(lambda side: side.page.evaluate(DIGESTS, [HIT_GRID, export]))
+            a, b = records or self.both(lambda side: side.page.evaluate(DIGESTS, [HIT_GRID, export, self.past]))
             fields = ['state'] if a['state'] != b['state'] else []
             fields += [k for k in a['digests'] if a['digests'][k] != b['digests'][k]]
+            fields = [k for k in fields if not only or k in only]
             if not fields: return []
-            x, y = self.both(lambda side: side.page.evaluate(FIELDS, [HIT_GRID, export, fields]))
-            empty = {k: None for k in ('state', 'debug', 'dom', 'tabs', 'hits', 'export')}
-            return compare({**empty, **x}, {**empty, **y})
+            x, y = self.both(lambda side: side.page.evaluate(KEPT if self.past else FIELDS, fields if self.past else [HIT_GRID, export, fields]))
+            empty = {k: None for k in ('state', 'debug', 'dom', 'tabs', 'hits', 'disk', 'exportDrawn', 'export')}
+            if not self.past:
+                return compare({**empty, **x}, {**empty, **y})
+            # The differences in behaviour first, then those in structure, said as such.
+            part = lambda v, keep: {**empty, **{k: w for k, w in v.items() if (k in STRUCTURE) == keep}}
+            return compare(part(x, False), part(y, False)) + ['(structure) ' + p for p in compare(part(x, True), part(y, True))]
         except (Differs, CheckError, Precondition) as e:
             return [f'(the pages could not be compared further: {e})']
 
@@ -480,15 +581,26 @@ class Run:
                 raise Precondition('the page did not settle: a frame was still pending after 120 frames')
         self.where = f'at step {self.count + 1}, "{name}"'
         self.both(rest)
-        a, b = self.both(lambda side: side.page.evaluate(DIGESTS, [HIT_GRID, export]))
+        a, b = self.both(lambda side: side.page.evaluate(DIGESTS, [HIT_GRID, export, self.past]))
         self.count += 1
+        differs = [k for k in a['digests'] if a['digests'][k] != b['digests'][k]] + (['state'] if a['state'] != b['state'] else [])
+        structure = [k for k in differs if k in STRUCTURE] if self.past else []
         if VERBOSE:
             st = a['state']
-            print(f'     {self.count:3d} {name}  [hovered {st["hoveredId"]}, selected {st["selectedId"]}, focus {st["focus"]}, dom {a["domLength"]}]', flush=True)
-        if a['state'] != b['state'] or a['digests'] != b['digests']:
-            raise Differs(self.details(export) or ['the records differ'])
+            print(f'     {self.count:3d} {name}  [hovered {st["hoveredId"]}, selected {st["selectedId"]}, focus {st["focus"]}, dom {a["domLength"]}]'
+                  + (f'  differs: {", ".join(differs)}' if differs else ''), flush=True)
+        if len(structure) < len(differs):
+            raise Differs((self.details(export, (a, b)) if self.past else self.details(export)) or ['the records differ'])
         # The chart holds thousands of elements; a few kilobytes means the page did not draw it.
         need(a['domLength'] > MIN_DOM and a['drawn'], f'the chart is all but empty ({a["domLength"]} characters of DOM)')
+        if structure:
+            # Only the structure differs: said, and the sequence goes on. The first such step's difference is shown.
+            entry = {'step': self.count, 'name': name, 'differs': structure}
+            if not self.structure:
+                entry['first'] = self.details(export, (a, b), STRUCTURE)
+            self.structure.append(entry)
+        else:
+            self.equal += 1
         self.where = f'after step {self.count}, "{name}"'
 
     def empty(self):
@@ -667,7 +779,8 @@ def seq_camera(r):
 
 
 def seq_disk(r):
-    """The Mathlib disk: the sun hovered (the disk peeks), clicked (it opens), its items hovered and one chosen."""
+    """The Mathlib disk: the sun hovered (the disk peeks), clicked (it opens), its items hovered and one chosen; the
+    keyboard from it to the next item, which Enter chooses."""
     r.off('loaded')
     sun = r.ev(SUN)
     need(sun, 'no Mathlib disk on this page')
@@ -681,6 +794,10 @@ def seq_disk(r):
     o = items[0]; r.move(o['x'], o['y']); r.page.mouse.click(o['x'], o['y']); r.snap(f'click disk item {o["id"]} (selected)', 1500, export=True)
     r.off('pointer off, the disk item selected')
     for p in items[1:]: r.move(p['x'], p['y']); r.snap(f'hover {p["id"]} while a disk item is selected')
+    r.off()
+    r.focus(o['id'], f'focus() on the selected item {o["id"]}')
+    r.key('Tab', 'Tab to the next disk item')
+    r.key('Enter', 'Enter on it (selects it)', 1500)
     r.key('Escape', 'Escape', 1500)
     r.off()
 
@@ -726,8 +843,9 @@ def seq_coarse_focus_selected(r):
 
 def seq_disk_active_items(r):
     """Mathlib disk items that exist only while highlighted: a header item (tier 2), drawn far out only while it is
-    the one highlighted, appears and disappears as the pointer and the focus move away and back, the camera still.
-    (First, a field's name clicked: the one name click of --quick, here because this sequence runs with reduced motion
+    the one highlighted, appears and disappears as the pointer and the focus move away and back, the camera still;
+    with it selected, the camera panned and zoomed down to the least scale (disk_camera); Tab and Shift+Tab over the
+    disk's items. (First, a field's name clicked: the one name click of --quick, here because this sequence runs with reduced motion
     and the click makes the camera travel.)"""
     r.off('loaded')
     click_name(r, 'field', 'the camera goes to the field', 600)
@@ -739,8 +857,11 @@ def seq_disk_active_items(r):
     r.move(t['x'], t['y']); r.snap(f'hover header item {t["id"]}')
     r.page.mouse.click(t['x'], t['y']); r.snap(f'click {t["id"]} (selected)', 1500)
     r.off('pointer off')
-    r.do("() => { const g = TauExplorer.graph; g.travel(g.diskTransform(), false); }")
+    framed = "() => { const g = TauExplorer.graph; g.travel(g.diskTransform(), false); }"
+    r.do(framed)
     r.snap('camera back out to the framed disk (header items not drawn, but for the selected one)', 600)
+    disk_camera(r, t['id'])
+    r.do(framed); r.snap('camera back to the framed disk', 600)
     marks = r.ev(DISK_PICK, [3, 1])
     for m in marks[:2]:
         r.move(m['x'], m['y']); r.snap(f'hover landmark {m["id"]} while {t["id"]} is selected')
@@ -748,12 +869,54 @@ def seq_disk_active_items(r):
     need(marks, 'no Mathlib landmark in reach on the framed disk')
     r.focus(marks[0]['id'], f'focus() on landmark {marks[0]["id"]}')
     r.key('Tab', 'Tab to the next disk item')
+    r.key('Tab', 'Tab to the one after')
+    r.key('Shift+Tab', 'Shift+Tab back')
     r.do(BLUR); r.snap('blur')
     sun = r.ev(SUN)
     need(sun, 'no sun')
     r.move(*sun); r.snap('hover the sun'); r.off()
     r.key('Escape', 'Escape clears the selection', 1500)
     r.off()
+
+
+def disk_camera(r, selected):
+    """With a disk item selected, on the framed disk: the camera panned by dragging until the item leaves the view (its
+    ring goes with it) and back (it comes back, still selected); wheel zoom in over it (the stars grow) and out below
+    the framing scale (they are held at their least size; only the rings follow the scale), then out to the least scale
+    the zoom allows, where a landmark the pointer reaches at its centre is hovered."""
+    at = r.ev(DISK_POINT, selected)
+    need(at, f'the selected item {selected} is not drawn on the framed disk')
+    box = r.ev("() => { const b = TauExplorer.graph.svg.node().getBoundingClientRect(); return [b.left, b.top, b.width, b.height]; }")
+    # From the side of the chart the item is not on, towards and past that side, so that it leaves the view.
+    left = at[0] > box[0] + box[2] / 2
+    start = r.ev(BARE, [.82, .97] if left else [.03, .18])
+    need(start, 'no bare point to drag the map from')
+    dx = -(at[0] - box[0] + 60) if left else box[0] + box[2] - at[0] + 60
+    need(box[0] + 4 < start[0] + dx < box[0] + box[2] - 4, f'the drag that takes {selected} out of the view leaves the chart')
+
+    def drag(x, y, dx, name):
+        r.page.mouse.move(x, y); r.settle(); r.page.mouse.down()
+        for i in range(1, 11): r.page.mouse.move(x + dx * i / 10, y); r.settle()
+        r.page.mouse.up(); r.snap(name, 400)
+    drag(start[0], start[1], dx, f'pan by dragging until {selected} (selected) leaves the view')
+    back = r.ev(BARE, [.03, .97])
+    need(back, 'no bare point to drag the map from')
+    drag(back[0], back[1], -dx, f'pan back: {selected} in view again, still selected')
+    at = r.ev(DISK_POINT, selected)
+    need(at, f'{selected} is not drawn after the pan back')
+    r.move(*at)
+    for _ in range(3): r.page.mouse.wheel(0, -120); r.settle(60)
+    r.snap(f'wheel zoom in over {selected} (the stars grow)', 400)
+    for _ in range(6): r.page.mouse.wheel(0, 120); r.settle(60)
+    r.snap('wheel zoom out below the framing scale (the stars held)', 400)
+    for _ in range(4): r.page.mouse.wheel(0, 600); r.settle(60)
+    r.snap('wheel zoom out to the least scale', 400)
+    need(r.ev("() => TauExplorer.graph.transform.k === TauExplorer.graph.zoom.scaleExtent()[0]"), 'the wheel did not reach the least scale')
+    # Inactive landmarks at their centre: the pointer reaches each (DISK_PICK tests it, both pages must agree).
+    marks = [m for m in r.ev(DISK_PICK, [3, 1]) if m['id'] != selected]
+    need(marks, 'no Mathlib landmark the pointer reaches at the least scale')
+    r.move(marks[0]['x'], marks[0]['y']); r.snap(f'at the least scale: hover landmark {marks[0]["id"]}')
+    r.off('pointer off at the least scale')
 
 
 def seq_same_frame(r):
@@ -795,14 +958,14 @@ def seq_same_frame(r):
 SEQUENCES = [
     ('overview', '/atlas/', DESKTOP, False, False, True, 15, seq_overview),
     ('coarse-focus-selected', '/atlas/', PHONE, True, True, True, 13, seq_coarse_focus_selected),
-    ('disk-active-items', '/atlas/', DESKTOP, False, True, True, 16, seq_disk_active_items),
+    ('disk-active-items', '/atlas/', DESKTOP, False, True, True, 26, seq_disk_active_items),
     ('same-frame', '/atlas/', DESKTOP, False, False, True, 7, seq_same_frame),
     ('names', '/atlas/', DESKTOP, False, True, False, 18, seq_names),
     ('stars', '/atlas/', DESKTOP, False, False, False, 9, seq_stars),
     ('focus', '/atlas/', DESKTOP, False, False, False, 12, seq_focus),
     ('selected', '/atlas/', DESKTOP, False, True, False, 14, seq_selected),
     ('camera', '/atlas/', DESKTOP, False, False, False, 8, seq_camera),
-    ('disk', '/atlas/', DESKTOP, False, True, False, 12, seq_disk),
+    ('disk', '/atlas/', DESKTOP, False, True, False, 16, seq_disk),
     ('phone', '/atlas/', PHONE, True, True, False, 4, seq_phone),
     ('tauceti', '/atlas/tauceti/', DESKTOP, False, False, False, 8, seq_tauceti),
 ]
@@ -818,11 +981,12 @@ def serve(site):
     return server, f'http://127.0.0.1:{server.server_address[1]}'
 
 
-def run(sides, origins, path, viewport, coarse, still, fn):
-    """One sequence on both pages, in lock-step. Returns (steps, None) when every step is equal, (steps, problems) at
-    the first difference; raises CheckError or Precondition when the check cannot do its work."""
+def run(sides, origins, path, viewport, coarse, still, fn, past=False):
+    """One sequence on both pages, in lock-step. Returns (steps, where, problems, notes, run): problems None when the
+    sequence went to its end (every step equal, or with --past-structure some differing in structure only, in
+    run.structure), else the first difference; raises CheckError or Precondition when the check cannot do its work."""
     base, head = sides
-    r = Run(base, head, still)
+    r = Run(base, head, still, past)
     try:
         boxes = [side.submit(lambda s, o=origin: s.open(o, path, viewport, coarse, still)) for side, origin in zip(sides, origins)]
         for box in boxes:
@@ -832,11 +996,11 @@ def run(sides, origins, path, viewport, coarse, still, fn):
             e = boxes[0]['error']
             raise e if isinstance(e, (Precondition, CheckError)) else CheckError(f'base page did not load: {type(e).__name__}: {str(e)[:600]}')
         if 'error' in boxes[1]:
-            return 0, 'at the start', [f'head page did not load: {type(boxes[1]["error"]).__name__}: {str(boxes[1]["error"])[:600]}'], []
+            return 0, 'at the start', [f'head page did not load: {type(boxes[1]["error"]).__name__}: {str(boxes[1]["error"])[:600]}'], [], r
         fn(r)
-        return r.count, None, None, r.notes
+        return r.count, None, None, r.notes, r
     except Differs as d:
-        return r.count, r.where, d.problems, r.notes
+        return r.count, r.where, d.problems, r.notes, r
     finally:
         for side in sides:
             side.submit(lambda s: s.close())['done'].wait(120)
@@ -844,13 +1008,16 @@ def run(sides, origins, path, viewport, coarse, still, fn):
 
 def main():
     ap = argparse.ArgumentParser(description='Compare the Atlas of two built sites in the browser, step by step. '
-                                 'Exit status: 0 every step equal, 1 the pages differ, 2 bad arguments, 3 the check could not run as it should.')
+                                 'Exit status: 0 every step equal, 1 the pages differ (with --past-structure: in behaviour), 2 bad arguments, '
+                                 '3 the check could not run as it should, 5 (--past-structure only) only the structure differs.')
     ap.add_argument('--base', type=Path, help='the reference site (the folder served at /, holding atlas/index.html)')
     ap.add_argument('--head', type=Path, help='the site under test')
     ap.add_argument('--quick', action='store_true', help='only the short subset')
     ap.add_argument('--only', help='comma-separated sequence names')
     ap.add_argument('--report', type=Path, help='write the outcome of every sequence as JSON')
     ap.add_argument('--fail-fast', action='store_true', help='stop at the first sequence that differs')
+    ap.add_argument('--past-structure', action='store_true', help='a step whose only difference is in the chart\'s DOM (or the export\'s text) '
+                    'does not end its sequence; behaviour is still compared at every step (exit status 5 when only the structure differs)')
     ap.add_argument('--list', action='store_true', help='list the sequences and exit')
     ap.add_argument('--verbose', action='store_true', help='print every step as it is recorded')
     args = ap.parse_args()
@@ -871,14 +1038,14 @@ def main():
         ap.error(f'unknown sequence(s): {", ".join(sorted(unknown))}')
     chosen = [s for s in SEQUENCES if (s[0] in only if only else (s[5] or not args.quick))]
 
-    report, failed, error, t0 = [], 0, None, time.time()
+    report, failed, structural, error, t0 = [], 0, 0, None, time.time()
     servers, sides = [serve(args.base), serve(args.head)], []
     try:
         sides = [Side('base'), Side('head')]
         for name, path, viewport, coarse, still, quick, least, fn in chosen:
             t = time.time()
             try:
-                steps, where, problems, notes = run(sides, [o for _, o in servers], path, viewport, coarse, still, fn)
+                steps, where, problems, notes, r = run(sides, [o for _, o in servers], path, viewport, coarse, still, fn, args.past_structure)
                 if not problems and steps < least:
                     raise CheckError(f'it took {steps} steps, fewer than the {least} it takes when it does all it is for')
             except (CheckError, Precondition) as e:
@@ -893,6 +1060,11 @@ def main():
             if errors['base'] != errors['head']:
                 problems.append(f'page errors: base {errors["base"][:3]} / head {errors["head"][:3]}')
             entry = {'sequence': name, 'steps': steps, 'where': where, 'seconds': round(time.time() - t, 1), 'ok': not problems, 'problems': problems, 'page_errors': errors, 'notes': notes}
+            if args.past_structure:
+                entry['ok'] = not problems and not r.structure
+                entry.update({'outcome': 'behaviour differs' if problems else 'structure differs' if r.structure else 'equal',
+                              'steps_equal': r.equal, 'steps_structure_differs': [s['step'] for s in r.structure], 'structure_steps': r.structure,
+                              'first_behaviour_difference': {'where': where or f'after its {steps} steps', 'problems': problems} if problems else None})
             report.append(entry)
             # The same errors on both: the base's page already fails, so the check cannot vouch for the head's (exit
             # status 3), though the change did not cause them.
@@ -902,10 +1074,23 @@ def main():
                 for problem in problems: print('      ' + problem, flush=True)
                 print(f'ERROR {error}', flush=True)
                 break
+            # With --past-structure: how many steps were equal and which differed in structure only, before the end or
+            # the first difference in behaviour.
+            tally = ''
+            if args.past_structure:
+                tally = f'{r.equal} steps equal, {len(r.structure)} with only the structure differing' + (
+                    f' (steps {", ".join(str(s["step"]) for s in r.structure)}: {", ".join(sorted({k for s in r.structure for k in s["differs"]}))})' if r.structure else '')
             if problems:
                 failed += 1
-                print(f'FAIL {name}: {where or f"after its {steps} steps"}:', flush=True)
+                print(f'FAIL {name}: {"behaviour differs " if args.past_structure else ""}{where or f"after its {steps} steps"}:', flush=True)
                 for problem in problems: print('      ' + problem, flush=True)
+                if tally: print(f'      before it: {tally}', flush=True)
+            elif r.structure:
+                structural += 1
+                first = r.structure[0]
+                print(f'STRUCT {name}: structure differs, behaviour equal: {steps} steps, {tally} ({entry["seconds"]} s)' + ''.join(f'; {n}' for n in notes), flush=True)
+                print(f'      the first, at step {first["step"]}, "{first["name"]}":', flush=True)
+                for problem in first.get('first') or ['(the texts read again are equal)']: print('      ' + problem, flush=True)
             else:
                 print(f'ok   {name}: {steps} steps equal ({entry["seconds"]} s)' + ''.join(f'; {n}' for n in notes), flush=True)
             if failed and args.fail_fast: break
@@ -919,9 +1104,14 @@ def main():
         for side in sides: side.stop()
         for server, _ in servers: server.shutdown()
         if args.report:
-            args.report.write_text(json.dumps({'status': 3 if error else 1 if failed else 0, 'error': error, 'sequences': report}, indent=1))
-    print(f'{len(report)} sequences, {sum(e.get("steps", 0) for e in report)} steps, {failed} with differences{", stopped by an error" if error else ""} ({time.time() - t0:.0f} s)')
-    return 3 if error else 1 if failed else 0
+            args.report.write_text(json.dumps({'status': status(error, failed, structural), 'error': error, 'past_structure': args.past_structure, 'sequences': report}, indent=1))
+    said = (f'{failed} where behaviour differs, {structural} where only the structure differs' if args.past_structure else f'{failed} with differences')
+    print(f'{len(report)} sequences, {sum(e.get("steps", 0) for e in report)} steps, {said}{", stopped by an error" if error else ""} ({time.time() - t0:.0f} s)')
+    return status(error, failed, structural)
+
+
+def status(error, failed, structural):
+    return 3 if error else 1 if failed else 5 if structural else 0
 
 
 if __name__ == '__main__':

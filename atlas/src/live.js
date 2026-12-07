@@ -70,6 +70,7 @@
     const snapshotUrl = options.snapshot || '';
     const maxAge = (Number(options.snapshotMaxAge) || 60) * 60 * 1000;
     let applied = 0;                   // the `generated` time of the snapshot last applied
+    let whole = false;                 // the list still holds all of that snapshot's (a fallback look replaces it)
     let since = 0;                     // changes are asked for from here (GitHub's clock, not the browser's)
     let needSnapshot = true, resync = true, catchUp = false, snapshotDue = 0, snapshotRetry = 0, lastSearch = 0, hiddenAt = 0;
     let unreachable = 0;               // the snapshot whose catch-up held more changes than CATCH_UP pages
@@ -217,6 +218,7 @@
           else open.set(number, { ...pull(item, open.get(number).fresh) });
         });
         first = false;
+        whole = false;                    // search's thousand at most, not the snapshot's list
         status = { ...status, updated: new Date(now), error: null };
         remember();
         schedule(INTERVAL);
@@ -270,8 +272,10 @@
     // One that would take away more than half of a hundred or more stars at once is more likely a bad file than a
     // mass closing: it is not applied ('doubt'), and the next look reads the file again. The drop is believed when
     // a second, newer file agrees (two files, as the same file read again is no second opinion).
+    // The snapshot last applied is applied again when a fallback look has replaced the list with search's thousand
+    // at most, unless a catch-up from it could not be finished (then the page goes on paging, as below).
     function applySnapshot(snapshot, quiet, now) {
-      if (snapshot.generated <= applied) return false;
+      if (snapshot.generated < applied || snapshot.generated === applied && (whole || unreachable === applied)) return false;
       const listed = new Map(snapshot.prs.map(p => [p.number, p]));
       const states = new Map(snapshot.recent.map(r => [r.number, r.state]));
       const newer = number => (seenAt.get(number) || 0) >= snapshot.generated;
@@ -294,6 +298,7 @@
         else open.set(number, pull(item, open.get(number).fresh));
       });
       applied = snapshot.generated;
+      whole = true;
       return true;
     }
 

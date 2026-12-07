@@ -454,6 +454,26 @@ test("a catch-up that cannot read every change since the snapshot does not move 
   await p.advance(90e3);
   assert.deepEqual(p.kinds().slice(9, 11), ['snapshot', 'open'], 'the same snapshot again: paging instead');
   assert.equal(p.stars().size, 1000, 'what paging can see (search stops at 1,000)');
+  await p.advance(20 * 60e3);
+  assert.ok(!p.kinds().slice(11).includes('changes'), 'the same snapshot, read again later, is not caught up from again');
+});
+
+test('the same snapshot read again after a fallback brings back what paging could not see', async () => {
+  const github = new GitHub(1500, T0);
+  let reads = 0;
+  const p = page(SOURCE, {github, snapshot: SNAPSHOT, snapshotAt: () => T0 - 60e3, snapshotStatus: () => (reads++ === 1 ? 404 : 200)});
+  p.live.start();
+  await p.advance(0);
+  assert.equal(p.stars().size, 1500);
+  await p.advance(11 * 60e3);                  // read again at ten minutes: not found, so paging
+  assert.ok(p.kinds().includes('open'));
+  assert.equal(p.stars().size, 1000, 'what paging can see (search stops at 1,000)');
+  await p.advance(6 * 60e3);                   // tried again five minutes later: the same file
+  assert.equal(reads, 3);
+  assert.equal(p.stars().size, 1500);
+  assert.equal(p.last().status.error, null);
+  await p.advance(11 * 60e3);
+  assert.equal(p.stars().size, 1500);
 });
 
 test('every search counts toward one budget: never more than ten in any minute', async () => {

@@ -298,7 +298,7 @@
       this.zoom = d3.zoom().scaleExtent([.015, 900]).clickDistance(6)
         .wheelDelta(() => -d3.event.deltaY * (d3.event.deltaMode === 1 ? .05 : d3.event.deltaMode ? 1 : .002) * (d3.event.ctrlKey ? 1.6 : 3.2))
         .filter(() => !this.busy && !d3.event.button && (!d3.event.ctrlKey || d3.event.type === 'wheel'))
-        .on('zoom', () => { this.transform = d3.event.transform; const source = d3.event.sourceEvent; if (!source) this.fallbackSpots = null; else if (source.type === 'mousemove' || source.type === 'touchmove') this.holding = true; this.viewport.attr('transform', this.transform); this.aboveViewport.attr('transform', this.transform); this.scheduleRender(); this.scheduleFocus();
+        .on('zoom', () => { this.transform = d3.event.transform; const source = d3.event.sourceEvent; if (!source) this.fallbackSpots = null; else if (source.type === 'mousemove' || source.type === 'touchmove') this.holding = true; this.mirrorZoom(); this.viewport.attr('transform', this.transform); this.aboveViewport.attr('transform', this.transform); this.scheduleRender(); this.scheduleFocus();
           // The stars move with the map in the same frame: a gesture's event comes before the frame's callbacks, and a travel's step is one of them.
           if (d3.event.sourceEvent) this.queueStars(); else this.paintStars(); });
       // A drag holds the names lying over points in their spots (renderLabels) from its first move (above: a mouse's or a
@@ -313,16 +313,17 @@
       };
       this.zoom.on('end.hold', this.letGo);
       window.addEventListener('blur', this.letGo);
-      this.svg.call(this.zoom).on('dblclick.zoom', null);
-      // A gesture that starts on a name or the card goes to the zoom behaviour's own listeners on the map's SVG, called
-      // for that SVG: its pointer positions, state and transitions, as when the names were drawn in it. The styles the
-      // zoom behaviour gave that SVG (touch devices) go to this one too.
+      // The zoom behaviour is bound to the chart's box, which never moves: a gesture on the map, a name or the card bubbles
+      // up to it, and its pointer positions are the box's (no padding or border, so the same as the map's SVG's). The
+      // styles it gives the box on touch devices are put back by destroy().
+      this.zoomHost = d3.select(container);
+      this.hostStyles = ['touch-action', '-webkit-tap-highlight-color'].map(name => [name, container.style.getPropertyValue(name), container.style.getPropertyPriority(name)]);
+      this.zoomHost.call(this.zoom).on('dblclick.zoom', null);
+      // Callers from before kept the camera through the map's SVG (graph.svg.call(graph.zoom.transform, ...), translateTo,
+      // scaleBy): each camera is mirrored onto both elements (d3 keeps it in their __zoom), so either one starts the next
+      // change from the present camera. Transitions run on the box: graph.svg.interrupt() no longer stops a travel.
+      this.mirrorZoom = () => { container.__zoom = this.svg.node().__zoom = this.transform; };
       const node = this.svg.node();
-      ['wheel', 'mousedown', 'touchstart', 'touchmove', 'touchend', 'touchcancel'].forEach(type => {
-        const listener = this.svg.on(type + '.zoom');
-        if (listener) this.above.on(type + '.zoom', function () { return listener.apply(node, arguments); });
-      });
-      ['touch-action', '-webkit-tap-highlight-color'].forEach(name => { const value = node.style.getPropertyValue(name); if (value) this.above.style(name, value); });
       this.svg.on('click.background', () => { if (d3.event.target === this.svg.node()) this.select(null, true); });
       // A press on one surface and its release on another, or on a name and the card, is a click on the chart's box or the
       // names' SVG. When the names and the card were drawn in the map, that click went to the map's SVG and cleared the
@@ -837,7 +838,7 @@
     // After the chart changes shape (a panel opening beside it), the point at its centre stays there, at the same scale.
     keepCentreFrom(before) {
       const t = this.transform, cx = (before.width / 2 - t.x) / t.k, cy = (before.height / 2 - t.y) / t.k;
-      this.svg.call(this.zoom.transform, d3.zoomIdentity.translate(this.width / 2 - cx * t.k, this.height / 2 - cy * t.k).scale(t.k));
+      this.zoomHost.call(this.zoom.transform, d3.zoomIdentity.translate(this.width / 2 - cx * t.k, this.height / 2 - cy * t.k).scale(t.k));
       return this;
     }
 
@@ -1936,7 +1937,7 @@
       const node = this.hoveredId && this.universe ? this.universe.byId.get(this.hoveredId) : null;
       if (!node || !event || !Number.isFinite(node.x)) return false;
       if (this.chartBoxFor !== this.hoveredId) { this.chartBox = null; this.chartBoxFor = this.hoveredId; }
-      const box = this.chartBox || (this.chartBox = this.svg.node().getBoundingClientRect()), t = this.transform;
+      const box = this.chartBox || (this.chartBox = this.container.getBoundingClientRect()), t = this.transform;
       return Math.hypot(event.clientX - (box.left + node.x * t.k + t.x), event.clientY - (box.top + node.y * t.k + t.y)) <= Math.max((node.r || 0) * t.k, 10) + 2;
     }
 
@@ -1988,12 +1989,12 @@
     }
 
     travel(transform, animate) {
-      this.svg.interrupt();
+      this.zoomHost.interrupt();
       this.pointerAtTravel = this.pointer ? this.pointer.slice() : null;
       if (!this.isCoarse) this.hoveredId = null;
-      if (!animate || (matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches)) { this.svg.call(this.zoom.transform, transform); return this; }
+      if (!animate || (matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches)) { this.zoomHost.call(this.zoom.transform, transform); return this; }
       this.busy = true;
-      this.svg.transition().duration(240).ease(d3.easeCubicOut).call(this.zoom.transform, transform)
+      this.zoomHost.transition().duration(240).ease(d3.easeCubicOut).call(this.zoom.transform, transform)
         .on('end.travel', () => { this.busy = false; this.scheduleFocus(); }).on('interrupt.travel', () => { this.busy = false; });
       return this;
     }
@@ -2040,13 +2041,13 @@
     // Whether the camera shows (about) the whole universe: its scale is at most
     // the given multiple of the scale that fits everything.
     atOverview(factor) { if (!this.universe) return true; return this.transform.k <= this.overviewTransform().k * (factor || 1.25); }
-    zoomIn() { this.svg.transition().duration(140).call(this.zoom.scaleBy, 2.4); return this; }
-    zoomOut() { this.svg.transition().duration(140).call(this.zoom.scaleBy, 1 / 2.4); return this; }
+    zoomIn() { this.zoomHost.transition().duration(140).call(this.zoom.scaleBy, 2.4); return this; }
+    zoomOut() { this.zoomHost.transition().duration(140).call(this.zoom.scaleBy, 1 / 2.4); return this; }
     captureCamera() { return { x: this.transform.x, y: this.transform.y, k: this.transform.k, width: this.width, height: this.height }; }
     restoreCamera(camera) {
       if (!camera || ![camera.x, camera.y, camera.k].every(Number.isFinite) || camera.k <= 0) return this;
       const x = camera.x + (this.width - (camera.width || this.width)) / 2, y = camera.y + (this.height - (camera.height || this.height)) / 2;
-      this.svg.interrupt(); this.svg.call(this.zoom.transform, d3.zoomIdentity.translate(x, y).scale(camera.k));
+      this.zoomHost.interrupt(); this.zoomHost.call(this.zoom.transform, d3.zoomIdentity.translate(x, y).scale(camera.k));
       return this;
     }
 
@@ -2169,7 +2170,9 @@
       clearTimeout(this.starTimer); if (this.starFrame) cancelAnimationFrame(this.starFrame); this.starTimer = this.starFrame = 0; if (this.unlisten) this.unlisten();
       this.releaseStars(); this.liveContext = this.scratchContext = this.starScratch = null; Object.entries(this.boxListeners).forEach(([type, listener]) => this.container.removeEventListener(type, listener, true));
       ['pointerup', 'pointercancel'].forEach(type => window.removeEventListener(type, this.pressEnded, true));
-      this.svg.interrupt().on('.zoom', null).remove(); this.liveCanvas.remove(); this.above.remove();
+      this.zoomHost.interrupt().on('.zoom', null); delete this.container.__zoom;
+      this.hostStyles.forEach(([name, value, priority]) => value ? this.container.style.setProperty(name, value, priority) : this.container.style.removeProperty(name));
+      this.svg.remove(); this.liveCanvas.remove(); this.above.remove();
       if (this.containerPosition !== undefined) this.container.style.position = this.containerPosition;
     }
 

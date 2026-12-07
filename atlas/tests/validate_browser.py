@@ -389,7 +389,7 @@ def legend_matches_map_encoding(page):
  }""")
 def center_on(page,node_id):
  # Pan, without zooming, so that the node is in the middle of the chart.
- page.evaluate("id => { const g=TauExplorer.graph,n=TauExplorer.getUniverse().byId.get(id); g.svg.interrupt(); g.svg.call(g.zoom.translateTo,n.x,n.y); }",node_id);page.wait_for_timeout(400)
+ page.evaluate("id => { const g=TauExplorer.graph,n=TauExplorer.getUniverse().byId.get(id); (g.zoomHost||g.svg).interrupt(); g.svg.call(g.zoom.translateTo,n.x,n.y); }",node_id);page.wait_for_timeout(400)
 # A roadmap's point brought within a reader's reach: centred at the overview's scale, then closer, half as much again
 # each time, while another mark is what lies at its point's centre, for as long as no roadmap resolves into its layers.
 # True when the point is on top there, and still a point.
@@ -698,7 +698,7 @@ def check_fields(page):
   record('Clicking a field\'s name brings all its areas into view, named',view['inView'] and view['named']>=len(members)-2)
  # Closer in, named areas keep their colours on every screen.
  page.mouse.move(5,5)
- page.evaluate("f => { const g=TauExplorer.graph; g.svg.interrupt(); const t=g.overviewTransform(),k=t.k*f,cx=(g.width/2-t.x)/t.k,cy=(g.height/2-t.y)/t.k; g.svg.call(g.zoom.transform,d3.zoomIdentity.translate(g.width/2-cx*k,g.height/2-cy*k).scale(k)); }",1.7);page.wait_for_timeout(500)
+ page.evaluate("f => { const g=TauExplorer.graph; (g.zoomHost||g.svg).interrupt(); const t=g.overviewTransform(),k=t.k*f,cx=(g.width/2-t.x)/t.k,cy=(g.height/2-t.y)/t.k; g.svg.call(g.zoom.transform,d3.zoomIdentity.translate(g.width/2-cx*k,g.height/2-cy*k).scale(k)); }",1.7);page.wait_for_timeout(500)
  faded=page.evaluate("""() => Array.from(document.querySelectorAll('.tau-label-galaxy')).map(e=>e.getAttribute('data-label-for')).filter(id=>{
   const g=document.querySelector('.tau-galaxy[data-node-id="'+CSS.escape(id)+'"]'),far=g&&g.querySelector('.tau-dust-far'),near=g&&g.querySelector('.tau-dust-near');
   return !far||!(Number(far.getAttribute('opacity'))>=.9||Number(near?.getAttribute('opacity')||0)>=.3);}).length""")
@@ -853,7 +853,7 @@ def check_refinements(page):
  # Deeper zoom keeps adding structure: kind and excerpt, then the refinement's
  # hypotheses, proof steps and checks as moons, and the links among refinements.
  page.evaluate("x => TauExplorer.openStage(x)",refinement);page.wait_for_timeout(600)
- page.evaluate("""x => { const g=TauExplorer.graph,u=TauExplorer.getUniverse(),p=u.byId.get(x),star=u.byId.get(p.starId); const k=g.transformFor({x:star.x-star.room*1.35,y:star.y-star.room*1.35,w:star.room*2.7,h:star.room*2.7}).k*3; g.svg.interrupt(); g.svg.call(g.zoom.transform,d3.zoomIdentity.translate(g.width/2-p.x*k,g.height/2-p.y*k).scale(k)); }""",refinement);page.wait_for_timeout(500)
+ page.evaluate("""x => { const g=TauExplorer.graph,u=TauExplorer.getUniverse(),p=u.byId.get(x),star=u.byId.get(p.starId); const k=g.transformFor({x:star.x-star.room*1.35,y:star.y-star.room*1.35,w:star.room*2.7,h:star.room*2.7}).k*3; (g.zoomHost||g.svg).interrupt(); g.svg.call(g.zoom.transform,d3.zoomIdentity.translate(g.width/2-p.x*k,g.height/2-p.y*k).scale(k)); }""",refinement);page.wait_for_timeout(500)
  record('Deep zoom reveals a refinement\'s kind, excerpt, moons and internal links',page.locator('.tau-label-card[data-label-for='+json.dumps(refinement)+']').count()==1 and page.locator('.tau-moon').count()>0 and page.locator('.tau-system-link').count()>0 and labels_are_clean(page))
  page.screenshot(path=str(ROOT/'preview-deep-zoom.png'),animations='disabled')
  page.screenshot(path=str(ROOT/'preview-refined-layer.png'),animations='disabled')

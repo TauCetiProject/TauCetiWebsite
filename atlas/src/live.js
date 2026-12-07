@@ -29,14 +29,14 @@
    schedule runs late, and its host caches it for five), so the first look after reading it
    may take a few pages to catch up. When more changed than one answer holds, or the page
    comes back after a long time hidden, it reads the file again and catches up from there
-   (what eight pages cannot hold is passed over, for a newer file, or one look through every
-   open pull request while there is no file, to fill in); it also reads it every ten minutes
-   in case search missed something, keeping what search has said since the file was written.
+   (what eight pages cannot hold is passed over, for a newer file to fill in, the list being
+   limited until then); it also reads it every ten minutes in case search missed something,
+   keeping what search has said since the file was written.
    A file that cannot be read, or is older than options.snapshotMaxAge minutes (60), is
    passed over and tried again five minutes later. Meanwhile search goes on saying what
    changes in the list the page has; when the page has no list from a file it pages as it
    does without one, keeping, while search gives less than it holds or says it could not
-   finish, what search did not give. The status says when the list may be incomplete
+   finish, what search did not give (a list from a file is never paged over). The status says when the list may be incomplete
    (`limited`). A pull request that went more than fifteen minutes ago (a tab long hidden,
    files long late) leaves quietly instead of fading: it may have landed.
    Without a snapshot address the page behaves exactly as described above. */
@@ -97,8 +97,7 @@
     let completeAt = 0;                // when the list was last known whole (the browser's clock)
     let hole = 0;                      // changes before this (GitHub's clock) were passed over; a newer snapshot fills them
     let short = false;                 // the list is from search alone, which gave less than it holds
-    let repair = false;                // a passed-over catch-up may be mended by one look through every open pull request,
-    let repaired = 0;                  // once for each snapshot: the one it was last tried for
+    let lastPaged = 0;                 // when a look through every open pull request last answered (with a snapshot address)
     let skew = 0;                      // the server's clock less the browser's, where the snapshot's Date header says
     let applied = 0;                   // the `generated` time of the snapshot last applied
     let whole = false;                 // the list holds all of that snapshot's, and what search has said since
@@ -188,7 +187,7 @@
       try {
         const kept = { repo, at, prs: [...open.values()].map(pr => ({ ...pr, fresh: false })) };
         if (snapshotUrl) Object.assign(kept, { based: applied, whole, seen: [...seenAt].filter(([, t]) => t >= applied),
-                                               closed: [...closedAt], since, hole, repaired });
+                                               closed: [...closedAt], since, hole });
         localStorage.setItem(CACHE_KEY, JSON.stringify(kept));
       } catch (error) { /* nothing to do */ }
     }
@@ -216,7 +215,7 @@
               whole = true; confirmed = saved.at; completeAt = applied;
               const sane = t => Number.isFinite(t) && t > 0 && t <= Date.now() + FUTURE;
               if (sane(saved.since) && saved.since >= Date.now() - CACHE_AGE) since = saved.since;   // lifted to the snapshot's when used
-              if (sane(saved.hole)) { hole = saved.hole; repaired = saved.repaired === applied ? applied : 0; repair = repaired !== applied; }
+              if (sane(saved.hole)) hole = Math.max(saved.hole, applied);
             }
           }
         }
@@ -270,7 +269,9 @@
         const openNow = new Map(current.map(item => [item.number, item]));
         // The first look after a remembered list was shown drops what has gone since without a display;
         // after that, a pull request that leaves the open list flares if it landed and fades if it was closed.
-        const quiet = first && remembered;
+        // With a snapshot address, which gives no time for a pull request that left, the page looked last more than
+        // RECENT minutes ago (after a long time hidden) does the same.
+        const quiet = first && remembered || !!snapshotUrl && now - lastPaged > RECENT;
         // With a snapshot address, an answer cut short or partial shows gone only what goneFrom says.
         const gone = snapshotUrl ? goneFrom(open, current) : [...open.keys()].filter(number => !openNow.has(number));
         const landed = gone.length && !quiet ? await landedOnMain() : new Set();
@@ -285,8 +286,7 @@
         });
         first = false;
         if (snapshotUrl) {
-          if (whole) repaired = applied;
-          repair = false;
+          lastPaged = now;
           if (!current.truncated && !current.partial) { completeAt = now; hole = 0; short = false; }
           else if (!whole) short = true;
         }
@@ -477,7 +477,7 @@
             if (resync) catchUp = true;
             needSnapshot = resync = false;
             completeAt = Math.max(completeAt, now - snapshot.age);
-            if (snapshot.generated > hole) { hole = 0; repair = false; }
+            if (snapshot.generated > hole) hole = 0;
             snapshotDue = now + SNAPSHOT_REFRESH;
             status = { ...status, updated: new Date(confirmed), error: null };
             // A newer snapshot is shown and kept at once, before search is asked for what changed since: that answer
@@ -494,9 +494,9 @@
             needSnapshot = true;
             // With a whole list search goes on saying what changes, however long the snapshot is missing or late (after
             // a long time hidden, or an answer too long to hold, it catches up from where it was asked from last, and
-            // what that catch-up cannot hold is passed over, to be mended by one look through every open pull request,
-            // or by a newer snapshot when there are more than search gives); without one, the look pages instead.
-            if (whole && !repair) {
+            // what that catch-up cannot hold is passed over, for a newer snapshot to fill in); without one, the look
+            // pages instead. A list from a snapshot is never paged over: paging cannot hold to the snapshot's guards.
+            if (whole) {
               if (resync) { since = Math.max(since, applied - MARGIN); catchUp = true; resync = false; }
             } else {
               resync = true;
@@ -517,12 +517,12 @@
             const passOver = !found.complete && catchUp;
             await applyChanges(found.items, first, now, found.complete || passOver);
             // Passed over: `since` moves to the newest change read (not MARGIN before it, which could hold more than an
-            // answer again), and a snapshot written after it fills in what was passed over.
+            // answer again), and only a snapshot written after that, and never one at or before the snapshot applied,
+            // fills in what was passed over.
             if (passOver) {
               const newest = Math.max(0, ...found.items.map(item => Date.parse(item.updated_at) || 0));
               since = Math.max(since, newest);
-              hole = Math.max(hole, newest || since);
-              repair = repaired !== applied;
+              hole = Math.max(hole, newest || since, applied);
             }
             if (!found.complete) { needSnapshot = true; if (!passOver) resync = true; }
             catchUp = false;

@@ -131,6 +131,42 @@ class Classify(unittest.TestCase):
         self.assertEqual(refs, ["TauCetiFleet#169", "TauCetiFleet#163", "TauCetiWorker#679", "TauCetiProgress#57"])
 
 
+class Queues(unittest.TestCase):
+    def summary(self, number=7, **over):
+        p = tracker.summarize("TauCetiWorker", pr(number=number, url=f"https://github.com/TauCetiProject/TauCetiWorker/pull/{number}", **over), CFG)
+        p["group"] = None
+        p["action"] = tracker.action(p)
+        return p
+
+    def test_a_reviewer_due_another_look_gets_what_changed_since_their_review(self):
+        p = self.summary(reviewDecision="CHANGES_REQUESTED", reviews={"nodes": [review("bob", "2026-12-01T12:00:00Z", "CHANGES_REQUESTED", "a" * 40, "One finding.")]})
+        self.assertEqual(p["action"]["do"], "re_review")
+        self.assertEqual(p["action"]["links"]["compare"], f"https://github.com/TauCetiProject/TauCetiWorker/compare/{'a' * 40}...{HEAD}")
+
+    def test_a_stale_approval_asks_for_a_new_one(self):
+        self.assertEqual(self.summary(reviews={"nodes": [review("bob", "2026-12-01T12:00:00Z", "APPROVED", "a" * 40)]})["action"]["do"], "re_approve")
+
+    def test_the_authors_actions(self):
+        self.assertEqual(self.summary(isDraft=True)["action"]["do"], "finish_draft")
+        self.assertEqual(self.summary(mergeable="CONFLICTING")["action"]["do"], "fix_conflict")
+        self.assertEqual(self.summary(commits=checks(("lint", "FAILURE")))["action"]["do"], "fix_checks")
+        p = self.summary(comments={"nodes": [comment("bob", "2026-12-03T00:00:00Z")]})
+        self.assertEqual((p["action"]["do"], p["action"]["links"]["event"]), ("answer", "u"))
+
+    def test_unreviewed_and_approved(self):
+        self.assertEqual(self.summary()["action"]["do"], "first_review")
+        self.assertEqual(self.summary(reviews={"nodes": [review("bob", "2026-12-03T00:00:00Z", "APPROVED")]})["action"]["do"], "merge")
+
+    def test_each_person_gets_what_waits_on_them_and_their_own_that_wait_on_others(self):
+        asked = self.summary(1, comments={"nodes": [comment("bob", "2026-12-03T00:00:00Z")]})
+        again = self.summary(2, reviewDecision="CHANGES_REQUESTED", reviews={"nodes": [review("bob", "2026-12-01T12:00:00Z", "CHANGES_REQUESTED", "a" * 40, "x")]})
+        fresh = self.summary(3)
+        q = tracker.queues([asked, again, fresh])
+        self.assertEqual([i["number"] for i in q["alice"]["waiting_on_you"]], [1])
+        self.assertEqual([(i["number"], i["waits_on"]) for i in q["alice"]["yours_waiting_on_others"]], [(2, ["bob"]), (3, ["first review"])])
+        self.assertEqual([i["number"] for i in q["bob"]["waiting_on_you"]], [2])
+
+
 class Resolution(unittest.TestCase):
     def test_the_merge_queue_closes_what_it_lands(self):
         r = tracker.resolution("TauCeti", pr(state="CLOSED", title="[Merged by Bors] - feat: a thing", closedAt="2026-12-04T00:00:00Z"), CFG)

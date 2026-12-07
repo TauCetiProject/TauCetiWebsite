@@ -9,8 +9,10 @@ to): atlas/tests/build_equivalence_site.sh makes one from a checkout. Both sites
 so that only the code differs.
 
 Each named sequence below drives the same input (Playwright's mouse, keyboard and touchscreen, and element.focus()
-where a sequence says so) on the base page and then on the head page, each in a fresh browser context: Chromium,
-a fixed viewport, device scale 1, no request leaving the machine. After every step it records, on both pages:
+where a sequence says so) on the base page and on the head page in lock-step, each page in its own Chromium (a fresh
+context for each sequence), with a fixed viewport, device scale 1, and no request leaving the machine. What a
+sequence reads from a page to choose its next input (where a roadmap is, which link) must be the same on both. After
+every step it records, on both pages:
   - state:  the chart's hovered, selected and linked objects, camera, size, disk state, focused element, app state;
   - debug:  graph.debugState() (what was drawn, which names and headings show, ...);
   - dom:    the chart (#graph: the map's SVG, the stars' canvas element, the names-and-card SVG), each element with
@@ -18,8 +20,9 @@ a fixed viewport, device scale 1, no request leaving the machine. After every st
   - tabs:   the chart's focusable elements in tab order;
   - hits:   what the pointer reaches (document.elementFromPoint) on a 48 px grid over the chart;
   - export: graph.exportSVG(), on the steps marked so.
-The head's record must equal the base's at every step. The first difference in each sequence is printed with the
-step, what differs and where; the sequence's later steps are not compared (they follow from the first difference).
+The head's record must equal the base's at every step. Each page hashes its record (SHA-256) and only the digests
+are compared; where they differ, the texts are fetched from both pages and the first difference is printed with the
+step, what differs and where. The sequence stops there (what follows would follow from it).
 Exit status: 0 when every step of every sequence run is equal; 1 when any differs, or the head's page throws an error
 (or throws different errors from the base's); 2 on bad arguments; 3 when the check itself could not run as it should:
 the base page did not load or did not settle, a sequence did not find on the base what it needs (a disk item in
@@ -44,7 +47,6 @@ import re
 import sys
 import threading
 import time
-import zlib
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
@@ -256,24 +258,21 @@ def compare(a, b):
     return out
 
 
-# ----- running a sequence on one page ----------------------------------------------------------------------------
-
-def pack(rec):
-    """A record kept for the head's run to compare with: its long texts (several MB each) compressed."""
-    return {k: zlib.compress(v.encode(), 1) if k in ('dom', 'debug', 'export') and v is not None else v for k, v in rec.items()}
-
-
-def unpack(rec):
-    return {k: zlib.decompress(v).decode() if k in ('dom', 'debug', 'export') and v is not None else v for k, v in rec.items()}
-
+# ----- driving the two pages in lock-step -------------------------------------------------------------------------
 
 class Differs(Exception):
-    """The head's record differs from the base's (Run.first says how)."""
+    """The head differs from the base: the problems, most telling first."""
+    def __init__(self, problems):
+        super().__init__(problems[0]); self.problems = problems
 
 
 class Precondition(Exception):
-    """A sequence cannot do what it is for on this page: an object it needs is not there. On the base this is an
-    error of the check (exit status 3), never a pass; on the head, a difference."""
+    """A sequence cannot do what it is for: an object it needs is not on the page. Both pages agree up to that point
+    (else Differs comes first), so this is an error of the check (exit status 3), never a pass."""
+
+
+class CheckError(Exception):
+    """The check could not do its work: the base page failed, or both did (exit status 3)."""
 
 
 def need(condition, what):
@@ -281,53 +280,197 @@ def need(condition, what):
         raise Precondition(what)
 
 
+# In-flight requests (fetch and XMLHttpRequest), counted before the page's own scripts run, for IDLE.
+INFLIGHT = """(() => { window.__inflight = 0; const f = window.fetch;
+  window.fetch = function () { window.__inflight++; return f.apply(this, arguments).finally(() => window.__inflight--); };
+  const send = XMLHttpRequest.prototype.send;
+  XMLHttpRequest.prototype.send = function () { window.__inflight++; this.addEventListener('loadend', () => window.__inflight--, { once: true }); return send.apply(this, arguments); }; })();"""
+# Idle under reduced motion: no frame pending, no request in flight, no CSS animation or transition running (endless
+# ones aside), the disk not animating, and the chart's size and camera unchanged, for ten frames in a row. This takes
+# the place of fixed waits after a click, tap or key that opens a panel or selects: the panel's text is read on demand
+# and the chart narrows when it opens.
+IDLE = """async () => { const frame = () => new Promise(r => requestAnimationFrame(r)), g = TauExplorer.graph;
+  const running = () => document.getAnimations().some(a => a.playState === 'running' && a.effect && a.effect.getTiming().iterations !== Infinity);
+  let last = null, stable = 0;
+  for (let i = 0; i < 600; i++) { await frame();
+    const now = JSON.stringify([g.width, g.height, g.transform.x, g.transform.y, g.transform.k, g.diskState]);
+    if (now === last && !g.renderScheduled && !g.diskAnimating && !window.__inflight && !running()) { if (++stable >= 10) return i; } else stable = 0;
+    last = now; }
+  return -1; }"""
+# One record of a step: the state, and a SHA-256 digest of each long field (the texts stay in the page unless the two
+# pages' digests differ; FIELDS then fetches them).
+FIELDS = """async ([grid, withExport, only]) => { const g = TauExplorer.graph;
+  const all = { state: () => (""" + STATE + """)(), debug: () => JSON.stringify(g.debugState()), dom: () => (""" + DOM + """)(),
+    tabs: () => (""" + TABS + """)(), hits: () => (""" + HITS + """)(grid), export: () => withExport ? g.exportSVG() : null };
+  const out = {}; for (const k of only) out[k] = all[k](); return out; }"""
+DIGESTS = """async ([grid, withExport]) => { const fields = await (""" + FIELDS + """)([grid, withExport, ['state', 'debug', 'dom', 'tabs', 'hits', 'export']]);
+  const hex = async v => { const t = typeof v === 'string' ? v : JSON.stringify(v); const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t));
+    return [...new Uint8Array(d)].map(b => b.toString(16).padStart(2, '0')).join(''); };
+  const out = { state: fields.state, domLength: fields.dom.length, drawn: fields.dom.includes('tau-graph'), digests: {} };
+  for (const k of ['debug', 'dom', 'tabs', 'hits', 'export']) out.digests[k] = await hex(fields[k]);
+  return out; }"""
+LAUNCH_ARGS = ['--hide-scrollbars', '--disable-dev-shm-usage',
+               # Each page runs in its own browser, side by side; neither may be slowed as if in the background.
+               '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows']
+
+
+class Side:
+    """One browser (Chromium) in a thread of its own, running what it is given on its page. The base and the head each
+    have one, so that every action and probe runs on both pages at the same time."""
+
+    def __init__(self, label):
+        self.label, self.jobs, self.errors = label, [], []
+        self.browser = self.ctx = self.page = self.failed = None
+        self.lock, self.ready = threading.Condition(), threading.Event()
+        self.thread = threading.Thread(target=self.loop, daemon=True)
+        self.thread.start()
+        self.ready.wait(180)
+        if self.failed or not self.browser:
+            raise CheckError(f'{label}: the browser did not start: {self.failed}')
+
+    def loop(self):
+        try:
+            with sync_playwright() as p:
+                self.browser = p.chromium.launch(args=LAUNCH_ARGS)
+                self.ready.set()
+                while True:
+                    with self.lock:
+                        while not self.jobs: self.lock.wait()
+                        fn, box = self.jobs.pop(0)
+                    if fn is None: break
+                    try: box['value'] = fn(self)
+                    except BaseException as e: box['error'] = e
+                    box['done'].set()
+                self.browser.close()
+        except BaseException as e:
+            self.failed = e; self.ready.set()
+
+    def submit(self, fn):
+        box = {'done': threading.Event()}
+        with self.lock:
+            self.jobs.append((fn, box)); self.lock.notify()
+        return box
+
+    def stop(self):
+        self.submit(None); self.thread.join(60)
+
+    # What the thread runs (fn(side)):
+    def open(self, origin, path, viewport, coarse, still):
+        self.ctx = self.browser.new_context(viewport={'width': viewport[0], 'height': viewport[1]}, device_scale_factor=1, has_touch=coarse,
+                                            is_mobile=coarse, reduced_motion='reduce' if still else 'no-preference')
+        self.errors = []
+        # Only requests off the local server are refused (no live stars from GitHub, no web font); the server's own
+        # files are not routed through Python.
+        self.ctx.route(re.compile(r'^(?!' + re.escape(origin) + r'/)'), lambda route: route.abort())
+        self.ctx.add_init_script(INFLIGHT)
+        self.page = self.ctx.new_page()
+        self.page.on('pageerror', lambda e: self.errors.append(str(e)))
+        self.page.goto(origin + path)
+        self.page.wait_for_function('window.TauExplorer && TauExplorer.graph && TauExplorer.lazy && (!TauExplorer.lazy.enabled || TauExplorer.lazy.complete())', timeout=180000)
+        if self.page.evaluate(IDLE) == -1:
+            raise Precondition('the page did not come to rest after loading')
+
+    def close(self):
+        if self.ctx: self.ctx.close()
+        self.ctx = self.page = None
+
+
+class Proxy:
+    """page.mouse, page.keyboard, page.touchscreen and page itself, for the pair: each call is made on both pages."""
+
+    def __init__(self, run, path=()):
+        self.run, self.path = run, path
+
+    def __getattr__(self, name):
+        return Proxy(self.run, self.path + (name,))
+
+    def __call__(self, *args, **kwargs):
+        def call(side):
+            target = side.page
+            for name in self.path: target = getattr(target, name)
+            return target(*args, **kwargs)
+        self.run.both(call)
+
+
 class Run:
-    """One page driven through a sequence. The base's run keeps its records (compressed); the head's compares each
-    record with the base's as it is taken and stops at the first difference."""
+    """A sequence driven on the base and the head page in lock-step. Every action is made on both; every probe a
+    sequence reads must give the same answer on both; every step's record must be the same. The first difference
+    stops the sequence (Differs)."""
 
-    def __init__(self, page, label, reference=None):
-        self.page, self.label, self.reference = page, label, reference
-        self.records, self.count, self.first = [], 0, None
+    def __init__(self, base, head, still):
+        self.base, self.head, self.still = base, head, still
+        self.page, self.count, self.where = Proxy(self), 0, 'at the start'
 
-    def settle(self, extra=0):
-        if extra: self.page.wait_for_timeout(extra)
-        frames = self.page.evaluate(SETTLE)
-        if frames == -1:
-            raise Precondition('the page did not settle: a frame was still pending after 120 frames')
-        return frames
+    def both(self, fn, timeout=600):
+        boxes = [self.base.submit(fn), self.head.submit(fn)]
+        for box in boxes:
+            if not box['done'].wait(timeout):
+                raise CheckError(f'a browser did not answer within {timeout} s')
+        (a, b) = boxes
+        if 'error' in a:
+            if isinstance(a['error'], (Precondition, CheckError)): raise a['error']
+            raise CheckError(f'base page: {type(a["error"]).__name__}: {str(a["error"])[:600]}')
+        if 'error' in b:
+            if isinstance(b['error'], Precondition):
+                raise Differs([f'head page: {b["error"]} (the base page did this)'] + self.details())
+            raise Differs([f'head page: {type(b["error"]).__name__}: {str(b["error"])[:600]}'])
+        return a.get('value'), b.get('value')
 
     def ev(self, js, arg=None):
-        return self.page.evaluate(js, arg)
+        a, b = self.both(lambda side: side.page.evaluate(js, arg))
+        if a != b:
+            raise Differs([f'a probe of the page gives different answers: base {clip(a)} / head {clip(b)}'] + self.details())
+        return a
+
+    def settle(self, extra=0):
+        def settle(side):
+            if extra: side.page.wait_for_timeout(extra)
+            if side.page.evaluate(SETTLE) == -1:
+                raise Precondition('the page did not settle: a frame was still pending after 120 frames')
+        self.both(settle)
 
     def move(self, x, y):
         self.page.mouse.move(x, y); self.settle()
 
+    def details(self, export=False):
+        """Where the two pages differ now, field by field, from their digests and then their texts."""
+        try:
+            a, b = self.both(lambda side: side.page.evaluate(DIGESTS, [HIT_GRID, export]))
+            fields = ['state'] if a['state'] != b['state'] else []
+            fields += [k for k in a['digests'] if a['digests'][k] != b['digests'][k]]
+            if not fields: return []
+            x, y = self.both(lambda side: side.page.evaluate(FIELDS, [HIT_GRID, export, fields]))
+            empty = {k: None for k in ('state', 'debug', 'dom', 'tabs', 'hits', 'export')}
+            return compare({**empty, **x}, {**empty, **y})
+        except (Differs, CheckError, Precondition) as e:
+            return [f'(the pages could not be compared further: {e})']
+
     def snap(self, name, wait=150, export=False):
-        # At least 150 ms before every record: the chart's focus timer (scheduleFocus, 90 ms after the camera or the
-        # pointer settles) sets graph.lastFocus and the app's view. Recorded before it fires, the same build differs
-        # from itself between two runs; after it, both pages have reached the same state.
-        self.settle(max(wait, 150))
-        # debugState() comes over as JSON text: as an object (several MB) it takes seconds to pass, as text a tenth.
-        rec = {'step': name, 'state': self.ev(STATE), 'debug': self.ev('() => JSON.stringify(TauExplorer.graph.debugState())'),
-               'dom': self.ev(DOM), 'tabs': self.ev(TABS), 'hits': self.ev(HITS, HIT_GRID), 'export': self.ev('() => TauExplorer.graph.exportSVG()') if export else None}
-        self.settle()
-        # The chart holds thousands of elements; a few kilobytes means the page did not draw it.
-        need(len(rec['dom']) > MIN_DOM and 'tau-graph' in rec['dom'], f'the chart is all but empty ({len(rec["dom"])} characters of DOM)')
+        # Under reduced motion, wait until both pages are idle (IDLE); with motion, for the time given. Then at least
+        # 150 ms more: the chart's focus timer (scheduleFocus, 90 ms after the camera or the pointer settles) sets
+        # graph.lastFocus and the app's view. Recorded before it fires, the same build differs from itself between two
+        # runs; after it, both pages have reached the same state.
+        def rest(side):
+            if self.still:
+                if side.page.evaluate(IDLE) == -1:
+                    raise Precondition('the page did not come to rest within 600 frames')
+                side.page.wait_for_timeout(150)
+            else:
+                side.page.wait_for_timeout(max(wait, 150))
+            if side.page.evaluate(SETTLE) == -1:
+                raise Precondition('the page did not settle: a frame was still pending after 120 frames')
+        self.where = f'at step {self.count + 1}, "{name}"'
+        self.both(rest)
+        a, b = self.both(lambda side: side.page.evaluate(DIGESTS, [HIT_GRID, export]))
         self.count += 1
         if VERBOSE:
-            st = rec['state']
-            print(f'     {self.label} {self.count:3d} {name}  [hovered {st["hoveredId"]}, selected {st["selectedId"]}, focus {st["focus"]}, dom {len(rec["dom"])}]', flush=True)
-        if self.reference is None:
-            self.records.append(pack(rec))
-            return
-        if self.count > len(self.reference):
-            self.first = {'step': self.count, 'name': name, 'problems': ['the head takes more steps than the base']}
-            raise Differs()
-        base = unpack(self.reference[self.count - 1])
-        problems = ([f'the sequences diverged: base step "{base["step"]}", head step "{name}"'] if base['step'] != name else []) + compare(base, rec)
-        if problems:
-            self.first = {'step': self.count, 'name': base['step'], 'problems': problems}
-            raise Differs()
+            st = a['state']
+            print(f'     {self.count:3d} {name}  [hovered {st["hoveredId"]}, selected {st["selectedId"]}, focus {st["focus"]}, dom {a["domLength"]}]', flush=True)
+        if a['state'] != b['state'] or a['digests'] != b['digests']:
+            raise Differs(self.details(export) or ['the records differ'])
+        # The chart holds thousands of elements; a few kilobytes means the page did not draw it.
+        need(a['domLength'] > MIN_DOM and a['drawn'], f'the chart is all but empty ({a["domLength"]} characters of DOM)')
+        self.where = f'after step {self.count}, "{name}"'
 
     def empty(self):
         return self.ev(EMPTY)
@@ -351,11 +494,11 @@ class Run:
         self.move(*link['points'][0]); self.snap(f'{tag}: onto its link {link["source"]} -> {link["target"]}')
         self.move(*link['points'][1]); self.snap(f'{tag}: along the link')
         if click:
-            self.page.mouse.click(*link['points'][1]); self.settle(); self.snap(f'{tag}: click the link (its card)', export=True)
+            self.page.mouse.click(*link['points'][1]); self.snap(f'{tag}: click the link (its card)', export=True)
             self.move(o['x'], o['y']); self.snap(f'{tag}: back onto {o["id"]} with the link selected')
             again = self.ev(LINK, [o['id'], [.5, .4, .3, .6, .2, .12, .7], 0])
             if again:
-                self.move(*again['points'][0]); self.page.mouse.click(*again['points'][0]); self.settle(); self.snap(f'{tag}: click the link again')
+                self.move(*again['points'][0]); self.page.mouse.click(*again['points'][0]); self.snap(f'{tag}: click the link again')
         return link
 
     def zoom_to(self, id_, tag):
@@ -365,7 +508,7 @@ class Run:
         self.ev(FOCUS_ID, id_); self.snap(name)
 
     def key(self, key, name, wait=250):
-        self.page.keyboard.press(key); self.settle(); self.snap(name, wait)
+        self.page.keyboard.press(key); self.snap(name, wait)
 
 
 # ----- the sequences ---------------------------------------------------------------------------------------------
@@ -413,17 +556,13 @@ def seq_names(r):
 
 
 def seq_stars(r):
-    """Inside a roadmap: its layers hovered and a layer's link chosen; inside a layer, its planets."""
+    """Inside a roadmap: its layers hovered and a layer's link chosen. (The published pages draw no planets, so there
+    is no layer system to go into.)"""
     rid = r.ev(BIG_ROADMAP)
     r.zoom_to(rid, 'roadmap')
     stars = r.hover_objects('star', 4, 'roadmap', linked=True)
-    if stars: r.onto_link(stars[0], 'layer link', click=True)
-    r.off()
-    sid = r.ev("""(rid) => { const u = TauExplorer.getUniverse(), s = u.byId.get(rid).starIds.map(id => u.byId.get(id)).filter(s => s.planetIds.length).sort((a, b) => b.planetIds.length - a.planetIds.length || (a.id < b.id ? -1 : 1))[0]; return s ? s.id : null; }""", rid)
-    need(sid, f'no layer of {rid} with planets')
-    r.zoom_to(sid, 'layer')
-    r.hover_objects('planet', 3, 'layer system')
-    r.hover_objects('star', 2, 'layer system')
+    need(stars, f'no layer of {rid} whose mark takes the pointer')
+    r.onto_link(stars[0], 'layer link', click=True)
     r.off()
 
 
@@ -636,40 +775,26 @@ def serve(site):
     return server, f'http://127.0.0.1:{server.server_address[1]}'
 
 
-class CheckError(Exception):
-    """The check could not compare: the base page did not load, or a sequence could not run on it (exit status 3)."""
-
-
-def run(browser, origin, label, path, viewport, coarse, still, fn, reference=None):
-    """One sequence on one page. On the base (no reference) any failure is a CheckError. On the head a failure is a
-    difference, recorded in Run.first, since the base did the same and succeeded."""
-    ctx = browser.new_context(viewport={'width': viewport[0], 'height': viewport[1]}, device_scale_factor=1, has_touch=coarse, is_mobile=coarse,
-                              reduced_motion='reduce' if still else 'no-preference')
-    errors = []
+def run(sides, origins, path, viewport, coarse, still, fn):
+    """One sequence on both pages, in lock-step. Returns (steps, None) when every step is equal, (steps, problems) at
+    the first difference; raises CheckError or Precondition when the check cannot do its work."""
+    base, head = sides
+    r = Run(base, head, still)
     try:
-        # Only the local site: no live stars from GitHub, no web font (see the module's docstring).
-        ctx.route('**/*', lambda route: route.continue_() if route.request.url.startswith(origin + '/') else route.abort())
-        page = ctx.new_page()
-        page.on('pageerror', lambda e: errors.append(str(e)))
-        r = Run(page, label, reference)
-        try:
-            page.goto(origin + path)
-            page.wait_for_function('window.TauExplorer && TauExplorer.graph && TauExplorer.lazy && (!TauExplorer.lazy.enabled || TauExplorer.lazy.complete())', timeout=180000)
-            page.wait_for_timeout(1000)
-            r.settle()
-            fn(r)
-        except Differs:
-            pass
-        except Exception as error:  # a page that did not load, an object a sequence needs, a probe that threw
-            what = f'{type(error).__name__}: {str(error)[:600]}'
-            if reference is None:
-                raise CheckError(f'{label} page, after step {r.count}: {what}') from error
-            r.first = {'step': r.count + 1, 'name': f'(after step {r.count})', 'problems': [f'{label}: {what}']}
-        if reference is not None and r.first is None and r.count < len(reference):
-            r.first = {'step': r.count + 1, 'name': unpack(reference[r.count])['step'], 'problems': ['the head takes fewer steps than the base']}
-        return r, errors
+        boxes = [side.submit(lambda s, o=origin: s.open(o, path, viewport, coarse, still)) for side, origin in zip(sides, origins)]
+        for box in boxes: box['done'].wait(600)
+        if 'error' in boxes[0]:
+            e = boxes[0]['error']
+            raise e if isinstance(e, (Precondition, CheckError)) else CheckError(f'base page did not load: {type(e).__name__}: {str(e)[:600]}')
+        if 'error' in boxes[1]:
+            return 0, 'at the start', [f'head page did not load: {type(boxes[1]["error"]).__name__}: {str(boxes[1]["error"])[:600]}']
+        fn(r)
+        return r.count, None, None
+    except Differs as d:
+        return r.count, r.where, d.problems
     finally:
-        ctx.close()
+        for side in sides:
+            side.submit(lambda s: s.close())['done'].wait(120)
 
 
 def main():
@@ -702,45 +827,43 @@ def main():
     chosen = [s for s in SEQUENCES if (s[0] in only if only else (s[5] or not args.quick))]
 
     report, failed, error, t0 = [], 0, None, time.time()
-    servers = [serve(args.base), serve(args.head)]
+    servers, sides = [serve(args.base), serve(args.head)], []
     try:
-        with sync_playwright() as p:
-            browser = p.chromium.launch(args=['--hide-scrollbars'])
+        sides = [Side('base'), Side('head')]
+        for name, path, viewport, coarse, still, quick, least, fn in chosen:
+            t = time.time()
             try:
-                for name, path, viewport, coarse, still, quick, least, fn in chosen:
-                    t = time.time()
-                    try:
-                        base, base_errors = run(browser, servers[0][1], 'base', path, viewport, coarse, still, fn)
-                        if len(base.records) < least:
-                            raise CheckError(f'the base took {len(base.records)} steps, fewer than the {least} this sequence takes when it does all it is for')
-                    except CheckError as e:
-                        error = f'{name}: {e}'
-                        report.append({'sequence': name, 'ok': False, 'error': str(e)})
-                        print(f'ERROR {error}', flush=True)
-                        break
-                    head, head_errors = run(browser, servers[1][1], 'head', path, viewport, coarse, still, fn, base.records)
-                    problems = list(head.first['problems']) if head.first else []
-                    # An error the head's page throws is a difference even where the DOM agrees; so is one the base
-                    # throws that the head does not, or throws differently.
-                    if head_errors or base_errors != head_errors:
-                        problems.append(f'page errors: base {base_errors[:3]} / head {head_errors[:3]}')
-                    entry = {'sequence': name, 'steps': len(base.records), 'seconds': round(time.time() - t, 1), 'ok': not problems,
-                             'first_difference': head.first, 'page_errors': {'base': base_errors, 'head': head_errors}}
-                    report.append(entry)
-                    if problems:
-                        failed += 1
-                        f = head.first or {'step': len(base.records), 'name': '(the whole sequence)'}
-                        print(f'FAIL {name}: step {f["step"]} of {len(base.records)}, "{f["name"]}":', flush=True)
-                        for problem in problems: print('      ' + problem, flush=True)
-                    else:
-                        print(f'ok   {name}: {len(base.records)} steps equal ({entry["seconds"]} s)', flush=True)
-                    if failed and args.fail_fast: break
-            finally:
-                browser.close()
+                steps, where, problems = run(sides, [o for _, o in servers], path, viewport, coarse, still, fn)
+                if not problems and steps < least:
+                    raise CheckError(f'it took {steps} steps, fewer than the {least} it takes when it does all it is for')
+            except (CheckError, Precondition) as e:
+                error = f'{name}: {e}'
+                report.append({'sequence': name, 'ok': False, 'error': str(e)})
+                print(f'ERROR {error}', flush=True)
+                break
+            errors = {side.label: list(side.errors) for side in sides}
+            problems = list(problems or [])
+            # An error the head's page throws is a difference even where everything compared agrees; so is one the
+            # base throws that the head does not, or throws differently.
+            if errors['head'] or errors['base'] != errors['head']:
+                problems.append(f'page errors: base {errors["base"][:3]} / head {errors["head"][:3]}')
+            entry = {'sequence': name, 'steps': steps, 'where': where, 'seconds': round(time.time() - t, 1), 'ok': not problems, 'problems': problems, 'page_errors': errors}
+            report.append(entry)
+            if problems:
+                failed += 1
+                print(f'FAIL {name}: {where or f"after its {steps} steps"}:', flush=True)
+                for problem in problems: print('      ' + problem, flush=True)
+            else:
+                print(f'ok   {name}: {steps} steps equal ({entry["seconds"]} s)', flush=True)
+            if failed and args.fail_fast: break
+    except CheckError as e:
+        error = error or str(e)
+        print(f'ERROR {error}', flush=True)
     except Exception as e:  # the browser or its driver failed
         error = error or f'{type(e).__name__}: {e}'
         print(f'ERROR {error}', flush=True)
     finally:
+        for side in sides: side.stop()
         for server, _ in servers: server.shutdown()
         if args.report:
             args.report.write_text(json.dumps({'status': 3 if error else 1 if failed else 0, 'error': error, 'sequences': report}, indent=1))

@@ -115,7 +115,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
   function waitsOn(pr) {
     var t = pr.turn;
-    if (t.who === "review") return t.reason === "approved, not merged" ? "a merge" : "a first review";
+    if (t.who === "review") return t.reason !== "approved, not merged" ? "a first review" : pr.ready ? "a merge" : "its checks";
     return t.on.join(", ");
   }
 
@@ -172,7 +172,9 @@ document.addEventListener("DOMContentLoaded", function () {
       add("Waiting on a reviewer", prs.filter(function (p) { return p.turn.who === "reviewer"; }), "The author pushed or replied after a reviewer asked for something.");
       add("Ready, waiting for a review or a merge", prs.filter(function (p) { return p.turn.who === "review" && p.ready; }));
       add("Waiting on their author", prs.filter(function (p) { return p.turn.who === "author" && !p.draft; }));
-      add("Not ready, no review yet", prs.filter(function (p) { return p.turn.who === "review" && !p.ready; }));
+      add("Approved, waiting for checks", prs.filter(function (p) { return p.turn.who === "review" && !p.ready && p.turn.reason === "approved, not merged"; }),
+        "Approved on the current head; the checks are still running, or there are none.");
+      add("Not ready, no review yet", prs.filter(function (p) { return p.turn.who === "review" && !p.ready && p.turn.reason !== "approved, not merged"; }));
       add("Drafts", prs.filter(function (p) { return p.draft; }));
     } else if (by === "repo") {
       data.repos.forEach(function (r) { add(r, prs.filter(function (p) { return p.repo === r; })); });
@@ -207,6 +209,10 @@ document.addEventListener("DOMContentLoaded", function () {
     var when = data.generated_at.replace("T", " ").slice(0, 16) + " UTC";
     var scope = s.person ? (s.role === "author" ? " by " + s.person : s.role === "waiting" ? " waiting on " + s.person : " involving " + s.person) : "";
     lines.push("**Open infrastructure PRs" + scope + ", as of " + when + "** ([live page](" + location.href + "))", "");
+    if (data.failed.length) lines.push("**Incomplete:** " + data.failed.map(function (r) {
+      var at = data.collected && data.collected[r];
+      return r + " could not be read" + (at ? "; its entries are from " + at.replace("T", " ").slice(0, 16) + " UTC" : " and has no entries");
+    }).join(". ") + ".", "");
     shown.forEach(function (sec) {
       lines.push("**" + sec.title + "**");
       sec.prs.forEach(function (pr) {

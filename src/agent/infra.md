@@ -33,7 +33,8 @@ Every entry has `id` (`TauCetiWorker#673`), `url`, `title`, `author`, `since` (w
 |---|---|---|
 | `first_review` | Nobody has reviewed it; it is not a draft, has no conflict and no failing check. | any reviewer |
 | `merge` | Approved, mergeable, checks green. | a maintainer |
-| `re_review` | You asked for something (or an AI review posted from your account did) and the author has pushed or replied since. `action.links.compare` shows what changed since the commit you reviewed; `action.links.event` is what you asked. | that reviewer |
+| `wait_for_checks` | Approved on the current head, but its checks are running or there are none. Nothing to review again. | nobody yet |
+| `re_review` | You asked for something (or an AI review posted from your account did) and the author has pushed or replied since. `action.links.compare` shows what changed between the commit you yourself last reviewed and the head, compared directly, so it is right after a rebase too; `action.links.event` is what you asked. | that reviewer |
 | `re_approve` | You approved an earlier commit and the author pushed after. `action.links.compare` shows what changed. | that reviewer |
 | `answer` | Someone commented or reviewed after your last push and reply. `action.links.event` is where. | the author |
 | `fix_conflict`, `fix_checks`, `finish_draft` | The author's to do before anyone else can act. | the author |

@@ -168,6 +168,17 @@ class Classify(unittest.TestCase):
         self.assertEqual(deps, ["TauCetiFleet#169", "TauCetiFleet#163"])
         self.assertEqual(refs, ["TauCetiFleet#169", "TauCetiFleet#163", "TauCetiWorker#679", "TauCetiProgress#57"])
 
+    def test_a_dependency_written_as_a_url_or_a_link_is_read(self):
+        url = "https://github.com/TauCetiProject/TauCetiWorker/pull/792"
+        self.assertEqual(tracker.references(f"Stacked on {url}. Unrelated: #5.", "TauCetiWorker")[0], ["TauCetiWorker#792"])
+        self.assertEqual(tracker.references(f"Depends on [#792]({url}) and on #12.\nSee #9.", "TauCetiFleet")[0], ["TauCetiWorker#792", "TauCetiFleet#12"])
+        self.assertEqual(tracker.references(f"Stacked on {url}", "TauCetiWorker")[0], ["TauCetiWorker#792"])
+
+    def test_a_stacked_pull_request_is_asked_about_again_when_its_parent_merges(self):
+        before = {"number": 4, "headRefOid": HEAD, "baseRefName": "main", "changedFiles": 2, "additions": 30, "deletions": 0}
+        after = dict(before, changedFiles=1, additions=10)   # the parent's file left the diff; head and target did not move
+        self.assertNotEqual(tracker.comparison(before), tracker.comparison(after))
+
 
 class Queues(unittest.TestCase):
     def summary(self, number=7, **over):
@@ -179,7 +190,29 @@ class Queues(unittest.TestCase):
     def test_a_reviewer_due_another_look_gets_what_changed_since_their_review(self):
         p = self.summary(reviewDecision="CHANGES_REQUESTED", reviews={"nodes": [review("bob", "2026-12-01T12:00:00Z", "CHANGES_REQUESTED", "a" * 40, "One finding.")]})
         self.assertEqual(p["action"]["do"], "re_review")
-        self.assertEqual(p["action"]["links"]["compare"], f"https://github.com/TauCetiProject/TauCetiWorker/compare/{'a' * 40}...{HEAD}")
+        self.assertEqual(p["action"]["links"]["compare"], f"https://github.com/TauCetiProject/TauCetiWorker/compare/{'a' * 40}..{HEAD}",
+                         "two dots: tip to tip, which a rewritten history needs")
+
+    def test_each_awaited_reviewer_gets_the_comparison_from_their_own_review(self):
+        p = self.summary(reviews={"nodes": [review("carol", "2026-12-01T10:00:00Z", "APPROVED", "a" * 40), review("bob", "2026-12-01T12:00:00Z", "APPROVED", "c" * 40)]})
+        self.assertEqual(p["turn"]["on"], ["bob", "carol"])
+        q = tracker.queues([p])
+        base = "https://github.com/TauCetiProject/TauCetiWorker/compare/"
+        self.assertEqual(q["bob"]["waiting_on_you"][0]["action"]["links"]["compare"], f"{base}{'c' * 40}..{HEAD}")
+        self.assertEqual(q["carol"]["waiting_on_you"][0]["action"]["links"]["compare"], f"{base}{'a' * 40}..{HEAD}")
+
+    def test_an_approved_pull_request_whose_checks_run_is_not_offered_for_a_first_review(self):
+        running = {"nodes": [{"commit": {"committedDate": "2026-12-02T00:00:00Z", "statusCheckRollup": {"contexts": {"nodes": [
+            {"__typename": "CheckRun", "name": "test", "conclusion": None, "status": "IN_PROGRESS", "startedAt": "2026-12-02T00:01:00Z"}]}}}}]}
+        none = {"nodes": [{"commit": {"committedDate": "2026-12-02T00:00:00Z", "statusCheckRollup": None}}]}
+        for commits in (running, none):
+            p = self.summary(commits=commits, reviews={"nodes": [review("bob", "2026-12-03T00:00:00Z", "APPROVED")]})
+            self.assertEqual((p["turn"]["reason"], p["ready"], p["action"]["do"]), ("approved, not merged", False, "wait_for_checks"))
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            result = {"generated_at": "2026-12-04T00:00:00Z", "refresh_hours": 3, "failed": [], "collected": {}, "prs": [p]}
+            tracker.write_queues(Path(d), result, "https://example.org/")
+            self.assertEqual(json.loads((Path(d) / "infra/unreviewed.json").read_text())["first_review"], [])
 
     def test_a_stale_approval_asks_for_a_new_one(self):
         self.assertEqual(self.summary(reviews={"nodes": [review("bob", "2026-12-01T12:00:00Z", "APPROVED", "a" * 40)]})["action"]["do"], "re_approve")
@@ -242,6 +275,14 @@ class Build(unittest.TestCase):
         self.assertEqual([p["number"] for p in out["prs"]], [2])
         self.assertNotEqual(tracker.comparison(a), tracker.comparison(b))
         self.assertNotEqual(tracker.comparison(a), tracker.comparison(dict(a, baseRefName="other")), "a retargeted pull request is asked about again")
+
+    def test_a_child_stops_being_infrastructure_when_its_parent_merges(self):
+        cache = {}
+        child = self.node(4, [".github/tool.py", "Lib/A.lean"], changedFiles=2, additions=30, deletions=0)
+        self.assertEqual([p["number"] for p in self.run_build({"Mixed": [child]}, cache, self.CFG_MIXED)["prs"]], [4])
+        # the parent lands: same head, same target, but the parent's file is no longer in the diff
+        child = self.node(4, ["Lib/A.lean"], changedFiles=1, additions=10, deletions=0)
+        self.assertEqual(self.run_build({"Mixed": [child]}, cache, self.CFG_MIXED)["prs"], [])
 
     def test_a_cold_run_finds_what_merged_in_a_mixed_repository(self):
         merged = self.node(5, [".github/workflows/ci.yml"], state="MERGED", mergedAt=self.SOON, closedAt=self.SOON, updatedAt=self.SOON)

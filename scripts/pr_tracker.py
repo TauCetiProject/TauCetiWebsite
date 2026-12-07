@@ -56,11 +56,11 @@ query($owner: String!, $name: String!, $after: String) { repository(owner: $owne
 HEADS_QUERY = """
 query($owner: String!, $name: String!, $after: String) { repository(owner: $owner, name: $name) {
   pullRequests(first: 100, after: $after, states: OPEN, orderBy: {field: UPDATED_AT, direction: DESC}) {
-    pageInfo { hasNextPage endCursor } nodes { number title headRefOid baseRefName } } } }"""
+    pageInfo { hasNextPage endCursor } nodes { number title headRefOid baseRefName changedFiles additions deletions } } } }"""
 CLOSED_HEADS_QUERY = """
 query($owner: String!, $name: String!, $after: String) { repository(owner: $owner, name: $name) {
   pullRequests(first: 100, after: $after, states: [MERGED, CLOSED], orderBy: {field: UPDATED_AT, direction: DESC}) {
-    pageInfo { hasNextPage endCursor } nodes { number title headRefOid baseRefName updatedAt closedAt mergedAt } } } }"""
+    pageInfo { hasNextPage endCursor } nodes { number title headRefOid baseRefName changedFiles additions deletions updatedAt closedAt mergedAt } } } }"""
 FILES_QUERY = """
 query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { %s } }"""
 
@@ -136,9 +136,12 @@ def patches_outside(owner: str, repo: dict, number: int) -> dict[str, str | None
 
 
 def comparison(n: dict) -> str:
-    """What a pull request's list of changed files belongs to: the pull request, its head and the
-    branch it targets. Two pull requests from one head, or one retargeted, are different comparisons."""
-    return f"{n['number']}:{n['headRefOid']}:{n['baseRefName']}"
+    """What a pull request's list of changed files belongs to: the pull request, its head, the branch
+    it targets, and the size of its diff. Two pull requests from one head, or one retargeted, are
+    different comparisons. So is a stacked pull request once its parent has merged: its head and
+    target stay, its merge base moves, and the parent's files leave its diff, which the counts show.
+    (The target's own commit is not used: it moves with every merge and would forget every answer.)"""
+    return f"{n['number']}:{n['headRefOid']}:{n['baseRefName']}:{n.get('changedFiles')}+{n.get('additions')}-{n.get('deletions')}"
 
 
 def classify(owner: str, repo: dict, known: dict[str, bool], cutoff: str, since: str, keep: set[int]) -> tuple[list[int], list[int]]:
@@ -333,21 +336,25 @@ def whose_turn(pr: dict, cfg: dict) -> dict:
 
 
 REF = re.compile(r"(?:TauCetiProject/)?(TauCeti[A-Za-z]*)#(\d+)|github\.com/TauCetiProject/(TauCeti[A-Za-z]*)/pull/(\d+)|(?<![\w/])#(\d+)")
-STACK = re.compile(r"(?:stacked on|depends on|builds on|waits (?:on|for)|needs)\b([^.\n]{0,200})", re.I)
+STACK = re.compile(r"(?:stacked on|depends on|builds on|waits (?:on|for)|needs)\b([^\n]{0,400})", re.I)
+SENTENCE_END = re.compile(r"\.(?:\s|$)")   # a full stop, not the dots inside a URL
+PR_LINK = re.compile(r"\[[^\]]*\]\((https://github\.com/[\w.-]+/[\w.-]+/pull/\d+)[^)]*\)")
 
 
 def references(body: str, repo: str) -> tuple[list[str], list[str]]:
     """(pull requests the description says this one is stacked on, every pull request it names)."""
     def ids(text):
         out = []
-        for m in REF.finditer(text or ""):
+        for m in REF.finditer(text):
             ref = f"{m[1]}#{m[2]}" if m[1] else f"{m[3]}#{m[4]}" if m[3] else f"{repo}#{m[5]}"
             if ref not in out:
                 out.append(ref)
         return out
+    # A Markdown link to a pull request is that pull request, whatever its text says ("#792").
+    body = PR_LINK.sub(lambda m: " " + m[1] + " ", body or "")
     deps = []
-    for m in STACK.finditer(body or ""):
-        deps += [r for r in ids(m[1]) if r not in deps]
+    for m in STACK.finditer(body):
+        deps += [r for r in ids(SENTENCE_END.split(m[1])[0]) if r not in deps]
     return deps, ids(body)
 
 
@@ -371,16 +378,26 @@ def summarize(repo: str, pr: dict, cfg: dict) -> dict:
     }
 
 
-def action(pr: dict) -> dict:
+def compare(pr: dict, reviewed: str) -> str:
+    """From the commit a reviewer last reviewed straight to the head. Two dots: after a rebase or an
+    amend, three dots would start at the merge base and hide what the new head dropped."""
+    return f"{pr['url'].rsplit('/pull/', 1)[0]}/compare/{reviewed}..{pr['head']}"
+
+
+def action(pr: dict, who: str | None = None) -> dict:
     """What the one a pull request waits on would do next, for an agent acting for that person:
     {"do", "why", "links"}. `do` is one of
 
-      first_review   nobody has reviewed it, and nothing blocks a review
-      merge          approved, mergeable, checks green
-      re_review      the author answered this reviewer's request; `compare` is what changed since
-      re_approve     this reviewer approved an earlier commit; `compare` is what changed since
-      answer         someone asked the author something; `event` is where
+      first_review     nobody has reviewed it, and nothing blocks a review
+      merge            approved, mergeable, checks green
+      wait_for_checks  approved, but its checks are running or absent: there is nothing to review again
+      re_review        the author answered a reviewer's request; `compare` is what changed since
+      re_approve       a reviewer approved an earlier commit; `compare` is what changed since
+      answer           someone asked the author something; `event` is where
       fix_conflict   fix_checks   finish_draft   the author's, before anyone else can act
+
+    `compare` starts at the commit that reviewer last reviewed, so it differs from one awaited
+    reviewer to the next: `who` says whose to give (default: the first awaited one who has one).
     """
     t, links = pr["turn"], {"pr": pr["url"], "diff": pr["url"] + "/files"}
     ev = t.get("event")
@@ -391,11 +408,13 @@ def action(pr: dict) -> dict:
             t["reason"], "fix_checks" if t["reason"].startswith(("failing check", "check cancelled")) else "answer")
     elif t["who"] == "reviewer":
         do = "re_approve" if t["stale_approval"] and not t["changes_requested_by"] else "re_review"
-        seen = [t["reviewed"].get(w) for w in t["on"] if t["reviewed"].get(w)]
+        seen = [t["reviewed"][w] for w in ([who] if who else t["on"]) if t["reviewed"].get(w)]
         if seen:
-            links["compare"] = f"{pr['url'].rsplit('/pull/', 1)[0]}/compare/{seen[0]}...{pr['head']}"
+            links["compare"] = compare(pr, seen[0])
+    elif t["reason"] == "approved, not merged":
+        do = "merge" if pr["ready"] else "wait_for_checks"
     else:
-        do = "merge" if t["reason"] == "approved, not merged" and pr["ready"] else "first_review"
+        do = "first_review"
     return {"do": do, "why": t["reason"], "links": links}
 
 
@@ -406,7 +425,8 @@ def queues(prs: list[dict]) -> dict[str, dict]:
         item = {k: pr[k] for k in ("id", "title", "url", "author", "repo", "number", "draft", "ready", "group")}
         item.update(action=pr["action"], since=pr["turn"]["since"], checks=pr["ci"]["state"], conflict=pr["conflict"])
         for who in pr["turn"]["on"]:
-            out.setdefault(who, {"waiting_on_you": [], "yours_waiting_on_others": []})["waiting_on_you"].append(item)
+            # Each awaited reviewer gets the comparison from the commit they themselves reviewed.
+            out.setdefault(who, {"waiting_on_you": [], "yours_waiting_on_others": []})["waiting_on_you"].append(dict(item, action=action(pr, who)))
         if pr["author"] not in pr["turn"]["on"]:
             other = dict(item, waits_on=pr["turn"]["on"] or [pr["action"]["do"].replace("_", " ")])
             out.setdefault(pr["author"], {"waiting_on_you": [], "yours_waiting_on_others": []})["yours_waiting_on_others"].append(other)

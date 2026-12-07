@@ -1,0 +1,102 @@
+<svg viewBox="0 0 1000 912" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Theorems whose result Mathlib already has" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif">
+<rect width="1000" height="912" fill="#0f1633"/>
+<text x="24" y="40" font-size="24" font-weight="700" fill="#e2e8f0" text-anchor="start">Theorems whose result Mathlib already has</text>
+<text x="290" y="84" font-size="20" font-weight="600" fill="#94a3b8" text-anchor="start">Opus 5.5 judge</text>
+<text x="276" y="119.0" font-size="20" font-weight="400" fill="#e2e8f0" text-anchor="end">Mathlib</text>
+<text x="300" y="118.0" font-size="18" font-weight="400" fill="#94a3b8" text-anchor="start">– the reference</text>
+<text x="276" y="151.0" font-size="20" font-weight="400" fill="#e2e8f0" text-anchor="end">Tau Ceti</text>
+<rect x="290" y="135.0" width="173.3" height="18" fill="#ff9d4d"/>
+<path d="M422.2 144.0 H516.4 M422.2 140.0 V148.0 M516.4 140.0 V148.0" stroke="#e2e8f0" stroke-width="1.5" fill="none"/>
+<text x="524.4" y="150.0" font-size="18" font-weight="600" fill="#e2e8f0" text-anchor="start">5.0%</text>
+<text x="276" y="183.0" font-size="20" font-weight="400" fill="#e2e8f0" text-anchor="end">Formal Frontier</text>
+<rect x="290" y="167.0" width="159.5" height="18" fill="#ff9d4d"/>
+<path d="M410.2 176.0 H500.8 M410.2 172.0 V180.0 M500.8 172.0 V180.0" stroke="#e2e8f0" stroke-width="1.5" fill="none"/>
+<text x="508.8" y="182.0" font-size="18" font-weight="600" fill="#e2e8f0" text-anchor="start">4.6%</text>
+<text x="276" y="215.0" font-size="20" font-weight="400" fill="#e2e8f0" text-anchor="end">AxiomMath Stacks</text>
+<rect x="290" y="199.0" width="221.9" height="18" fill="#ff9d4d"/>
+<path d="M464.8 208.0 H570.5 M464.8 204.0 V212.0 M570.5 204.0 V212.0" stroke="#e2e8f0" stroke-width="1.5" fill="none"/>
+<text x="578.5" y="214.0" font-size="18" font-weight="600" fill="#e2e8f0" text-anchor="start">6.4%</text>
+<text x="276" y="247.0" font-size="20" font-weight="400" fill="#e2e8f0" text-anchor="end">PaperLib (DeepMind)</text>
+<rect x="290" y="231.0" width="162.9" height="18" fill="#ff9d4d"/>
+<path d="M413.2 240.0 H504.7 M413.2 236.0 V244.0 M504.7 236.0 V244.0" stroke="#e2e8f0" stroke-width="1.5" fill="none"/>
+<text x="512.7" y="246.0" font-size="18" font-weight="600" fill="#e2e8f0" text-anchor="start">4.7%</text>
+<text x="276" y="279.0" font-size="20" font-weight="400" fill="#e2e8f0" text-anchor="end">Lean Pool</text>
+<rect x="290" y="263.0" width="235.7" height="18" fill="#64748b"/>
+<path d="M477.2 272.0 H585.8 M477.2 268.0 V276.0 M585.8 268.0 V276.0" stroke="#e2e8f0" stroke-width="1.5" fill="none"/>
+<text x="593.8" y="278.0" font-size="18" font-weight="600" fill="#e2e8f0" text-anchor="start">6.8%</text>
+<text x="276" y="311.0" font-size="20" font-weight="400" fill="#e2e8f0" text-anchor="end">Anthropic FLT</text>
+<rect x="290" y="295.0" width="474.9" height="18" fill="#64748b"/>
+<path d="M695.9 304.0 H810.0 M695.9 300.0 V308.0 M810.0 300.0 V308.0" stroke="#e2e8f0" stroke-width="1.5" fill="none"/>
+<text x="818.0" y="310.0" font-size="18" font-weight="600" fill="#e2e8f0" text-anchor="start">13.7%</text>
+<text x="276" y="343.0" font-size="20" font-weight="400" fill="#e2e8f0" text-anchor="end">OpenAI Math</text>
+<rect x="290" y="327.0" width="34.7" height="18" fill="#64748b"/>
+<path d="M296.1 336.0 H478.9 M296.1 332.0 V340.0 M478.9 332.0 V340.0" stroke="#e2e8f0" stroke-width="1.5" fill="none"/>
+<text x="486.9" y="342.0" font-size="18" font-weight="600" fill="#e2e8f0" text-anchor="start">1.0% (n = 100)</text>
+<text x="276" y="375.0" font-size="20" font-weight="400" fill="#e2e8f0" text-anchor="end">AxiomMath CFSG</text>
+<text x="300" y="374.0" font-size="18" font-weight="400" fill="#94a3b8" text-anchor="start">– not measured</text>
+<text x="276" y="407.0" font-size="20" font-weight="400" fill="#e2e8f0" text-anchor="end">Formal Papers (DeepMind)</text>
+<rect x="290" y="391.0" width="131.7" height="18" fill="#64748b"/>
+<path d="M386.4 400.0 H469.3 M386.4 396.0 V404.0 M469.3 396.0 V404.0" stroke="#e2e8f0" stroke-width="1.5" fill="none"/>
+<text x="477.3" y="406.0" font-size="18" font-weight="600" fill="#e2e8f0" text-anchor="start">3.8%</text>
+<path d="M290 96 V416 H810" stroke="#475569" stroke-width="1.5" fill="none"/>
+<line x1="290.0" y1="416" x2="290.0" y2="422" stroke="#475569" stroke-width="1.5"/>
+<text x="290.0" y="442" font-size="17" font-weight="400" fill="#94a3b8" text-anchor="middle">0%</text>
+<line x1="463.3" y1="416" x2="463.3" y2="422" stroke="#475569" stroke-width="1.5"/>
+<text x="463.3" y="442" font-size="17" font-weight="400" fill="#94a3b8" text-anchor="middle">5%</text>
+<line x1="636.7" y1="416" x2="636.7" y2="422" stroke="#475569" stroke-width="1.5"/>
+<text x="636.7" y="442" font-size="17" font-weight="400" fill="#94a3b8" text-anchor="middle">10%</text>
+<line x1="810.0" y1="416" x2="810.0" y2="422" stroke="#475569" stroke-width="1.5"/>
+<text x="810.0" y="442" font-size="17" font-weight="400" fill="#94a3b8" text-anchor="middle">15%</text>
+<text x="290" y="492" font-size="20" font-weight="600" fill="#94a3b8" text-anchor="start">Sonnet 5.5 judge</text>
+<text x="276" y="527.0" font-size="20" font-weight="400" fill="#e2e8f0" text-anchor="end">Mathlib</text>
+<text x="300" y="526.0" font-size="18" font-weight="400" fill="#94a3b8" text-anchor="start">– the reference</text>
+<text x="276" y="559.0" font-size="20" font-weight="400" fill="#e2e8f0" text-anchor="end">Tau Ceti</text>
+<rect x="290" y="543.0" width="121.3" height="18" fill="#ff9d4d"/>
+<path d="M377.6 552.0 H457.4 M377.6 548.0 V556.0 M457.4 548.0 V556.0" stroke="#e2e8f0" stroke-width="1.5" fill="none"/>
+<text x="465.4" y="558.0" font-size="18" font-weight="600" fill="#e2e8f0" text-anchor="start">3.5%</text>
+<text x="276" y="591.0" font-size="20" font-weight="400" fill="#e2e8f0" text-anchor="end">Formal Frontier</text>
+<rect x="290" y="575.0" width="156.0" height="18" fill="#ff9d4d"/>
+<path d="M407.2 584.0 H496.9 M407.2 580.0 V588.0 M496.9 580.0 V588.0" stroke="#e2e8f0" stroke-width="1.5" fill="none"/>
+<text x="504.9" y="590.0" font-size="18" font-weight="600" fill="#e2e8f0" text-anchor="start">4.5%</text>
+<text x="276" y="623.0" font-size="20" font-weight="400" fill="#e2e8f0" text-anchor="end">AxiomMath Stacks</text>
+<text x="300" y="622.0" font-size="18" font-weight="400" fill="#94a3b8" text-anchor="start">– not measured</text>
+<text x="276" y="655.0" font-size="20" font-weight="400" fill="#e2e8f0" text-anchor="end">PaperLib (DeepMind)</text>
+<rect x="290" y="639.0" width="104.0" height="18" fill="#ff9d4d"/>
+<path d="M325.5 648.0 H583.0 M325.5 644.0 V652.0 M583.0 644.0 V652.0" stroke="#e2e8f0" stroke-width="1.5" fill="none"/>
+<text x="591.0" y="654.0" font-size="18" font-weight="600" fill="#e2e8f0" text-anchor="start">3.0% (n = 100)</text>
+<text x="276" y="687.0" font-size="20" font-weight="400" fill="#e2e8f0" text-anchor="end">Lean Pool</text>
+<rect x="290" y="671.0" width="201.1" height="18" fill="#64748b"/>
+<path d="M446.5 680.0 H547.4 M446.5 676.0 V684.0 M547.4 676.0 V684.0" stroke="#e2e8f0" stroke-width="1.5" fill="none"/>
+<text x="555.4" y="686.0" font-size="18" font-weight="600" fill="#e2e8f0" text-anchor="start">5.8%</text>
+<text x="276" y="719.0" font-size="20" font-weight="400" fill="#e2e8f0" text-anchor="end">Anthropic FLT</text>
+<rect x="290" y="703.0" width="409.1" height="18" fill="#64748b"/>
+<path d="M634.8 712.0 H773.5 M634.8 708.0 V716.0 M773.5 708.0 V716.0" stroke="#e2e8f0" stroke-width="1.5" fill="none"/>
+<text x="781.5" y="718.0" font-size="18" font-weight="600" fill="#e2e8f0" text-anchor="start">11.8%</text>
+<text x="276" y="751.0" font-size="20" font-weight="400" fill="#e2e8f0" text-anchor="end">OpenAI Math</text>
+<rect x="290" y="735.0" width="92.4" height="18" fill="#64748b"/>
+<path d="M337.1 744.0 H469.3 M337.1 740.0 V748.0 M469.3 740.0 V748.0" stroke="#e2e8f0" stroke-width="1.5" fill="none"/>
+<text x="477.3" y="750.0" font-size="18" font-weight="600" fill="#e2e8f0" text-anchor="start">2.7%</text>
+<text x="276" y="783.0" font-size="20" font-weight="400" fill="#e2e8f0" text-anchor="end">AxiomMath CFSG</text>
+<rect x="290" y="767.0" width="173.3" height="18" fill="#64748b"/>
+<path d="M395.8 776.0 H570.3 M395.8 772.0 V780.0 M570.3 772.0 V780.0" stroke="#e2e8f0" stroke-width="1.5" fill="none"/>
+<text x="578.3" y="782.0" font-size="18" font-weight="600" fill="#e2e8f0" text-anchor="start">5.0%</text>
+<text x="276" y="815.0" font-size="20" font-weight="400" fill="#e2e8f0" text-anchor="end">Formal Papers (DeepMind)</text>
+<rect x="290" y="799.0" width="104.0" height="18" fill="#64748b"/>
+<path d="M325.5 808.0 H583.0 M325.5 804.0 V812.0 M583.0 804.0 V812.0" stroke="#e2e8f0" stroke-width="1.5" fill="none"/>
+<text x="591.0" y="814.0" font-size="18" font-weight="600" fill="#e2e8f0" text-anchor="start">3.0% (n = 100)</text>
+<path d="M290 504 V824 H810" stroke="#475569" stroke-width="1.5" fill="none"/>
+<line x1="290.0" y1="824" x2="290.0" y2="830" stroke="#475569" stroke-width="1.5"/>
+<text x="290.0" y="850" font-size="17" font-weight="400" fill="#94a3b8" text-anchor="middle">0%</text>
+<line x1="463.3" y1="824" x2="463.3" y2="830" stroke="#475569" stroke-width="1.5"/>
+<text x="463.3" y="850" font-size="17" font-weight="400" fill="#94a3b8" text-anchor="middle">5%</text>
+<line x1="636.7" y1="824" x2="636.7" y2="830" stroke="#475569" stroke-width="1.5"/>
+<text x="636.7" y="850" font-size="17" font-weight="400" fill="#94a3b8" text-anchor="middle">10%</text>
+<line x1="810.0" y1="824" x2="810.0" y2="830" stroke="#475569" stroke-width="1.5"/>
+<text x="810.0" y="850" font-size="17" font-weight="400" fill="#94a3b8" text-anchor="middle">15%</text>
+<rect x="157.1" y="876" width="16" height="16" fill="#38bdf8"/>
+<text x="181.1" y="890" font-size="18" font-weight="400" fill="#e2e8f0" text-anchor="start">Written by people</text>
+<rect x="363.3" y="876" width="16" height="16" fill="#ff9d4d"/>
+<text x="387.3" y="890" font-size="18" font-weight="400" fill="#e2e8f0" text-anchor="start">AI, built as a library</text>
+<rect x="612.5" y="876" width="16" height="16" fill="#64748b"/>
+<text x="636.5" y="890" font-size="18" font-weight="400" fill="#e2e8f0" text-anchor="start">AI, one result at a time</text>
+</svg>

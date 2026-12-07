@@ -98,6 +98,8 @@ document.addEventListener("DOMContentLoaded", function () {
       var awaited = t.on.indexOf(s.person) >= 0, wrote = pr.author === s.person;
       if (s.role === "waiting" ? !awaited : s.role === "author" ? !wrote : !(awaited || wrote)) return false;
     }
+    if (s.show === "unreviewed") return t.who === "review" && t.reason === "no review yet";
+    if (s.show === "approved") return t.who === "review" && t.reason === "approved, not merged";
     if (s.show === "ready") return pr.ready;
     if (s.show === "conflict") return pr.conflict;
     if (s.show === "failing") return pr.ci.state === "failing";

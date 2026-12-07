@@ -401,6 +401,22 @@ POINT_IN_REACH="""async id => { const g=TauExplorer.graph,n=TauExplorer.getUnive
   if(g.debugState().visible.resolved>0)return false;
   if(on_top())return true;}
  return false; }"""
+# The category names (fields and galaxies) and the roadmap points on the chart. A name lies over a point's centre only as
+# a fallback (src/graph.js, renderLabels), and such a name takes no pointer. spot: a point under a fallback name that is
+# itself what lies under the pointer there, for the hover and click check, or null.
+OVER_POINTS="""() => { const names=Array.from(document.querySelectorAll('.tau-layer-label .tau-label-field, .tau-layer-label .tau-label-galaxy'));
+ const points=Array.from(document.querySelectorAll('.tau-constellation[data-node-id] .tau-beacon')).map(b=>{const r=b.getBoundingClientRect();
+  return {id:b.closest('[data-node-id]').getAttribute('data-node-id'),x:r.left+r.width/2,y:r.top+r.height/2,w:r.width};}).filter(p=>p.w>0);
+ const problems=[];let spot=null,fallbacks=0;
+ for(const e of names){ const id=e.getAttribute('data-label-for'),t=e.querySelector('text').getBoundingClientRect(),fallback=e.classList.contains('is-fallback');
+  const takes=getComputedStyle(e.querySelector('rect')).pointerEvents!=='none';
+  const under=points.filter(p=>p.x>t.left+1&&p.x<t.right-1&&p.y>t.top+1&&p.y<t.bottom-1);
+  if(fallback){fallbacks++;if(takes)problems.push({first:id,second:'takes the pointer'});}
+  else if(under.length)problems.push({first:id,second:'point '+under[0].id});
+  if(fallback&&!spot)for(const p of under){const top=document.elementFromPoint(p.x,p.y);
+   if(top&&!top.closest('.tau-label')&&top.closest('[data-node-id]')?.getAttribute('data-node-id')===p.id){spot={id:p.id,x:p.x,y:p.y};break;}}
+ }
+ window.__tauTestCaptionCollisions=problems; return {clean:!problems.length,fallbacks,spot}; }"""
 def fit_all(page,touch=False):
  if touch:page.locator('#fit-graph').tap()
  else:page.locator('#fit-graph').click()
@@ -444,8 +460,15 @@ def check_overview(page,scope,touch=False):
            named:named.length,cased:named.every(d=>d.lines[0]===d.lines[0].toUpperCase()&&(d.lines.length===1||!code(d.id)||d.lines.includes(code(d.id))))}; }""")
   large=box['width']>=600 and box['height']>=400
   allowed=math.ceil(named['wanted']*.34) if large else named['wanted']-min(named['wanted'],3)
+  # Without overlap: no name lies over another name, over a planet's or a star's disc, or behind the corner controls
+  # or the progress card (labels_are_clean). A category's name that finds no spot in view clear of the roadmaps' points
+  # lies over them as a fallback rather than wait (issue #28: Number Theory, the largest sector, went unnamed); on a
+  # phone's chart only three names do so, the largest sectors' first (OVER_POINTS).
   record(scope+' overview names each arXiv category once, in capitals over its identifier, without overlap',
          named['categories'] and named['cased'] and named['named']>=(3 if large else 0) and named['drawn']>=named['wanted']-allowed and labels_are_clean(page) and names_are_unique(page))
+  over=page.evaluate(OVER_POINTS)
+  record(scope+' a category name lies over roadmap points only as a fallback, and then takes no pointer',
+         over['clean'] and (large or over['fallbacks']<=3))
   record(scope+' named areas show their progress colours',named['faded']==0)
   # Every pull request landed for a Tau Ceti roadmap is a star round it (src/graph.js, drawLanded): the busiest roadmap
   # that is no umbrella's part holds as many stars as the Progress page counts for it, and the legend names them.
@@ -458,6 +481,20 @@ def check_overview(page,scope,touch=False):
   # The sector map opens on Mathlib at a scale that shows the nearer roadmaps; the reader explores the rest.
   record(scope+' overview opens on Mathlib, the rest of the map to explore',page.evaluate("""() => { const g=TauExplorer.graph,t=g.debugState().transform,u=TauExplorer.getUniverse(),target=g.overviewTransform();
    const cx=u.core.x*t.k+t.x,cy=u.core.y*t.k+t.y; return Math.abs(t.k-target.k)<1e-6*target.k+1e-9&&Math.abs(cx-g.width/2)<g.width*.1&&cy>0&&cy<g.height; }"""))
+  if not touch:
+   # The points under such a name are hovered and clicked as anywhere else: the pointer reaches the point, not the name.
+   spot=over['spot']
+   if spot is None:print('no roadmap point under a fallback name in this data; the pointer check has nothing to try',flush=True)
+   else:
+    page.mouse.move(5,5);page.wait_for_timeout(100);page.mouse.move(spot['x'],spot['y']);page.wait_for_timeout(300)
+    hovered=page.evaluate("TauExplorer.graph.hoveredId")==spot['id']
+    page.mouse.click(spot['x'],spot['y'])
+    try:page.wait_for_function("id => TauExplorer.getState().view==='roadmap' && TauExplorer.getState().id===id",arg=spot['id'],timeout=10000);opened=True
+    except Exception:opened=False
+    record(scope+' a roadmap point under a fallback name can be hovered and clicked',hovered and opened)
+    page.mouse.move(5,5)
+    page.evaluate("TauExplorer.navigate({view:'all',id:null,layer:null,selected:null,origin:'all',activity:'all',unmapped:true,references:false})");page.wait_for_timeout(700)
+    fit_all(page)
  else:
   # A heading waits for room rather than overlap. A large chart holds every
   # subject heading; a phone-width chart may hold back up to a quarter of them
@@ -530,8 +567,10 @@ def check_fields(page):
   sectors=page.evaluate("TauExplorer.getUniverse().layout")=='sectors'
   record('Overview names each field above its areas, and the areas',len(d['fields'])>=2 and len(set(fields))==len(d['fields'])
          and (sectors or len(inside.intersection(shown))>=len(inside)-math.ceil(len(inside)*.1)))
-  # The field with the most areas: the campaign's algebraic number theory, the atlas's number theory.
-  field=max(d['fields'],key=lambda f:(len(f['galaxyIds']),f['id']))['id']
+  # The field with the most areas: the campaign's algebraic number theory, the atlas's number theory; the largest whose
+  # name takes the pointer, since a name lying over roadmap points as a fallback leaves the pointer to them.
+  pointable=set(page.evaluate("Array.from(document.querySelectorAll('.tau-label-field:not(.is-fallback)')).map(e=>e.getAttribute('data-label-for'))"))
+  field=max([f for f in d['fields'] if f['id'] in pointable] or d['fields'],key=lambda f:(len(f['galaxyIds']),f['id']))['id']
   label=page.locator('.tau-label-field[data-label-for="%s"]'%field)
   label.hover();page.wait_for_timeout(300)
   members=next(f['galaxyIds'] for f in d['fields'] if f['id']==field)
@@ -553,9 +592,10 @@ def check_fields(page):
  record('Named areas keep their progress colours closer in',faded==0)
  page.evaluate("TauExplorer.navigate({view:'all',id:null,layer:null,selected:null})");page.evaluate("TauExplorer.graph.fitAll(false)");page.wait_for_timeout(600)
 def check_hover_links(page):
- heading=page.locator('.tau-label-galaxy').first
+ # A heading that takes the pointer: one lying over roadmap points as a fallback leaves it to them (renderLabels).
+ heading=page.locator('.tau-label-galaxy:not(.is-fallback)').first
  heading.hover();page.wait_for_timeout(200)
- own=page.evaluate("() => { const id=document.querySelector('.tau-label-galaxy').getAttribute('data-label-for'); const routes=Array.from(document.querySelectorAll('.tau-route')); const mine=routes.filter(r=>r.dataset.sourceArea===id||r.dataset.targetArea===id); return mine.length>0&&mine.every(r=>Number(r.getAttribute('opacity'))>=.5)&&routes.filter(r=>!mine.includes(r)).every(r=>Number(r.getAttribute('opacity'))===0); }")
+ own=page.evaluate("() => { const id=document.querySelector('.tau-label-galaxy:not(.is-fallback)').getAttribute('data-label-for'); const routes=Array.from(document.querySelectorAll('.tau-route')); const mine=routes.filter(r=>r.dataset.sourceArea===id||r.dataset.targetArea===id); return mine.length>0&&mine.every(r=>Number(r.getAttribute('opacity'))>=.5)&&routes.filter(r=>!mine.includes(r)).every(r=>Number(r.getAttribute('opacity'))===0); }")
  page.mouse.move(5,5);page.wait_for_timeout(200)
  record('Hovering an area heading reveals only that area\'s routes',own and page.evaluate("Array.from(document.querySelectorAll('.tau-route')).every(e=>Number(e.getAttribute('opacity'))===0)"))
 def check_zoom_journey(page,scope):

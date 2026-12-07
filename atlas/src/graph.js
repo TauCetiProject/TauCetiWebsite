@@ -1200,7 +1200,7 @@
         const along = field.labelSpots ? [...edgeSpots((field.a0 + field.a1) / 2, field.r1, field.r0), ...field.labelSpots] : null;
         labels.push({ id: 'field:' + field.id, nodeId: field.id, kind: 'field', x: (along || spots)[0].x, y: (along || spots)[0].y, lines, font: T.small ? 10 : 11,
           anchor: along ? along[0].anchor : 'middle', above: along ? along[0].above : true,
-          priority: 150 + field.count, active: active === field.id, members: new Set(field.galaxyIds), alternatives: (along || spots).slice(1) });
+          priority: 150 + field.count, active: active === field.id, members: new Set(field.galaxyIds), alternatives: (along || spots).slice(1), sector: !!along });
       });
       // A sector with no roadmaps yet is named faintly along its middle, with its identifier: Mathlib's disk has
       // material there (the Mathlib-only areas), and roadmaps will come.
@@ -1237,7 +1237,7 @@
           const along = galaxy.labelSpots ? [...edgeSpots((galaxy.a0 + galaxy.a1) / 2, galaxy.r1, galaxy.r0), ...galaxy.labelSpots] : null;
           const first = along ? along[0] : { x: galaxy.x, y: top, above: true, anchor: 'middle' };
           labels.push({ id: 'galaxy:' + galaxy.id, nodeId: galaxy.id, kind: 'galaxy', field, x: first.x, y: first.y, lines, font: T.small ? 10 : 11, anchor: first.anchor, above: first.above,
-            priority: (field ? 150 : 100) + galaxy.count, active: active === galaxy.id, alternatives: along ? along.slice(1) : around });
+            priority: (field ? 150 : 100) + galaxy.count, active: active === galaxy.id, alternatives: along ? along.slice(1) : around, sector: !!along && field });
         }
         galaxy.constellationIds.forEach(id => {
           const c = universe.byId.get(id);
@@ -1519,7 +1519,7 @@
       (this.visible ? this.visible.stars : []).forEach(s => { const r = s.r * k; if (r >= 2.5) solids.push({ owner: s.id, x: s.x * k + t.x, y: s.y * k + t.y, r }); });
       (this.visible ? this.visible.planets : []).forEach(p => { const r = p.r * k; if (r >= 2.5) solids.push({ owner: p.id, x: p.x * k + t.x, y: p.y * k + t.y, r }); });
       // A roadmap drawn as a point, and Mathlib at the centre, are solid too.
-      (this.visible ? this.visible.constellations : []).forEach(c => { if (c.resolved) return; const r = Math.max(2.4, Math.min(c.r * k * .9, 2.4 + Math.min(2.4, c.r * k * .1))); solids.push({ owner: c.id, x: c.x * k + t.x, y: c.y * k + t.y, r: r + 1.5 }); });
+      (this.visible ? this.visible.constellations : []).forEach(c => { if (c.resolved) return; const r = Math.max(2.4, Math.min(c.r * k * .9, 2.4 + Math.min(2.4, c.r * k * .1))); solids.push({ owner: c.id, point: true, x: c.x * k + t.x, y: c.y * k + t.y, r: r + 1.5 }); });
       if (this.universe && this.universe.core) { const c = this.universe.core; solids.push({ owner: c.id, x: c.x * k + t.x, y: c.y * k + t.y, r: c.r * k * 1.2 + 1 }); }
       // The disk's dots are solid to the names of its items; the disk's own names (Mathlib, its areas) lie over them, as a
       // galaxy's name lies over its dust, and so does the name of the item selected or pointed at, among its neighbours.
@@ -1551,12 +1551,42 @@
         });
         return hit || overlays.some(o => Math.min(box.x + box.w, o.x + o.w) - Math.max(box.x, o.x) > 0 && Math.min(box.y + box.h, o.y + o.h) - Math.max(box.y, o.y) > 0);
       };
-      const collides = (box, label) => placed.some(other => Math.min(box.x + box.w, other.x + other.w) - Math.max(box.x, other.x) > -2 && Math.min(box.y + box.h, other.y + other.h) - Math.max(box.y, other.y) > -1)
-        || (label.kind === 'galaxy' && onDisc(box, label.nodeId)) || (label.kind === 'field' && onDisc(box, label.members)) || onSolid(box, label.ownerId || label.nodeId, label);
+      const nearName = box => placed.some(other => Math.min(box.x + box.w, other.x + other.w) - Math.max(box.x, other.x) > -2 && Math.min(box.y + box.h, other.y + other.h) - Math.max(box.y, other.y) > -1);
+      const onOtherDisc = (box, label) => (label.kind === 'galaxy' && onDisc(box, label.nodeId)) || (label.kind === 'field' && onDisc(box, label.members));
+      const collides = (box, label) => nearName(box) || onOtherDisc(box, label) || onSolid(box, label.ownerId || label.nodeId, label);
+      // The roadmap points under a box, or -1 when anything else solid is there (the test of onSolid, but counting the
+      // points instead of stopping at them).
+      const pointsUnder = (box, own, label) => {
+        let points = 0, blocked = false;
+        stamp++;
+        cellsOf(box.x, box.x + box.w, box.y, box.y + box.h, cell => {
+          const list = cells[cell];
+          if (blocked || !list) return;
+          for (let i = 0; i < list.length && !blocked; i++) { const index = list[i]; if (seen[index] === stamp) continue; seen[index] = stamp;
+            if (hitsSolid(box, own, label, solids[index])) { if (solids[index].point) points++; else blocked = true; } }
+        });
+        return blocked || overlays.some(o => Math.min(box.x + box.w, o.x + o.w) - Math.max(box.x, o.x) > 0 && Math.min(box.y + box.h, o.y + o.h) - Math.max(box.y, o.y) > 0) ? -1 : points;
+      };
       const byId = new Map(labels.map(label => [label.id, label]));
       // A name is drawn only when the whole of it fits the chart; a clipped
       // name reads as a different name.
       const onScreen = box => box.x >= 2 && box.x + box.w <= this.width - 2 && box.y >= 2 && box.y + box.h <= this.height - 2;
+      // A spot's box on screen, and the point the name is drawn from there.
+      const spotBox = (label, spot, w, h) => {
+        const anchor = spot.screen ? 'start' : spot.anchor || label.anchor, sy = spot.screen ? spot.screen.y + label.font : spot.y * k + t.y;
+        let sx = spot.screen ? spot.screen.x : spot.x * k + t.x;
+        const box = { x: anchor === 'middle' ? sx - w / 2 : anchor === 'end' ? sx - w : sx, y: spot.above ? sy - h + 3 : sy - label.font, w, h };
+        // An area heading at the edge of the chart slides inward rather
+        // than vanish, by at most half its width, so it stays by its galaxy.
+        const shift = label.kind === 'galaxy' || label.kind === 'field' ? Math.max(0, 2 - box.x) - Math.max(0, box.x + box.w - (this.width - 2)) : 0;
+        if (shift && Math.abs(shift) <= w / 2) { box.x += shift; sx += shift; }
+        return { box, anchor, sx, sy, shift };
+      };
+      const show = (label, spot, at) => {
+        const { box, anchor, sx, sy, shift } = at;
+        label.shown = true; label.box = box; label.x = spot.screen || shift ? (sx - t.x) / k : spot.x; label.y = spot.screen ? (sy - t.y) / k : spot.y; label.above = !!spot.above; label.anchor = anchor; placed.push(box);
+      };
+      const missed = [];
       labels.forEach(label => {
         // Widths come from measured text where a line has been drawn before;
         // otherwise from an estimate that errs wide. A margin keeps neighbours
@@ -1568,7 +1598,7 @@
         // is taken. Star and planet names keep their single place.
         const spots = [{ x: label.x, y: label.y, above: label.above }];
         if (label.alternatives) label.alternatives.forEach(spot => spots.push(spot));
-        label.shown = false;
+        label.shown = false; label.fallback = false;
         if (label.follows) {
           // A follower hangs under the label it follows, flush with its left
           // or right edge, and disappears with it.
@@ -1580,18 +1610,32 @@
             { screen: { x: b.x + b.w + 6, y: b.y } }, { screen: { x: b.x - w - 6, y: b.y } }, { screen: { x: b.x, y: b.y - h - 2 } }, { screen: { x: b.x + b.w - w, y: b.y - h - 2 } });
         }
         for (const spot of spots) {
-          const anchor = spot.screen ? 'start' : spot.anchor || label.anchor, sy = spot.screen ? spot.screen.y + label.font : spot.y * k + t.y;
-          let sx = spot.screen ? spot.screen.x : spot.x * k + t.x;
-          const box = { x: anchor === 'middle' ? sx - w / 2 : anchor === 'end' ? sx - w : sx, y: spot.above ? sy - h + 3 : sy - label.font, w, h };
-          // An area heading at the edge of the chart slides inward rather
-          // than vanish, by at most half its width, so it stays by its galaxy.
-          const shift = label.kind === 'galaxy' || label.kind === 'field' ? Math.max(0, 2 - box.x) - Math.max(0, box.x + box.w - (this.width - 2)) : 0;
-          if (shift && Math.abs(shift) <= w / 2) { box.x += shift; sx += shift; }
+          const at = spotBox(label, spot, w, h), box = at.box;
           if (!onScreen(box) || collides(box, label)) { label.box = label.box || box; continue; }
-          label.shown = true; label.box = box; label.x = spot.screen || shift ? (sx - t.x) / k : spot.x; label.y = spot.screen ? (sy - t.y) / k : spot.y; label.above = !!spot.above; label.anchor = anchor; placed.push(box);
+          show(label, spot, at);
           break;
         }
+        if (!label.shown && label.sector) missed.push({ label, spots, w, h });
         if (!label.box) { const sx = label.x * k + t.x, sy = label.y * k + t.y; label.box = { x: sx - w / 2, y: sy - h + 3, w, h }; }
+      });
+      // A sector's name (an arXiv category's, on the sector map) that found no free spot lies over roadmap points rather
+      // than vanish (issue #28: Number Theory, the largest sector, went unnamed), as a galaxy's name lies over its dust:
+      // at the spot in view under the fewest points, the first such in its order, still clear of every other name, of
+      // the other sectors, of Mathlib and of the corner controls and the progress card. Its points stay within reach:
+      // such a name takes no pointer (below). The names placed above keep their places, since these come after them.
+      // A phone's chart, where every sector meets at Mathlib, takes three such names, the largest sectors' first: more
+      // would crowd it.
+      let room = this.width < 600 || this.height < 400 ? 3 : Infinity;
+      missed.forEach(({ label, spots, w, h }) => {
+        if (!room) return;
+        let best = null, fewest = Infinity;
+        for (const spot of spots) {
+          const at = spotBox(label, spot, w, h);
+          if (!onScreen(at.box) || nearName(at.box) || onOtherDisc(at.box, label)) continue;
+          const points = pointsUnder(at.box, label.ownerId || label.nodeId, label);
+          if (points >= 0 && points < fewest) { best = { spot, at }; fewest = points; }
+        }
+        if (best) { show(label, best.spot, best.at); label.fallback = true; room--; }
       });
       const shown = labels.filter(label => label.shown);
       const join = this.layers.label.selectAll('g.tau-label').data(shown, d => d.id);
@@ -1613,7 +1657,7 @@
       // Where it is (its transform) is kept apart from what it shows: a name that only moved, as every name does while the
       // camera zooms, gets its transform and nothing else.
       const place = d => `translate(${d.x},${d.y}) scale(${1 / k})`;
-      const look = d => [d.kind, d.active, !!d.field, !!d.landmark, d.anchor, d.font, d.above, d.box.w, d.box.h, ...d.lines].join('\u0001');
+      const look = d => [d.kind, d.active, !!d.field, !!d.landmark, !!d.fallback, d.anchor, d.font, d.above, d.box.w, d.box.h, ...d.lines].join('\u0001');
       const changed = all.filter(function (d) {
         const now = look(d), at = place(d);
         if (this.__tauLabel === now && d.lines.every((line, index) => cache.has(key(d, line, index)))) {
@@ -1622,7 +1666,7 @@
         }
         this.__tauLabel = now; this.__tauPlace = at; return true;
       });
-      changed.classed('is-active', d => d.active).classed('is-field', d => !!d.field).classed('is-landmark', d => !!d.landmark).attr('transform', d => `translate(${d.x},${d.y}) scale(${1 / k})`);
+      changed.classed('is-active', d => d.active).classed('is-field', d => !!d.field).classed('is-landmark', d => !!d.landmark).classed('is-fallback', d => !!d.fallback).attr('transform', d => `translate(${d.x},${d.y}) scale(${1 / k})`);
       let measured = false;
       changed.select('text').attr('text-anchor', d => d.anchor).attr('font-size', d => d.font).each(function (d) {
         const text = d3.select(this); text.selectAll('tspan').remove();
@@ -1632,7 +1676,9 @@
         });
       });
       changed.select('rect').attr('x', d => d.anchor === 'middle' ? -d.box.w / 2 : d.anchor === 'end' ? -d.box.w : 0).attr('y', d => d.above ? -d.box.h + 3 : -d.font).attr('width', d => d.box.w).attr('height', d => d.box.h)
-        .style('pointer-events', d => d.kind === 'galaxy' || d.kind === 'field' ? 'all' : 'none');
+        // A sector's name that lies over roadmap points as a fallback takes no pointer, so the points under it are hovered
+        // and clicked as anywhere else; its sector is reached through them, or the name once it has room.
+        .style('pointer-events', d => (d.kind === 'galaxy' || d.kind === 'field') && !d.fallback ? 'all' : 'none');
       if (measured) { this.labelsDue = true; this.queueFrame(); }
     }
 

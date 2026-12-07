@@ -11,7 +11,8 @@ the text itself for a stylesheet). Exit status 0: HEAD_SITE is written. 4: the c
 build reads to make the data changed, the page's template or the website's site bar changed, a file was added or
 removed, or a changed file's old text is not found exactly once in a page); nothing is written. 2: bad arguments.
 1: a page made this way fails a check build.py makes of the pages it writes (a closing style tag in a stylesheet, an
-unresolved build marker, an external script or stylesheet, a home directory's path); nothing is written. A full build
+unresolved build marker, an external script or stylesheet, a home directory's path, any of the last three more often
+than in the base's page, which carries the site bar's external font link); nothing is written. A full build
 would fail on it too, so this is a failure, not a reason to build.
 
 --check BASE_CHECKOUT HEAD_CHECKOUT: only say whether the head's site can be made this way (exit status 0 or 4), before
@@ -83,17 +84,25 @@ def needs_build(reason):
 
 
 # The checks scripts/build.py makes of what it writes (its expressions, copied): a page made here must pass them too.
-def build_checks(page, text, styles):
-    """What build.py would refuse in a page made here, or None. `styles` is the head's text of the changed stylesheets."""
+# build.py checks its page before scripts/atlas_nav.py puts the site bar in (whose stylesheet link is external), and
+# the base's page passed: so a page made here fails a check when it matches more often than the base's page did,
+# which only the replaced text can make it do.
+PAGE_CHECKS = [
+    (r"/\*__[A-Z_]+__\*/", 0, 'an unresolved build marker remains in the page'),
+    (r"<(?:script|link)\b[^>]*(?:src|href)\s*=\s*['\"]https?://", re.IGNORECASE, 'an external runtime asset would prevent a self-contained build'),
+    (r"/(?:Users|home)/[^/\s]+/", 0, 'an absolute home directory remains in the public atlas'),
+]
+
+
+def build_checks(page, text, before, styles):
+    """What build.py would refuse in a page made here, or None. `before` is the base's page it was made from, `styles`
+    the head's text of the changed stylesheets."""
     for path, css in styles.items():
         if re.search(r"</style", css, re.IGNORECASE):
             return f'{path}: stylesheets must not contain a closing HTML style tag'
-    if re.search(r"/\*__[A-Z_]+__\*/", text):
-        return f'{page}: an unresolved build marker remains in the page'
-    if re.search(r"<(?:script|link)\b[^>]*(?:src|href)\s*=\s*['\"]https?://", text, re.IGNORECASE):
-        return f'{page}: an external runtime asset would prevent a self-contained build'
-    if re.search(r"/(?:Users|home)/[^/\s]+/", text):
-        return f'{page}: an absolute home directory remains in the public atlas'
+    for pattern, flags, problem in PAGE_CHECKS:
+        if len(re.findall(pattern, text, flags)) > len(re.findall(pattern, before, flags)):
+            return f'{page}: {problem}'
     return None
 
 
@@ -152,11 +161,14 @@ def main():
     other = [p for p in changed if p not in inlined]
     if other:
         needs_build('changed: ' + ', '.join(other))
-    pages = {page: rebundled((base_site / page).read_text(encoding='utf-8'), page, base, head, changed) for page in PAGES}
-    work_pages = {page: rebundled((work / page).read_text(encoding='utf-8'), page, base, head, changed) for page in WORK_PAGES} if work else {}
+    before = {page: (base_site / page).read_text(encoding='utf-8') for page in PAGES}
+    work_before = {page: (work / page).read_text(encoding='utf-8') for page in WORK_PAGES} if work else {}
+    pages = {page: rebundled(text, page, base, head, changed) for page, text in before.items()}
+    work_pages = {page: rebundled(text, page, base, head, changed) for page, text in work_before.items()}
     styles = {path: (head / path).read_text(encoding='utf-8') for path in changed if path.endswith('.css')}
-    for page, text in list(pages.items()) + list(work_pages.items()):
-        problem = build_checks(page, text, styles)
+    made, was = {**pages, **work_pages}, {**before, **work_before}  # the site's page names and the work's differ
+    for page, text in made.items():
+        problem = build_checks(page, text, was[page], styles)
         if problem:
             fails_build_check(problem)
     # Everything checked: now write.

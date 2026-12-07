@@ -41,6 +41,7 @@ FIELDS = """
     __typename ... on CheckRun { name conclusion status startedAt } ... on StatusContext { context state createdAt } } } } } } }
   comments(last: 25) { nodes { author { login } createdAt body url } }
   reviews(last: 30) { nodes { author { login } state submittedAt body url commit { oid } } }
+  latestOpinionatedReviews(first: 50) { nodes { author { login } state submittedAt commit { oid } } }
   reviewThreads(first: 60) { nodes { isResolved isOutdated
     opening: comments(first: 1) { nodes { author { login } createdAt body url } }
     comments(last: 1) { nodes { author { login } createdAt body url } } } }
@@ -56,11 +57,11 @@ query($owner: String!, $name: String!, $after: String) { repository(owner: $owne
 HEADS_QUERY = """
 query($owner: String!, $name: String!, $after: String) { repository(owner: $owner, name: $name) {
   pullRequests(first: 100, after: $after, states: OPEN, orderBy: {field: UPDATED_AT, direction: DESC}) {
-    pageInfo { hasNextPage endCursor } nodes { number title headRefOid baseRefName changedFiles additions deletions } } } }"""
+    pageInfo { hasNextPage endCursor } nodes { number title headRefOid baseRefName commits { totalCount } } } } }"""
 CLOSED_HEADS_QUERY = """
 query($owner: String!, $name: String!, $after: String) { repository(owner: $owner, name: $name) {
   pullRequests(first: 100, after: $after, states: [MERGED, CLOSED], orderBy: {field: UPDATED_AT, direction: DESC}) {
-    pageInfo { hasNextPage endCursor } nodes { number title headRefOid baseRefName changedFiles additions deletions updatedAt closedAt mergedAt } } } }"""
+    pageInfo { hasNextPage endCursor } nodes { number title headRefOid baseRefName commits { totalCount } updatedAt closedAt mergedAt } } } }"""
 FILES_QUERY = """
 query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { %s } }"""
 
@@ -137,11 +138,16 @@ def patches_outside(owner: str, repo: dict, number: int) -> dict[str, str | None
 
 def comparison(n: dict) -> str:
     """What a pull request's list of changed files belongs to: the pull request, its head, the branch
-    it targets, and the size of its diff. Two pull requests from one head, or one retargeted, are
-    different comparisons. So is a stacked pull request once its parent has merged: its head and
-    target stay, its merge base moves, and the parent's files leave its diff, which the counts show.
-    (The target's own commit is not used: it moves with every merge and would forget every answer.)"""
-    return f"{n['number']}:{n['headRefOid']}:{n['baseRefName']}:{n.get('changedFiles')}+{n.get('additions')}-{n.get('deletions')}"
+    it targets, and how many commits the pull request holds.
+
+    The files are the diff from the merge base of head and target to the head. With the head and the
+    target branch fixed, the merge base can only move when commits the head already contains land on
+    the target with their ancestry (a stacked parent merging): then they stop being the pull
+    request's commits, and the count drops. The same count therefore means the same commits, the same
+    merge base and the same files, whatever the diff's size was before and after. (A target branch
+    that is force-pushed could break this; the project's are not. The target's own commit is not
+    used: it moves with every merge and would forget every answer.)"""
+    return f"{n['number']}:{n['headRefOid']}:{n['baseRefName']}:{(n.get('commits') or {}).get('totalCount')}"
 
 
 def classify(owner: str, repo: dict, known: dict[str, bool], cutoff: str, since: str, keep: set[int]) -> tuple[list[int], list[int]]:
@@ -292,8 +298,12 @@ def whose_turn(pr: dict, cfg: dict) -> dict:
     pushed = pushed_at(pr)
     replied = own[-1]["at"] if own else ""
     head = pr["headRefOid"]
+    # Each reviewer's standing verdict. GitHub keeps these itself (latestOpinionatedReviews); the
+    # last reviews alone would lose a changes request once enough later submissions, which every
+    # inline reply makes, have pushed it out of what is read.
     approvals = {}
-    for r in pr["reviews"]["nodes"]:
+    for r in sorted(pr["reviews"]["nodes"] + ((pr.get("latestOpinionatedReviews") or {}).get("nodes") or []),
+                    key=lambda r: r.get("submittedAt") or ""):
         if r["state"] in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED"):
             approvals[login(r)] = r  # the latest verdict of each reviewer
     approved = sorted(w for w, r in approvals.items() if r["state"] == "APPROVED")
@@ -307,7 +317,7 @@ def whose_turn(pr: dict, cfg: dict) -> dict:
     asked = [e for e in others if e["kind"] != "approval" and e["at"] > settled.get(e["by"], "")]
     last = asked[-1] if asked else None
     reviewed = {}
-    for r in pr["reviews"]["nodes"]:
+    for r in sorted(((pr.get("latestOpinionatedReviews") or {}).get("nodes") or []) + pr["reviews"]["nodes"], key=lambda r: r.get("submittedAt") or ""):
         if (r.get("commit") or {}).get("oid"):
             reviewed[login(r)] = r["commit"]["oid"]  # the commit each reviewer last reviewed
     base = {"approved_by": approved, "stale_approval": stale, "changes_requested_by": blocking, "reviewed": reviewed}
@@ -322,6 +332,9 @@ def whose_turn(pr: dict, cfg: dict) -> dict:
         return {**base, "who": "author", "on": [login(pr)], "reason": "failing check: " + ", ".join(ci["failing"]), "since": pushed}
     if ci["state"] == "incomplete":
         return {**base, "who": "author", "on": [login(pr)], "reason": "check cancelled or stale: " + ", ".join(ci["incomplete"]), "since": pushed}
+    if pr.get("reviewDecision") == "CHANGES_REQUESTED" and not blocking and not asked:
+        # GitHub says changes are requested and what was read does not say by whom.
+        return {**base, "who": "reviewer", "on": [], "reason": "changes requested (reviewer not found)", "since": max(pushed, replied)}
     if blocking or stale or (asked and asked[-1]["at"] < max(pushed, replied)):
         on = blocking or stale or [asked[-1]["by"]]
         reason = "re-review after changes requested" if blocking else "approval is on an earlier commit" if stale else f"answered {asked[-1]['kind']}"
@@ -373,7 +386,10 @@ def summarize(repo: str, pr: dict, cfg: dict) -> dict:
         "threads": {"open": len(threads), "current": sum(1 for t in threads if not t["isOutdated"])},
         "turn": turn,
         "ready": not pr["isDraft"] and pr["mergeable"] == "MERGEABLE" and ci["state"] == "green"
-                 and turn["who"] != "author" and not turn["changes_requested_by"],
+                 and turn["who"] != "author" and not turn["changes_requested_by"]
+                 # GitHub's own verdict has the last word: no merge is offered against it, even if the
+                 # reviewer who asked could not be worked out.
+                 and pr["reviewDecision"] != "CHANGES_REQUESTED",
         "stacked_on": [d for d in deps if d != ident], "refs": [r for r in refs if r != ident],
     }
 

@@ -115,6 +115,24 @@ class WhoseTurn(unittest.TestCase):
             review("bob", "2026-12-03T00:00:00Z", "CHANGES_REQUESTED", body="One finding."), review("carol", "2026-12-03T01:00:00Z", "APPROVED")]})
         self.assertEqual((t["who"], t["reason"]), ("author", "changes requested by bob"))
 
+    def test_a_standing_changes_request_outlives_the_reviews_that_were_read(self):
+        # Bob asked for changes long ago; 29 inline replies by the author and Carol's approval of the
+        # head later, his review is no longer among the last 30, but GitHub still counts it.
+        tail = [review("alice", f"2026-12-02T00:{i:02d}:00Z", "COMMENTED") for i in range(29)] + [review("carol", "2026-12-03T00:00:00Z", "APPROVED")]
+        standing = {"nodes": [review("bob", "2026-12-01T00:00:00Z", "CHANGES_REQUESTED", "a" * 40), review("carol", "2026-12-03T00:00:00Z", "APPROVED")]}
+        p = pr(reviewDecision="CHANGES_REQUESTED", reviews={"nodes": tail}, latestOpinionatedReviews=standing)
+        s = tracker.summarize("TauCetiWorker", p, CFG)
+        s["action"] = tracker.action(s)
+        self.assertEqual((s["turn"]["changes_requested_by"], s["turn"]["on"], s["ready"], s["action"]["do"]), (["bob"], ["bob"], False, "re_review"))
+        self.assertTrue(s["action"]["links"]["compare"].endswith(f"{'a' * 40}..{HEAD}"))
+
+    def test_githubs_changes_requested_alone_stops_a_merge(self):
+        p = pr(reviewDecision="CHANGES_REQUESTED", reviews={"nodes": [review("carol", "2026-12-03T00:00:00Z", "APPROVED")]})
+        s = tracker.summarize("TauCetiWorker", p, CFG)
+        s["action"] = tracker.action(s)
+        self.assertEqual((s["ready"], s["turn"]["who"]), (False, "reviewer"))
+        self.assertNotEqual(s["action"]["do"], "merge")
+
     def test_only_success_skipped_and_neutral_pass(self):
         for verdict in ("CANCELLED", "STALE"):
             p = pr(commits=checks(("test", verdict)), reviews={"nodes": [review("bob", "2026-12-03T00:00:00Z", "APPROVED")]})
@@ -175,9 +193,10 @@ class Classify(unittest.TestCase):
         self.assertEqual(tracker.references(f"Stacked on {url}", "TauCetiWorker")[0], ["TauCetiWorker#792"])
 
     def test_a_stacked_pull_request_is_asked_about_again_when_its_parent_merges(self):
-        before = {"number": 4, "headRefOid": HEAD, "baseRefName": "main", "changedFiles": 2, "additions": 30, "deletions": 0}
-        after = dict(before, changedFiles=1, additions=10)   # the parent's file left the diff; head and target did not move
+        before = {"number": 4, "headRefOid": HEAD, "baseRefName": "main", "commits": {"totalCount": 2}}
+        after = dict(before, commits={"totalCount": 1})   # the parent's commit is on main now; head and target did not move
         self.assertNotEqual(tracker.comparison(before), tracker.comparison(after))
+        self.assertEqual(tracker.comparison(before), tracker.comparison(dict(before)), "an unrelated merge to main changes nothing")
 
 
 class Queues(unittest.TestCase):
@@ -262,7 +281,9 @@ class Build(unittest.TestCase):
 
     def node(self, number, files=(), **over):
         over.setdefault("baseRefName", "main")
-        return pr(number=number, url=f"https://github.com/o/r/pull/{number}", _files=list(files), **over)
+        n = pr(number=number, url=f"https://github.com/o/r/pull/{number}", _files=list(files), **{k: v for k, v in over.items() if k != "commit_count"})
+        n["commits"] = dict(n["commits"], totalCount=over.get("commit_count", 1))
+        return n
 
     CFG_ONE = dict(CFG, owner="o", repos=[{"name": "Plain"}])
     CFG_MIXED = dict(CFG, owner="o", repos=[{"name": "Mixed", "outside": ["Lib/"]}])
@@ -278,11 +299,21 @@ class Build(unittest.TestCase):
 
     def test_a_child_stops_being_infrastructure_when_its_parent_merges(self):
         cache = {}
-        child = self.node(4, [".github/tool.py", "Lib/A.lean"], changedFiles=2, additions=30, deletions=0)
+        child = self.node(4, [".github/tool.py", "Lib/A.lean"], commit_count=2)
         self.assertEqual([p["number"] for p in self.run_build({"Mixed": [child]}, cache, self.CFG_MIXED)["prs"]], [4])
         # the parent lands: same head, same target, but the parent's file is no longer in the diff
-        child = self.node(4, ["Lib/A.lean"], changedFiles=1, additions=10, deletions=0)
+        child = self.node(4, ["Lib/A.lean"], commit_count=1)
         self.assertEqual(self.run_build({"Mixed": [child]}, cache, self.CFG_MIXED)["prs"], [])
+
+    def test_a_diff_of_the_same_size_is_still_a_different_comparison(self):
+        # The parent changed a line in each of .github/tool.py and Lib/A.lean; the child restores the
+        # first. Before the parent merges the child's diff is Lib/A.lean (+1 -1); after, it is
+        # .github/tool.py (+1 -1): one file, one line each way, both times.
+        cache = {}
+        child = self.node(4, ["Lib/A.lean"], commit_count=2)
+        self.assertEqual(self.run_build({"Mixed": [child]}, cache, self.CFG_MIXED)["prs"], [])
+        child = self.node(4, [".github/tool.py"], commit_count=1)
+        self.assertEqual([p["number"] for p in self.run_build({"Mixed": [child]}, cache, self.CFG_MIXED)["prs"]], [4])
 
     def test_a_cold_run_finds_what_merged_in_a_mixed_repository(self):
         merged = self.node(5, [".github/workflows/ci.yml"], state="MERGED", mergedAt=self.SOON, closedAt=self.SOON, updatedAt=self.SOON)

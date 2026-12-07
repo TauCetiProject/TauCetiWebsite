@@ -116,7 +116,7 @@ document.addEventListener("DOMContentLoaded", function () {
   function waitsOn(pr) {
     var t = pr.turn;
     if (t.who === "review") return t.reason !== "approved, not merged" ? "a first review" : pr.ready ? "a merge" : "its checks";
-    return t.on.join(", ");
+    return t.on.join(", ") || "a reviewer";
   }
 
   function pills(pr) {

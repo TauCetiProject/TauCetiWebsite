@@ -141,11 +141,11 @@ jobs:
           why=
           if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
             why='not a pull request: the base is built in full'
-          elif [ ! -s "$cache/commit" ]; then
-            why='no site of main in the cache'
+          elif [ ! -s "$cache/commit" ] || [ ! -d "$cache/work" ] || [ ! -d "$cache/site/atlas" ]; then
+            why='no whole site of main in the cache'
           else
             c=$(sed -n 's/^commit=//p' "$cache/commit")
-            if ! { [ -n "$c" ] && { git -C head cat-file -e "$c^{commit}" 2>/dev/null || git -C head fetch --quiet --no-tags origin "$c"; }; }; then
+            if ! { [[ "$c" =~ ^[0-9a-f]{40}$ ]] && { git -C head cat-file -e "$c^{commit}" 2>/dev/null || git -C head fetch --quiet --no-tags origin "$c"; }; }; then
               why="the cached site's commit ($c) cannot be fetched"
             else
               git -C head worktree add --quiet --detach "$cached" "$c"

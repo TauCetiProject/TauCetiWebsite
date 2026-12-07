@@ -46,8 +46,10 @@ def inlined_as_they_are(checkout):
 # What else in atlas/ the build reads: any change there needs a full build. (README, tests and the Atlas's own
 # workflows are not read by the build.)
 BUILD_INPUTS = ['src', 'scripts', 'vendor', 'NOTICE', 'LICENSE']
-# The website's files that put the site bar above the pages (scripts/build_atlas.sh, atlas_nav.py).
-SITE_BAR = ['scripts/atlas_nav.py', 'scripts/build_site.py', 'src/header.html', 'static/sitebar.css', 'static/js/sitebar.js']
+# The website's files that put the site bar above the pages (scripts/build_atlas.sh, atlas_nav.py), and the script
+# that lays the built site out for this check: a change to any of them needs a full build too.
+SITE_BAR = ['scripts/atlas_nav.py', 'scripts/build_site.py', 'src/header.html', 'static/sitebar.css', 'static/js/sitebar.js',
+            'atlas/tests/build_equivalence_site.sh']
 PAGES = ['atlas/index.html', 'atlas/tauceti/index.html']
 WORK_PAGES = ['index.html', 'tauceti/index.html']
 

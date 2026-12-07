@@ -429,6 +429,29 @@ LARGEST="""() => { const u=TauExplorer.getUniverse();
 # The names drawn, each with the box of its text on the chart and whether it lies over points as a fallback.
 NAMES_AT_REST="""() => { const out={}; document.querySelectorAll('.tau-layer-label .tau-label').forEach(e=>{const b=e.querySelector('text').getBoundingClientRect();
  out[e.getAttribute('data-label-for')+'|'+e.getAttribute('class').split(' ')[1]]={box:[b.left,b.top,b.width,b.height],fallback:e.classList.contains('is-fallback')};}); return out; }"""
+def names_fresh_at_rest(page,what):
+ # The names at rest are those a fresh choice gives at the same camera: setting the camera where it is (no gesture)
+ # chooses afresh. Their boxes agree within 0.5 px, and so does which of them lie over points.
+ page.wait_for_timeout(400);released=page.evaluate(NAMES_AT_REST)
+ page.evaluate("() => { const g=TauExplorer.graph; g.svg.call(g.zoom.transform,g.transform); }");page.wait_for_timeout(400)
+ fresh=page.evaluate(NAMES_AT_REST)
+ agree=lambda i:released[i]['fallback']==fresh[i]['fallback'] and all(abs(a-b)<=.5 for a,b in zip(released[i]['box'],fresh[i]['box']))
+ differ=sorted(set(released)^set(fresh))+[i for i in released if i in fresh and not agree(i)]
+ if differ:print('names at rest '+what,json.dumps({'differ':differ,'released':{i:released.get(i) for i in differ},'fresh':{i:fresh.get(i) for i in differ}}),flush=True)
+ return not differ and len(released)>0
+def drag_path(page,points,pause=50,settle=True):
+ # Press, move through the points a frame or so apart, and release at the last. Returns how far the camera went from
+ # where it began (0 if the drag never took, as while the camera travels). With settle, it begins at rest: the camera's
+ # travel over and the names placed afresh where it is (as at the start of a reader's drag).
+ if settle:page.wait_for_function('!TauExplorer.graph.busy')
+ if settle:page.evaluate("() => { const g=TauExplorer.graph; g.svg.call(g.zoom.transform,g.transform); }");page.wait_for_timeout(400)
+ at=lambda:page.evaluate("() => { const t=TauExplorer.graph.transform; return [t.x,t.y]; }")
+ start=at();far=0
+ page.mouse.move(*points[0]);page.mouse.down()
+ for x,y in points[1:]:
+  page.mouse.move(x,y);page.wait_for_timeout(pause);now=at();far=max(far,math.hypot(now[0]-start[0],now[1]-start[1]))
+ page.mouse.up()
+ return far
 def pan_jumps(page,steps=20,step=6):
  # Drag the map from the middle of the chart in small steps, a frame apart, and count the names that moved more than
  # 60 px on the chart between two samples beyond the drag itself (a name's place is in map units, so the drag leaves it
@@ -542,13 +565,50 @@ def check_overview(page,scope,touch=False):
           and jumps['fallback']<=max(1,(2*jumps['other']/max(1,jumps['otherFrames'])+.02)*jumps['fallbackFrames']))
    # The drag's release places the names afresh: the names at rest are those a fresh choice gives at the same camera
    # (setting the camera where it is, which is no drag, chooses afresh).
-   page.mouse.move(5,5);page.wait_for_timeout(300);released=page.evaluate(NAMES_AT_REST)
+   page.mouse.move(5,5)
+   record(scope+' after a drag the names at rest are those a fresh choice gives',names_fresh_at_rest(page,'after the drag'))
+   fit_all(page)
+   # A drag out and back, released exactly where it began, may have changed the fallback names on the way: the release
+   # places them afresh all the same.
+   box=page.locator('#graph').bounding_box();x0,y0=box['x']+box['width']/2,box['y']+box['height']*.6
+   for dx,dy in [(-10,0),(10,-3)]:
+    out=[(x0+n*dx,y0+n*dy) for n in range(21)]
+    far=drag_path(page,out+out[-2::-1]);page.mouse.move(5,5)
+    record(scope+' after a drag out and back to where it began the names at rest are those a fresh choice gives (%d px)'%(20*dx),far>150 and names_fresh_at_rest(page,'after a drag out and back'))
+    fit_all(page)
+   # A pinch (ctrl and the wheel, as a trackpad sends it) changes the scale; a drag begun before it has ended is one
+   # gesture with it. Either way the names at rest are the fresh choice.
+   scale=lambda:page.evaluate('TauExplorer.graph.transform.k')
+   page.wait_for_function('!TauExplorer.graph.busy');k=scale()
+   page.mouse.move(x0,y0);page.keyboard.down('Control');page.mouse.wheel(0,-40);page.keyboard.up('Control');page.mouse.move(5,5)
+   record(scope+' after a pinch the names at rest are those a fresh choice gives',scale()>k and names_fresh_at_rest(page,'after a pinch'))
+   page.wait_for_function('!TauExplorer.graph.busy');k=scale()
    page.evaluate("() => { const g=TauExplorer.graph; g.svg.call(g.zoom.transform,g.transform); }");page.wait_for_timeout(400)
-   fresh=page.evaluate(NAMES_AT_REST)
-   same=sorted(released)==sorted(fresh) and all(released[i]['fallback']==fresh[i]['fallback'] and all(abs(a-b)<=.5 for a,b in zip(released[i]['box'],fresh[i]['box'])) for i in released)
-   if not same:print('names at rest after the drag',json.dumps({'released':released,'fresh':fresh}),flush=True)
-   record(scope+' after a drag the names at rest are those a fresh choice gives',same and len(released)>0)
-   page.mouse.move(5,5);fit_all(page)
+   page.mouse.move(x0,y0);page.keyboard.down('Control');page.mouse.wheel(0,-40);page.keyboard.up('Control')
+   far=drag_path(page,[(x0+n*10,y0) for n in range(21)],settle=False);page.mouse.move(5,5)
+   record(scope+' after a pinch and a drag the names at rest are those a fresh choice gives',scale()>k and far>150 and names_fresh_at_rest(page,'after a pinch and a drag'))
+   page.evaluate("TauExplorer.navigate({view:'all',id:null,layer:null,selected:null,origin:'all',activity:'all',unmapped:true,references:false})");page.wait_for_timeout(700)
+   page.mouse.move(5,5);fit_all(page);page.wait_for_function('!TauExplorer.graph.busy')
+   # Names are held only during a gesture. Closer in (2.5 times the overview's scale) a hovered roadmap is named, and its
+   # name can take a fallback name's spot (on 2026-12 data, GeneralizedCohomology's took math.AT's on a 1600 by 1000
+   # chart). Every roadmap point within 60 px of a fallback name is hovered in turn and left; each time the names at
+   # rest must be those before the hover, the fresh choice.
+   page.wait_for_function('!TauExplorer.graph.busy')
+   page.evaluate("() => { const g=TauExplorer.graph,t=g.transform,k=t.k*2.5; g.svg.call(g.zoom.transform,d3.zoomIdentity.translate(g.width/2-(g.width/2-t.x)/t.k*k,g.height/2-(g.height/2-t.y)/t.k*k).scale(k)); }")
+   page.wait_for_timeout(600);rest=page.evaluate(NAMES_AT_REST)
+   near=page.evaluate("""() => { const fb=Array.from(document.querySelectorAll('.tau-label.is-fallback text')).map(t=>t.getBoundingClientRect());
+    return Array.from(document.querySelectorAll('.tau-constellation[data-node-id] .tau-beacon')).map(b=>{const r=b.getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2,r.width];})
+     .filter(p=>p[2]>0&&fb.some(r=>p[0]>r.left-60&&p[0]<r.right+60&&p[1]>r.top-60&&p[1]<r.bottom+60)).slice(0,60); }""")
+   moved=[]
+   for x,y,_ in near:
+    page.mouse.move(x,y);page.wait_for_timeout(150);page.mouse.move(5,5);page.wait_for_timeout(250);now=page.evaluate(NAMES_AT_REST)
+    if sorted(now)!=sorted(rest) or any(now[i]['fallback']!=rest[i]['fallback'] or any(abs(a-b)>.5 for a,b in zip(now[i]['box'],rest[i]['box'])) for i in rest):
+     moved.append([round(x),round(y),[i for i in set(now)|set(rest) if now.get(i)!=rest.get(i)][:4]]);break
+   if moved:print('names after hovering and leaving',json.dumps(moved),flush=True)
+   record(scope+' after hovering and leaving the names at rest are those a fresh choice gives',len(near)>0 and not moved and names_fresh_at_rest(page,'after hover'))
+   # The closer camera may have opened a sector (view 'group'): back to the whole map.
+   page.evaluate("TauExplorer.navigate({view:'all',id:null,layer:null,selected:null,origin:'all',activity:'all',unmapped:true,references:false})");page.wait_for_timeout(700)
+   fit_all(page);page.wait_for_function('!TauExplorer.graph.busy')
  else:
   # A heading waits for room rather than overlap. A large chart holds every
   # subject heading; a phone-width chart may hold back up to a quarter of them

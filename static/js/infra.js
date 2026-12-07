@@ -52,13 +52,16 @@ document.addEventListener("DOMContentLoaded", function () {
     var kids = [TC.el("b", { text: "Snapshot from " + data.generated_at.replace("T", " ").slice(0, 16) + " UTC, " + duration(old) + " old." }),
       document.createTextNode(" The site reads the repositories again about every " + data.refresh_hours + " hours" +
         (old > 1.5 * due ? "; this one is overdue, so the last rebuild may have failed" : "") + "." +
-        (data.failed.length ? " Not refreshed in this snapshot: " + data.failed.join(", ") + "." : ""))];
+        (data.failed.length ? " Not read this time: " + data.failed.map(function (r) {
+          var at = data.collected && data.collected[r];
+          return short(r) + (at ? " (its rows are from " + at.replace("T", " ").slice(0, 16) + " UTC)" : " (no rows)");
+        }).join(", ") + "." : ""))];
     if (live && live.error) kids.push(document.createTextNode(" GitHub could not be asked what has changed since (" + live.error + ")."));
     else if (live) {
       var n = Object.keys(live.changed).length;
       kids.push(document.createTextNode(" Since then, in the infrastructure repositories: " + (n ? n + " of these pull requests changed (marked below)" : "none of these pull requests changed") +
-        (live.opened.length ? ", and " + live.opened.length + " opened" : "") + (live.more ? "; GitHub listed only the latest 100 changes" : "") + "."));
-      if (live.opened.length) kids.push(TC.el("ul", { class: "opened" }, live.opened.map(function (o) { return TC.el("li", null, [link(o.id, o.url), document.createTextNode(" " + o.title + " (" + o.author + ")")]); })));
+        (live.opened.length ? ", and " + live.opened.length + " opened or reopened" : "") + (live.more ? "; GitHub listed only the latest 100 changes" : "") + "."));
+      if (live.opened.length) kids.push(TC.el("ul", { class: "opened" }, live.opened.map(function (o) { return TC.el("li", null, [link(o.id, o.url), document.createTextNode(" " + o.title + " (" + o.author + (o.reopened ? ", reopened" : "") + ")")]); })));
     }
     var list = TC.el("p", { class: "small" }, [document.createTextNode("Current on GitHub: ")]);
     links.forEach(function (l, i) { if (i) list.append(document.createTextNode(" · ")); list.append(l); });
@@ -80,7 +83,9 @@ document.addEventListener("DOMContentLoaded", function () {
         res.items.forEach(function (it) {
           var full = it.repository_url.split("/repos/")[1], id = (full.indexOf(data.owner + "/") === 0 ? full.slice(data.owner.length + 1) : full) + "#" + it.number;
           if (known[id]) out.changed[id] = it.state === "open" ? "updated" : it.pull_request && it.pull_request.merged_at ? "merged" : "closed";
-          else if (it.state === "open" && it.created_at > data.generated_at) out.opened.push({ id: id, url: it.html_url, title: it.title, author: it.user.login });
+          // Open and not on the page: opened since the snapshot, or reopened (every pull request of
+          // these repositories is listed, so there is no other way to be missing).
+          else if (it.state === "open") out.opened.push({ id: id, url: it.html_url, title: it.title, author: it.user.login, reopened: it.created_at <= data.generated_at });
         });
         live = out;
       }).catch(function (e) { live = { error: e.message || String(e) }; });
@@ -102,7 +107,7 @@ document.addEventListener("DOMContentLoaded", function () {
     if (s.show === "approved") return t.who === "review" && t.reason === "approved, not merged";
     if (s.show === "ready") return pr.ready;
     if (s.show === "conflict") return pr.conflict;
-    if (s.show === "failing") return pr.ci.state === "failing";
+    if (s.show === "failing") return pr.ci.state === "failing" || pr.ci.state === "incomplete";
     if (s.show === "code_only") return !!t.code_only;
     if (s.show === "nodraft") return !pr.draft;
     return true;
@@ -121,6 +126,7 @@ document.addEventListener("DOMContentLoaded", function () {
     if (pr.draft) pill("", "draft");
     if (pr.conflict) pill("critical", "conflict");
     if (pr.ci.state === "failing") pill("critical", "checks", "Failing: " + pr.ci.failing.join(", "));
+    if (pr.ci.state === "incomplete") pill("warning", "checks incomplete", "Cancelled or stale: " + pr.ci.incomplete.join(", "));
     if (pr.ci.state === "running") pill("", "checks running");
     if (pr.turn.changes_requested_by.length) pill("warning", "changes requested", "By " + pr.turn.changes_requested_by.join(", "));
     if (pr.turn.stale_approval.length) pill("warning", "approval stale", "Approved by " + pr.turn.stale_approval.join(", ") + " before the last push");
@@ -209,6 +215,7 @@ document.addEventListener("DOMContentLoaded", function () {
         if (pr.draft) tags.push("draft");
         if (pr.conflict) tags.push("conflict");
         if (pr.ci.state === "failing") tags.push("failing: " + pr.ci.failing.join(", "));
+        if (pr.ci.state === "incomplete") tags.push("cancelled or stale: " + pr.ci.incomplete.join(", "));
         lines.push("- [" + pr.id + "](" + pr.url + ")" + (tags.length ? " [" + tags.join("; ") + "]" : "") + " " + pr.title +
           (pr.note ? ". " + pr.note : "") + " — waits on " + waitsOn(pr) + " (" + pr.turn.reason + ", " + age(pr.turn.since) + ")");
       });

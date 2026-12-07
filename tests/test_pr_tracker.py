@@ -84,7 +84,7 @@ class WhoseTurn(unittest.TestCase):
     def test_a_check_listed_as_flaky_does_not_fail_the_pull_request(self):
         cfg = dict(CFG, flaky_checks=["lint"])
         p = pr(commits=checks(("lint", "FAILURE")))
-        self.assertEqual(tracker.checks(p, cfg), {"state": "green", "failing": [], "flaky": ["lint"]})
+        self.assertEqual(tracker.checks(p, cfg), {"state": "green", "failing": [], "incomplete": [], "flaky": ["lint"]})
         self.assertEqual(tracker.whose_turn(p, cfg)["who"], "review")
 
     def test_bots_and_automated_notices_are_not_reviewers(self):
@@ -97,7 +97,45 @@ class WhoseTurn(unittest.TestCase):
 
     def test_a_review_posted_from_the_authors_account_asks_the_author(self):
         t = self.turn(comments={"nodes": [comment("alice", "2026-12-03T00:00:00Z", "Reviewed `abc`. I found one issue to address.")]})
-        self.assertEqual((t["who"], t["reason"]), ("author", "comment by alice (AI review)"))
+        self.assertEqual((t["who"], t["reason"], t["event"]["by"]), ("author", "comment by alice (AI review)", "alice"))
+
+    def test_an_answered_ai_review_goes_back_to_the_account_that_ran_it(self):
+        p = tracker.summarize("TauCetiWorker", pr(comments={"nodes": [comment("alice", "2026-12-01T12:00:00Z", "Reviewed `abc`. One issue remains.")]}), CFG)
+        p["group"] = None
+        p["action"] = tracker.action(p)
+        self.assertEqual((p["turn"]["who"], p["turn"]["on"], p["action"]["do"]), ("reviewer", ["alice"], "re_review"))
+        q = tracker.queues([p])
+        self.assertEqual(([i["number"] for i in q["alice"]["waiting_on_you"]], q["alice"]["yours_waiting_on_others"]), ([7], []))
+
+    def test_another_reviewers_approval_does_not_hide_an_unanswered_request(self):
+        t = self.turn(comments={"nodes": [comment("bob", "2026-12-03T00:00:00Z", "Please fix this bug.")]},
+                      reviews={"nodes": [review("carol", "2026-12-03T01:00:00Z", "APPROVED")]})
+        self.assertEqual((t["who"], t["reason"], t["approved_by"]), ("author", "comment by bob", ["carol"]))
+        t = self.turn(reviewDecision="CHANGES_REQUESTED", reviews={"nodes": [
+            review("bob", "2026-12-03T00:00:00Z", "CHANGES_REQUESTED", body="One finding."), review("carol", "2026-12-03T01:00:00Z", "APPROVED")]})
+        self.assertEqual((t["who"], t["reason"]), ("author", "changes requested by bob"))
+
+    def test_only_success_skipped_and_neutral_pass(self):
+        for verdict in ("CANCELLED", "STALE"):
+            p = pr(commits=checks(("test", verdict)), reviews={"nodes": [review("bob", "2026-12-03T00:00:00Z", "APPROVED")]})
+            s = tracker.summarize("TauCetiWorker", p, CFG)
+            self.assertEqual((s["ci"]["state"], s["ready"], s["turn"]["reason"]), ("incomplete", False, "check cancelled or stale: test"), verdict)
+        p = pr(commits=checks(("test", "ACTION_REQUIRED")))
+        self.assertEqual(tracker.checks(p, CFG)["state"], "failing")
+        p = pr(commits=checks(("a", "SKIPPED"), ("b", "NEUTRAL"), ("c", "SUCCESS")))
+        self.assertEqual(tracker.checks(p, CFG)["state"], "green")
+
+    def test_an_inline_only_review_keeps_its_reviewer_when_the_author_replies(self):
+        thread = {"isResolved": False, "isOutdated": False,
+                  "opening": {"nodes": [dict(comment("bob", "2026-12-03T00:00:00Z", "This loses the lock."), url="t1")]},
+                  "comments": {"nodes": [dict(comment("alice", "2026-12-03T01:00:00Z", "Fixed in abc."), url="t2")]}}
+        t = self.turn(reviews={"nodes": [review("bob", "2026-12-03T00:00:05Z", "COMMENTED", body=""), review("alice", "2026-12-03T01:00:00Z", "COMMENTED", body="")]},
+                      reviewThreads={"nodes": [thread]})
+        self.assertEqual((t["who"], t["on"]), ("reviewer", ["bob"]))
+        # and before the author answers, it is the author's
+        thread["comments"] = thread["opening"]
+        t = self.turn(reviews={"nodes": [review("bob", "2026-12-03T00:00:05Z", "COMMENTED", body="")]}, reviewThreads={"nodes": [thread]})
+        self.assertEqual((t["who"], t["on"]), ("author", ["alice"]))
 
 
 class Classify(unittest.TestCase):
@@ -165,6 +203,82 @@ class Queues(unittest.TestCase):
         self.assertEqual([i["number"] for i in q["alice"]["waiting_on_you"]], [1])
         self.assertEqual([(i["number"], i["waits_on"]) for i in q["alice"]["yours_waiting_on_others"]], [(2, ["bob"]), (3, ["first review"])])
         self.assertEqual([i["number"] for i in q["bob"]["waiting_on_you"]], [2])
+
+
+class Build(unittest.TestCase):
+    """build() against a stand-in for GitHub: `repos` maps a repository to its pull-request nodes."""
+
+    def run_build(self, repos, cache, cfg, fail=()):
+        def graphql(query, owner=None, name=None, after=None):
+            if name in fail:
+                raise RuntimeError("no answer")
+            nodes = repos[name]
+            if "files(first" in query and "p" in query and "pullRequest(number" in query and "reviewThreads" not in query:
+                return {"repository": {f"p{n['number']}": {"files": {"totalCount": len(n["_files"]), "nodes": [{"path": f} for f in n["_files"]]}} for n in nodes}}
+            if "pullRequest(number" in query:
+                return {"repository": {f"p{n['number']}": n for n in nodes if f"p{n['number']}:" in query}}
+            want_open = "states: OPEN" in query
+            return {"repository": {"pullRequests": {"pageInfo": {"hasNextPage": False, "endCursor": None},
+                                                    "nodes": [n for n in nodes if (n["state"] == "OPEN") == want_open]}}}
+        real = tracker.graphql
+        tracker.graphql = graphql
+        try:
+            return tracker.build(cfg, {}, cache)
+        finally:
+            tracker.graphql = real
+
+    def node(self, number, files=(), **over):
+        over.setdefault("baseRefName", "main")
+        return pr(number=number, url=f"https://github.com/o/r/pull/{number}", _files=list(files), **over)
+
+    CFG_ONE = dict(CFG, owner="o", repos=[{"name": "Plain"}])
+    CFG_MIXED = dict(CFG, owner="o", repos=[{"name": "Mixed", "outside": ["Lib/"]}])
+    SOON = "2999-01-01T00:00:00Z"   # after any cutoff
+
+    def test_two_pull_requests_from_one_head_are_classified_apart(self):
+        a = self.node(1, ["Lib/A.lean"])
+        b = self.node(2, ["scripts/tool.py"], baseRefName="feature")
+        out = self.run_build({"Mixed": [a, b]}, {}, self.CFG_MIXED)
+        self.assertEqual([p["number"] for p in out["prs"]], [2])
+        self.assertNotEqual(tracker.comparison(a), tracker.comparison(b))
+        self.assertNotEqual(tracker.comparison(a), tracker.comparison(dict(a, baseRefName="other")), "a retargeted pull request is asked about again")
+
+    def test_a_cold_run_finds_what_merged_in_a_mixed_repository(self):
+        merged = self.node(5, [".github/workflows/ci.yml"], state="MERGED", mergedAt=self.SOON, closedAt=self.SOON, updatedAt=self.SOON)
+        library = self.node(6, ["Lib/B.lean"], state="MERGED", mergedAt=self.SOON, closedAt=self.SOON, updatedAt=self.SOON)
+        out = self.run_build({"Mixed": [merged, library]}, {}, self.CFG_MIXED)
+        self.assertEqual([(r["number"], r["outcome"]) for r in out["resolved"]], [(5, "merged")])
+
+    def test_a_warm_run_keeps_what_an_earlier_run_found_closed(self):
+        merged = self.node(5, [".github/workflows/ci.yml"], state="MERGED", mergedAt=self.SOON, closedAt=self.SOON, updatedAt=self.SOON)
+        cache = {}
+        self.run_build({"Mixed": [merged]}, cache, self.CFG_MIXED)
+        # the next run lists only what was updated since the last one: GitHub no longer returns #5
+        out = self.run_build({"Mixed": []}, cache, self.CFG_MIXED)
+        self.assertEqual([r["number"] for r in out["resolved"]], [5])
+
+    def test_a_reopened_pull_request_leaves_the_closed_list(self):
+        cache = {"resolved": [{"id": "Plain#3", "repo": "Plain", "number": 3, "at": self.SOON, "outcome": "closed", "title": "t", "url": "u", "author": "alice"}]}
+        out = self.run_build({"Plain": [self.node(3)]}, cache, self.CFG_ONE)
+        self.assertEqual(([p["id"] for p in out["prs"]], out["resolved"]), (["Plain#3"], []))
+
+    def test_a_failed_read_is_said_in_every_file(self):
+        import tempfile
+        cache = {}
+        first = self.run_build({"Plain": [self.node(3)]}, cache, self.CFG_ONE)
+        read_at = first["collected"]["Plain"]
+        later = self.run_build({"Plain": []}, cache, self.CFG_ONE, fail=["Plain"])
+        later["generated_at"] = "2999-06-01T00:00:00Z"
+        self.assertEqual((later["failed"], [p["id"] for p in later["prs"]], later["collected"]["Plain"]), (["Plain"], ["Plain#3"], read_at))
+        with tempfile.TemporaryDirectory() as d:
+            tracker.write_queues(Path(d), later, "https://example.org/")
+            q = json.loads((Path(d) / "infra/alice.json").read_text())
+            self.assertEqual((q["complete"], q["failed"]), (False, [{"repo": "Plain", "last_read": read_at}]))
+            self.assertIn("**Incomplete.**", (Path(d) / "infra/alice.md").read_text())
+            self.assertIn(read_at, (Path(d) / "infra/unreviewed.md").read_text())
+            self.assertFalse(json.loads((Path(d) / "infra/index.json").read_text())["complete"])
+        cold = self.run_build({"Plain": []}, {}, self.CFG_ONE, fail=["Plain"])
+        self.assertEqual(tracker.completeness(cold)["failed"], [{"repo": "Plain", "last_read": None}])
 
 
 class Resolution(unittest.TestCase):

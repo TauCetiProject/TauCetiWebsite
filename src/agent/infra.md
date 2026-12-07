@@ -16,18 +16,24 @@ All of these are static files, rebuilt about every three hours. `LOGIN` is a Git
 | `https://taucetiproject.org/data/infra/index.json` | The logins that have a file. |
 | `https://taucetiproject.org/data/infra-prs.json` | Everything: every open pull request with its checks, reviews and `turn`, and what was merged or closed in the last days. |
 
-A login with nothing waiting on it and no open pull request has no file: a 404 means an empty list.
+Every file starts with `generated_at`, `complete` and `failed`. `failed` lists the repositories that could not
+be read this time, each with `last_read`: its entries in the file are that old, or absent if `last_read` is
+null. When `complete` is false, work may be missing from a list, and an empty list does not mean there is none.
+
+A login with nothing waiting on it and no open pull request has no file. A 404 for `LOGIN.json` therefore
+means an empty list only if `index.json` has `"complete": true`; read `index.json` first if you get one.
 
 ## What each entry says
 
 Every entry has `id` (`TauCetiWorker#673`), `url`, `title`, `author`, `since` (when it started waiting),
-`checks` (`green`, `failing`, `running`, `none`), `conflict`, and an `action`:
+`checks` (`green`, `failing`, `incomplete` for a check that was cancelled or went stale, `running`, `none`),
+`conflict`, and an `action`:
 
 | `action.do` | Meaning | Who acts |
 |---|---|---|
 | `first_review` | Nobody has reviewed it; it is not a draft, has no conflict and no failing check. | any reviewer |
 | `merge` | Approved, mergeable, checks green. | a maintainer |
-| `re_review` | You asked for something and the author has pushed or replied since. `action.links.compare` shows what changed since the commit you reviewed; `action.links.event` is what you asked. | that reviewer |
+| `re_review` | You asked for something (or an AI review posted from your account did) and the author has pushed or replied since. `action.links.compare` shows what changed since the commit you reviewed; `action.links.event` is what you asked. | that reviewer |
 | `re_approve` | You approved an earlier commit and the author pushed after. `action.links.compare` shows what changed. | that reviewer |
 | `answer` | Someone commented or reviewed after your last push and reply. `action.links.event` is where. | the author |
 | `fix_conflict`, `fix_checks`, `finish_draft` | The author's to do before anyone else can act. | the author |

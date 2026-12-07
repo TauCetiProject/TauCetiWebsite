@@ -122,6 +122,10 @@
       return ids;
     }
 
+    // Opened since shortly before the page was: a new star flashes. Its time is GitHub's, so the page's start is put
+    // on GitHub's clock (skew is 0 without a snapshot address).
+    const opened = item => Date.parse(item.created_at) > started + skew - OVERLAP;
+
     function pull(item, fresh) {
       return { number: item.number, title: item.title || '', url: item.html_url, user: item.user && item.user.login || '',
                created: Date.parse(item.created_at) || 0, roadmaps: roadmapsOf(item), fresh: !!fresh };
@@ -288,7 +292,7 @@
           pagedOpen.delete(number);
         });
         openNow.forEach((item, number) => {
-          if (!open.has(number)) open.set(number, pull(item, !first && Date.parse(item.created_at) > started - OVERLAP));
+          if (!open.has(number)) open.set(number, pull(item, !first && opened(item)));
           else open.set(number, { ...pull(item, open.get(number).fresh) });
         });
         first = false;
@@ -381,7 +385,7 @@
         if ((closedAt.get(number) || 0) >= snapshot.generated || (open.has(number) && newer(number))) return;
         const item = fromSnapshot(p);
         leaving.delete(number);           // reopened while it was fading
-        if (!open.has(number)) open.set(number, pull(item, !quiet && Date.parse(item.created_at) > started - OVERLAP));
+        if (!open.has(number)) open.set(number, pull(item, !quiet && opened(item)));
         else open.set(number, pull(item, open.get(number).fresh));
       });
       confirmed = whole ? Math.max(confirmed, snapshot.generated - skew) : snapshot.generated - skew;   // the browser's clock
@@ -441,7 +445,7 @@
         if (item.state === 'open') {
           closedAt.delete(number);
           leaving.delete(number);
-          if (!open.has(number)) open.set(number, pull(item, !quiet && Date.parse(item.created_at) > started - OVERLAP));
+          if (!open.has(number)) open.set(number, pull(item, !quiet && opened(item)));
           else open.set(number, pull(item, open.get(number).fresh));
           return;
         }

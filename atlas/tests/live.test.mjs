@@ -90,7 +90,9 @@ function page(source, {github, snapshot = '', snapshotAt = () => T0, snapshotSta
       if (github.refuse) return json({message: 'rate limited'}, 403, {'x-ratelimit-reset': String(Math.ceil(clock.now / 1000) + 30)});
       const q = u.searchParams.get('q'), page = Number(u.searchParams.get('page')), per = Number(u.searchParams.get('per_page'));
       if (github.blank && q.includes('updated:')) return json({total_count: 0, incomplete_results: true, items: []});   // timed out, nothing found
-      let list = [...github.prs.values()].filter(pr => pr.created <= clock.now - skew)   // GitHub's clock.map(pr => ({...pr, ...github.lag.get(pr.number)}));
+      let list = [...github.prs.values()]
+        .filter(pr => pr.created <= clock.now - skew)   // by GitHub's clock
+        .map(pr => ({...pr, ...github.lag.get(pr.number)}));
       let partial = false;
       if (q.includes('is:open')) list = list.filter(pr => pr.state === 'open').sort((a, b) => a.created - b.created);
       else {
@@ -835,6 +837,23 @@ test('a browser ninety minutes fast shows the snapshot\'s time on its own clock'
   await p.advance(0);
   assert.equal(p.last().status.updated, iso(T0 - 60e3).replace('Z', '.000Z'));
   assert.equal(p.last().status.limited, false);
+});
+
+test('a pull request opened while the page is open flashes, and an old one reopened does not, whatever the browser\'s clock', async () => {
+  for (const ahead of [90, -90]) {
+    const S = T0 - ahead * 60e3;
+    const github = new GitHub(300, S);
+    github.open(450, S - 60 * 60e3);             // opened an hour before the page, closed before the snapshot
+    github.close(450, S - 30 * 60e3);
+    const p = page(SOURCE, {github, snapshot: SNAPSHOT, snapshotAt: server => server - 60e3, skew: ahead * 60e3, dateHeader: true});
+    p.live.start();
+    await p.advance(0);
+    github.later.push({at: T0 + 30e3, fn: () => { github.open(400, S + 30e3); github.reopen(450, S + 30e3); }});
+    await p.advance(90e3);
+    const shown = p.changes.find(c => c.items.some(i => i.number === 400)).items;
+    assert.equal(shown.find(i => i.number === 400).fresh, true, `${ahead}: new`);
+    assert.equal(shown.find(i => i.number === 450).fresh, false, `${ahead}: reopened, not new`);
+  }
 });
 
 test('a list kept by an older page (without what the snapshot was) is held as before', async () => {

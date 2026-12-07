@@ -436,6 +436,11 @@ class Run:
             raise Differs([f'a probe of the page gives different answers: base {clip(a)} / head {clip(b)}'] + self.details())
         return a
 
+    def do(self, js, arg=None):
+        """Runs js on both pages for what it does. What it returns is not compared: the map's methods return the map,
+        whose private fields a change is free to add to."""
+        self.both(lambda side: side.page.evaluate('async ([js, arg]) => { await (0, eval)(js)(arg); }', [js, arg]))
+
     def settle(self, extra=0):
         def settle(side):
             if extra: side.page.wait_for_timeout(extra)
@@ -516,10 +521,10 @@ class Run:
         return link
 
     def zoom_to(self, id_, tag):
-        self.ev("id => TauExplorer.graph.zoomTo(id, false)", id_); self.snap(f'{tag}: camera to {id_}', 400)
+        self.do("id => TauExplorer.graph.zoomTo(id, false)", id_); self.snap(f'{tag}: camera to {id_}', 400)
 
     def focus(self, id_, name):
-        self.ev(FOCUS_ID, id_); self.snap(name)
+        self.do(FOCUS_ID, id_); self.snap(name)
 
     def key(self, key, name, wait=250):
         self.page.keyboard.press(key); self.snap(name, wait)
@@ -576,9 +581,9 @@ def seq_names(r):
     need(picks, 'no roadmap in the area whose mark takes the pointer')
     r.onto_link(picks[0], 'inside the area', click=True)
     r.off()
-    r.ev("() => TauExplorer.graph.fitAll(false)"); r.snap('camera back to the overview', 400)
+    r.do("() => TauExplorer.graph.fitAll(false)"); r.snap('camera back to the overview', 400)
     click_name(r, 'field', 'the camera goes to the field', 600)
-    r.ev("() => TauExplorer.graph.fitAll(false)"); r.snap('camera back to the overview', 400)
+    r.do("() => TauExplorer.graph.fitAll(false)"); r.snap('camera back to the overview', 400)
     click_name(r, 'galaxy', 'the area is selected', 1800)
     r.key('Escape', 'Escape clears the selection', 1500)
     r.off()
@@ -603,15 +608,15 @@ def seq_focus(r):
     r.focus(picks[0]['id'], f'focus() on roadmap {picks[0]["id"]}')
     for i in range(3): r.key('Tab', f'Tab {i + 1}')
     r.key('Shift+Tab', 'Shift+Tab')
-    r.ev(BLUR); r.snap('blur')
+    r.do(BLUR); r.snap('blur')
     r.move(picks[0]['x'], picks[0]['y']); r.snap(f'hover {picks[0]["id"]}')
-    r.ev("id => { const h = [...document.querySelectorAll('#graph path.tau-link-hit')].find(h => h.getAttribute('data-source') === id || h.getAttribute('data-target') === id); if (h) h.focus(); }", picks[0]['id'])
+    r.do("id => { const h = [...document.querySelectorAll('#graph path.tau-link-hit')].find(h => h.getAttribute('data-source') === id || h.getAttribute('data-target') === id); if (h) h.focus(); }", picks[0]['id'])
     r.snap('focus() on its first link')
     r.key('Enter', 'Enter on the link (its card)')
     r.key('Tab', 'Tab from the link')
     # The pointer onto another roadmap while one has the focus.
     if len(picks) > 1: r.move(picks[1]['x'], picks[1]['y']); r.snap(f'pointer onto {picks[1]["id"]} while another has the focus')
-    r.ev(BLUR); r.snap('blur')
+    r.do(BLUR); r.snap('blur')
     r.off()
 
 
@@ -623,7 +628,7 @@ def seq_selected(r):
     o = picks[0]
     r.move(o['x'], o['y']); r.page.mouse.click(o['x'], o['y']); r.snap(f'click roadmap {o["id"]} (selected, panel open)', 1800, export=True)
     r.off('pointer off, the selection stays')
-    r.ev("() => TauExplorer.graph.fitAll(false)"); r.snap('camera to the overview, selection kept', 500)
+    r.do("() => TauExplorer.graph.fitAll(false)"); r.snap('camera to the overview, selection kept', 500)
     others = r.ev(PICK, ['constellation', 2, True])
     for p in others: r.move(p['x'], p['y']); r.snap(f'hover {p["id"]} while {o["id"]} is selected')
     r.off()
@@ -633,7 +638,7 @@ def seq_selected(r):
     need(others, 'no roadmap whose mark takes the pointer at the overview')
     r.focus(others[-1]['id'], 'focus() on another roadmap while selected')
     r.key('Tab', 'Tab while selected')
-    r.ev(BLUR); r.snap('blur')
+    r.do(BLUR); r.snap('blur')
     r.key('Escape', 'Escape clears the selection', 1500)
     r.off()
 
@@ -711,12 +716,12 @@ def seq_coarse_focus_selected(r):
     r.focus(o['id'], f'focus() on the selected roadmap {o["id"]}')
     for i in range(3): r.key('Tab', f'Tab {i + 1} while selected')
     r.key('Shift+Tab', 'Shift+Tab while selected')
-    r.ev(BLUR); r.snap('blur while selected')
+    r.do(BLUR); r.snap('blur while selected')
     r.focus(o['id'], 'focus() on the selected roadmap again')
     r.key('Tab', 'Tab while selected, again')
     r.key('Enter', 'Enter on the focused roadmap (selects it)', 1800)
     r.key('Tab', 'Tab while the new one is selected')
-    r.ev(BLUR); r.snap('blur')
+    r.do(BLUR); r.snap('blur')
 
 
 def seq_disk_active_items(r):
@@ -734,7 +739,7 @@ def seq_disk_active_items(r):
     r.move(t['x'], t['y']); r.snap(f'hover header item {t["id"]}')
     r.page.mouse.click(t['x'], t['y']); r.snap(f'click {t["id"]} (selected)', 1500)
     r.off('pointer off')
-    r.ev("() => { const g = TauExplorer.graph; g.travel(g.diskTransform(), false); }")
+    r.do("() => { const g = TauExplorer.graph; g.travel(g.diskTransform(), false); }")
     r.snap('camera back out to the framed disk (header items not drawn, but for the selected one)', 600)
     marks = r.ev(DISK_PICK, [3, 1])
     for m in marks[:2]:
@@ -743,7 +748,7 @@ def seq_disk_active_items(r):
     need(marks, 'no Mathlib landmark in reach on the framed disk')
     r.focus(marks[0]['id'], f'focus() on landmark {marks[0]["id"]}')
     r.key('Tab', 'Tab to the next disk item')
-    r.ev(BLUR); r.snap('blur')
+    r.do(BLUR); r.snap('blur')
     sun = r.ev(SUN)
     need(sun, 'no sun')
     r.move(*sun); r.snap('hover the sun'); r.off()
@@ -768,11 +773,11 @@ def seq_same_frame(r):
     # pointer entering and leaving it is dispatched from the page's script, since a real pointer move cannot be put in
     # the same frame as a script's call for certain.
     pointer = "(area, type) => document.querySelector('#graph g.tau-label[data-label-for=\"' + CSS.escape(area) + '\"]').dispatchEvent(new MouseEvent(type))"
-    r.ev("([stage, area]) => { const pointer = " + pointer + "; TauExplorer.progress.setStage(stage, 'complete'); pointer(area, 'mouseenter'); }", [sa, n1])
+    r.do("([stage, area]) => { const pointer = " + pointer + "; TauExplorer.progress.setStage(stage, 'complete'); pointer(area, 'mouseenter'); }", [sa, n1])
     r.snap(f'same frame: progress of {sa} set, then the pointer enters the name of {n1}', 700)
-    r.ev("([stage, a, b]) => { const pointer = " + pointer + "; pointer(a, 'mouseleave'); pointer(b, 'mouseenter'); TauExplorer.progress.setStage(stage, 'in_progress'); }", [sb, n1, n2])
+    r.do("([stage, a, b]) => { const pointer = " + pointer + "; pointer(a, 'mouseleave'); pointer(b, 'mouseenter'); TauExplorer.progress.setStage(stage, 'in_progress'); }", [sb, n1, n2])
     r.snap(f'same frame: the pointer from the name of {n1} to that of {n2}, then progress of {sb} set', 700)
-    r.ev("([s1, s2, area]) => { const pointer = " + pointer + "; TauExplorer.progress.resetStage(s1); pointer(area, 'mouseleave'); TauExplorer.progress.resetStage(s2); }", [sa, sb, n2])
+    r.do("([s1, s2, area]) => { const pointer = " + pointer + "; TauExplorer.progress.resetStage(s1); pointer(area, 'mouseleave'); TauExplorer.progress.resetStage(s2); }", [sa, sb, n2])
     r.snap('same frame: both reset around the pointer leaving the name', 700)
     r.off()
 

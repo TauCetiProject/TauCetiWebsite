@@ -20,12 +20,17 @@ name: Atlas checks
 #    A pull request meant to change what the Atlas shows, or how its DOM is built, says so with the text
 #    [atlas-visible-change] in its description: the check still runs and uploads its report (artifact
 #    atlas-equivalence-report), but pages that differ do not fail it, and the comparison does not stop at the first
-#    sequence that differs. It then runs with --past-structure: a step at which only the chart's DOM (and the export's
-#    text) differs does not end its sequence, and the behaviour (debugState(), tab order, pointer hits, the disk as
-#    drawn, what the export draws) is still compared at every step after it. The step's notice says which it was: only
-#    the structure differed (exit status 5), or behaviour differed too (exit status 1; a warning, which still does not
-#    fail the check, since the marker says the change is intended). A check that could not run (exit status 3) still
-#    fails. The marker counts only on a line of its own, outside an HTML comment. The description is read from GitHub when the comparison starts, not from the event: after editing it,
+#    sequence that differs. It then runs with --past-structure. Structure is the chart's DOM as written (elements and
+#    attributes), the exported file's text, and which of an object's elements takes the pointer; behaviour is
+#    everything else the check records: state, debugState(), tab order, the object the pointer reaches on a 48 px
+#    grid, the chart as drawn (each mark that shows in the chart, from computed style and geometry: its box on screen,
+#    colours, opacities, stroke, text and font; the canvas's pixels when it is shown), what the exported file draws,
+#    page errors, and what the sequences read to choose their input. A step at which only the
+#    structure differs does not end its sequence, and behaviour is still compared at every step after it. The step's
+#    notice says which it was: only the structure differed (exit status 5), or behaviour differed (exit status 1; a
+#    warning, which still does not fail the check, since the marker says the change is intended). A check that could
+#    not run (exit status 3) fails, with an error notice. The marker counts only on a line of its own, outside an HTML
+#    comment. The description is read from GitHub when the comparison starts, not from the event: after editing it,
 #    re-run the check. When no commit reached main in the day, the nightly run has nothing to compare and says so.
 #
 # 2. The Atlas's own browser suites, on the head's build, as atlas/.github/workflows/atlas-check.yml ran them in the
@@ -236,8 +241,9 @@ jobs:
             said="the description says [atlas-visible-change], so this does not fail the check. See the atlas-equivalence-report artifact."
             case "$status" in
               0) echo "::notice::The Atlas is the same as the base at every step, in structure and behaviour." ;;
-              5) echo "::notice::Only the structure of the chart's DOM differs from the base; its behaviour is the same at every step compared ($said)" ;;
-              1) echo "::warning::The Atlas's BEHAVIOUR differs from the base (the log's FAIL lines say where), not only its DOM's structure; $said" ;;
+              5) echo "::notice::Only the structure differs from the base (the chart's DOM as written, the export's text, which element of an object takes the pointer); behaviour (state, debugState(), tab order, the object the pointer reaches, the chart as drawn, what the export draws) is the same at every step compared. $said" ;;
+              1) echo "::warning::BEHAVIOUR differs from the base (state, debugState(), tab order, the object the pointer reaches, the chart as drawn or what the export draws; the log's FAIL lines say which and where), not only the structure. $said" ;;
+              *) echo "::error::The comparison could not run as it should (exit status $status; the log's ERROR line says why), so it says nothing of the change; this fails the check." ;;
             esac
             [ "$status" -eq 0 ] || [ "$status" -eq 1 ] || [ "$status" -eq 5 ] || exit "$status"
             exit 0

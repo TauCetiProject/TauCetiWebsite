@@ -19,25 +19,32 @@ every step it records, on both pages:
             its attributes sorted by name and its text; the canvas's pixels are not compared;
   - tabs:   the chart's focusable elements in tab order;
   - hits:   what the pointer reaches (document.elementFromPoint) on a 48 px grid over the chart;
-  - disk:   the Mathlib disk as the browser renders it (DISK_LOOK), null while it is closed: each item's star (place on
-            screen, computed widths and opacities) and its ring as seen (box on screen, opacity, colour, width; null
-            where none is seen), in paint order. It does not depend on how the DOM is built: a ring that is not there
-            and one there at opacity 0 are both null;
   - export: graph.exportSVG(), on the steps marked so.
 The head's record must equal the base's at every step. Each page hashes its record (SHA-256) and only the digests
 are compared; where they differ, the texts are fetched from both pages and the first difference is printed with the
 step, what differs and where. The sequence stops there (what follows would follow from it).
 
 --past-structure is for a change meant to alter how the chart's DOM is built while it draws and behaves the same
-(elements that were there unseen no longer made, a path written differently): there a sequence would stop at its
-first step and say nothing of the rest. With it, a step at which only the structure differs (dom, and the export's
-text) is counted as "structure differs" and the sequence goes on; everything else (state, debugState(), tab order,
-pointer hits, the disk as drawn, the probes a sequence reads to choose its next input, page errors, and on the steps
-marked so the export reduced to what it draws: EXPORT_DRAWN) is still compared at every step, and the first
-difference there is "behaviour differs" and ends the sequence as without the option. Each sequence's line and its
-report entry then give the steps equal, the steps where only the structure differs (with the first such difference),
-and the first difference in behaviour, if any. The texts of a difference are then those the digests were made from,
-kept in the page (fetching them again could read a page that has moved on: exportSVG() reads every element's style).
+(elements that were there unseen no longer made, attributes left stale on what is not shown, a path written
+differently): there a sequence would stop at its first step and say nothing of the rest. With it, two more records
+are taken at every step:
+  - drawn:  the chart as drawn (DRAWN), read from computed style and geometry rather than attributes: every mark that
+            draws inside the chart's box, in paint order, with its object, box on screen, colours, opacities, stroke
+            width and dashes, clip, mask and filter, and for text its text and font; what defs hold; the canvas's
+            pixels when it is shown. Marks that draw nothing (display none, opacity 0, no fill or stroke that shows)
+            or lie wholly outside the chart are left out;
+  - reach:  the pointer hit grid with each point's element replaced by the object it belongs to, where it has one:
+            what the pointer reaches, whichever of the object's marks takes it;
+  - exportDrawn: on the steps marked so, the export reduced to what it draws (EXPORT_DRAWN).
+and the records split in two. Structure: dom, the export's text, and the hit grid's elements (hits). Behaviour:
+everything else, that is state, debugState(), tab order, reach, drawn, exportDrawn, page errors, and the probes a
+sequence reads to choose its next input. A step at which only the structure differs is counted as "structure differs" and the sequence goes on;
+the first difference in behaviour is "behaviour differs" and ends the sequence as without the option. "Drawn" stops at
+a mark's box: a path that takes another course inside the same box, or a change below a tenth of a pixel, is not
+seen by it (the pointer hits, at their 48 px grid, see some of the first). Each sequence's line and its report entry
+give the steps equal, the steps where only the structure differs (with the first such difference), and the first
+difference in behaviour, if any. The texts of a difference are then those the digests were made from, kept in the
+page (fetching them again could read a page that has moved on: exportSVG() reads every element's style).
 Exit status: 0 when every step of every sequence run is equal; 1 when any differs (with --past-structure: in
 behaviour), or the head's page throws errors the base's does not (or the base's throws errors the head's does not);
 5, with --past-structure only, when no behaviour differs but the structure does at some step; 2 on bad arguments (a site folder missing or
@@ -106,48 +113,80 @@ TABS = """() => { const all = [...TauExplorer.graph.container.querySelectorAll('
   const order = all.map((e, i) => [e, i]).sort((a, b) => ((a[0].tabIndex || 1e9) - (b[0].tabIndex || 1e9)) || a[1] - b[1]);
   return order.map(([e]) => e.localName + '.' + (e.getAttribute('class') || '') + '[' + (e.getAttribute('data-node-id') || e.getAttribute('aria-label') || '') + '] tabindex=' + e.tabIndex); }"""
 
-# What the pointer reaches on a grid over the chart: the element's tag and class, and the object it belongs to.
+# What the pointer reaches on a grid over the chart: [point, the element's tag and class, the object it belongs to or
+# null] (FIELDS writes them as the record's text: hits, and with --past-structure reach).
 HITS = """(step) => { const box = TauExplorer.graph.container.getBoundingClientRect(), out = [];
   for (let y = box.top + step / 2; y < box.bottom; y += step) for (let x = box.left + step / 2; x < box.right; x += step) {
     const e = document.elementFromPoint(x, y), owner = e && e.closest('[data-node-id]');
-    out.push(Math.round(x) + ',' + Math.round(y) + ' ' + (e ? e.localName + '.' + (e.getAttribute('class') || '') : '-') + (owner ? ' ' + owner.getAttribute('data-node-id') : '')); }
+    out.push([Math.round(x) + ',' + Math.round(y), e ? e.localName + '.' + (e.getAttribute('class') || '') : '-', owner ? owner.getAttribute('data-node-id') : null]); }
   return out; }"""
 
-# The Mathlib disk as drawn, read from what the browser renders rather than from how the DOM is built, so that it
-# stays the same across a change of structure that draws the same: null while the disk is closed; else the disk's
-# effective opacity and, for each item in paint order (which item lies on top), its id, its star's place on screen
-# (its core's box, relative to the chart), the computed opacity of the item and the stroke width and opacity of its
-# core, glow and halo, and its ring as rendered: its box on screen, opacity, colour and width, or null when no ring is
-# seen (none there, or there at opacity 0, display none, no stroke). Positions in hundredths of a pixel.
-DISK_LOOK = """() => { const g = TauExplorer.graph, layer = g.diskGroup && g.diskGroup.node(), box = g.container.getBoundingClientRect();
-  if (!layer || !layer.isConnected) return null;
-  const r2 = v => Math.round(v * 100) / 100, seen = cs => cs.display !== 'none' && cs.visibility !== 'hidden';
-  let opacity = 1; for (let e = layer; e && e !== g.container; e = e.parentNode) { const cs = getComputedStyle(e); if (!seen(cs)) { opacity = 0; break; } opacity *= +cs.opacity; }
-  const items = [];
-  if (opacity > 0) layer.querySelectorAll('g.tau-disk-item').forEach(item => {
-    const cs = getComputedStyle(item), paths = {}; for (const c of item.children) paths[c.getAttribute('class')] = c;
-    const star = name => { const p = paths[name]; if (!p) return null; const s = getComputedStyle(p); return seen(s) ? [s.strokeWidth, s.strokeOpacity] : null; };
-    const at = paths['tau-disk-core'] ? paths['tau-disk-core'].getBoundingClientRect() : null;
-    let ring = item.querySelector(':scope > circle.tau-disk-ring');
-    if (ring) { const s = getComputedStyle(ring), b = ring.getBoundingClientRect();
-      ring = seen(s) && +s.opacity > 0 && +s.strokeOpacity > 0 && s.stroke !== 'none' && !/rgba\\(.*,\\s*0\\)$/.test(s.stroke) && parseFloat(s.strokeWidth) > 0
-        ? [r2(b.left - box.left), r2(b.top - box.top), r2(b.width), r2(b.height), s.opacity, s.stroke, s.strokeWidth] : null; }
-    items.push([item.getAttribute('data-node-id'), at && r2(at.left - box.left), at && r2(at.top - box.top), seen(cs) ? cs.opacity : 'unseen',
-      star('tau-disk-core'), star('tau-disk-glow'), star('tau-disk-halo'), ring]); });
-  return { opacity: r2(opacity), items }; }"""
+# The chart as drawn (--past-structure): what the browser renders, read from computed style and geometry, not from
+# attributes, so that it stays the same across a change of structure that draws the same, and changes with anything
+# seen. Every element of the chart (the map's SVG, the names-and-card SVG) in document order, which is paint order
+# where marks overlap, that draws something inside the chart's box: not display none (itself or an ancestor), not
+# visibility hidden (computed, so a visible child of a hidden group counts), its effective opacity (the product of
+# its own and its ancestors' opacity) above 0, and a shape or text with a fill or a stroke that shows (computed: from
+# CSS, classes, presentation attributes or inherited alike) and a geometry (computed d, r, width and height: a path
+# with no d draws nothing) whose box, widened by 24 px and its stroke width, meets the chart's. For each: its tag, the object it belongs to (data-node-id, data-label-for, else ''), its box on screen
+# relative to the chart (getBoundingClientRect, which leaves out the stroke; positions in tenths of a pixel), computed
+# fill, fill-opacity, stroke, stroke-opacity, stroke-width, stroke-dasharray, stroke-linecap, the effective opacity,
+# what it is clipped, masked or filtered by (url references, when not none), and for text its text, font size,
+# family, weight and style. The contents of defs, clipPath, mask, marker, pattern, symbol and gradients draw only
+# through what refers to them: they are taken as their markup (in defs). A shape's form within its box (a path's
+# course) is not recorded, only its box. HTML elements in the chart (none on today's pages) are taken by their box,
+# colour, background, font size and own text. The canvas (the live stars, drawn by script): the digest of its pixels
+# (toDataURL, which makes no context), with its size.
+DRAWN = """() => { const g = TauExplorer.graph, root = g.container, box = root.getBoundingClientRect(), r1 = v => Math.round(v * 10) / 10;
+  const none = v => !v || v === 'none' || v === 'transparent' || /rgba\\(.*,\\s*0\\)$/.test(v);
+  const shapes = new Set(['path', 'circle', 'ellipse', 'line', 'rect', 'polygon', 'polyline', 'text', 'tspan', 'textPath', 'image', 'use']);
+  const indirect = new Set(['defs', 'clipPath', 'mask', 'marker', 'pattern', 'symbol', 'linearGradient', 'radialGradient', 'filter', 'style', 'title', 'desc', 'metadata', 'script']);
+  const items = [], defs = [], canvases = [];
+  const owner = e => { const o = e.closest('[data-node-id], [data-label-for]'); return o ? o.getAttribute('data-node-id') || o.getAttribute('data-label-for') : ''; };
+  const meets = (b, m) => b.right + m >= box.left && b.left - m <= box.right && b.bottom + m >= box.top && b.top - m <= box.bottom;
+  const at = b => [r1(b.left - box.left), r1(b.top - box.top), r1(b.width), r1(b.height)];
+  const walk = (e, opacity) => {
+    if (indirect.has(e.localName)) { if (['defs', 'clipPath', 'mask', 'marker', 'pattern', 'symbol', 'linearGradient', 'radialGradient', 'filter'].includes(e.localName)) defs.push(e.outerHTML); return; }
+    const cs = getComputedStyle(e); if (cs.display === 'none') return;
+    const o = opacity * +cs.opacity; if (o <= 0) return;
+    if (e.localName === 'canvas') { canvases.push([e.width, e.height, cs.visibility, r1(o), e.toDataURL()]); return; }
+    if (e.namespaceURI === 'http://www.w3.org/1999/xhtml') {
+      const own = [...e.childNodes].filter(n => n.nodeType === 3).map(n => n.nodeValue.trim()).join(' ');
+      if (cs.visibility !== 'hidden' && (own || !none(cs.backgroundColor) || parseFloat(cs.borderTopWidth) > 0)) { const b = e.getBoundingClientRect();
+        if (b.width && b.height && meets(b, 0)) items.push(['html:' + e.localName, owner(e), ...at(b), cs.color, cs.backgroundColor, cs.borderTopWidth + ' ' + cs.borderTopColor, cs.fontSize, cs.fontWeight, r1(o), own]); }
+    } else if (shapes.has(e.localName) && cs.visibility !== 'hidden') {
+      const fill = !none(cs.fill) && +cs.fillOpacity > 0, sw = parseFloat(cs.strokeWidth) || 0, stroke = !none(cs.stroke) && +cs.strokeOpacity > 0 && sw > 0;
+      // A shape without geometry (a path with no d, a circle of radius 0, a rect with no width or height) draws nothing.
+      const empty = e.localName === 'path' ? !cs.d || cs.d === 'none' : e.localName === 'circle' ? !(parseFloat(cs.r) > 0)
+        : e.localName === 'ellipse' ? !(parseFloat(cs.rx) > 0 || parseFloat(cs.ry) > 0) : e.localName === 'rect' ? !(parseFloat(cs.width) > 0 && parseFloat(cs.height) > 0) : false;
+      if (!empty && (fill || stroke || e.localName === 'image' || e.localName === 'use')) { const b = e.getBoundingClientRect();
+        if (meets(b, 24 + sw)) { const text = ['text', 'tspan', 'textPath'].includes(e.localName);
+          const refs = [cs.clipPath, cs.mask, cs.filter, cs.markerStart, cs.markerMid, cs.markerEnd].filter(v => v && v !== 'none').join(' ');
+          items.push([e.localName, owner(e), ...at(b), fill ? cs.fill : 'none', cs.fillOpacity, stroke ? cs.stroke : 'none', cs.strokeOpacity, cs.strokeWidth, cs.strokeDasharray, cs.strokeLinecap, r1(o * 1000) / 1000, refs,
+            text ? [e.localName === 'text' ? e.textContent : [...e.childNodes].filter(n => n.nodeType === 3).map(n => n.nodeValue).join(''), cs.fontSize, cs.fontFamily, cs.fontWeight, cs.fontStyle] : null]); } }
+    }
+    for (const c of e.children) walk(c, o); };
+  walk(root, 1);
+  return { items, defs, canvases }; }"""
 
-# An exported SVG reduced to what it draws, for --past-structure: elements that draw nothing in the file are taken out
-# (with their subtree, those at opacity 0, display none or visibility hidden; shapes and text with neither a fill nor
-# a stroke that shows), so that marks that were there unseen and are now not there leave the file the same.
+# An exported SVG reduced to what it draws, for --past-structure, so that marks that were there unseen and are now not
+# there leave the file the same. exportSVG() writes every element's computed presentation (fill, stroke, their
+# opacities, stroke width, opacity, visibility, display, ...) into its style attribute, so the style attribute is what
+# the file shows. Taken out: an element at display none or opacity 0 (with its subtree, which draws nothing either), a
+# shape or text at visibility hidden, with neither a fill nor a stroke that shows, or without geometry (a path with no
+# d, a circle of radius 0), not its subtree (a visible tspan in a hidden text still draws). The contents of defs, clipPath, mask, marker, pattern, symbol and gradients are kept
+# as they are: they draw through what refers to them.
 EXPORT_DRAWN = """(svg) => { if (svg == null) return null; const doc = new DOMParser().parseFromString(svg, 'image/svg+xml');
   const style = e => { const out = {}; (e.getAttribute('style') || '').split(';').forEach(p => { const i = p.indexOf(':'); if (i > 0) out[p.slice(0, i).trim()] = p.slice(i + 1).replace('!important', '').trim(); }); return out; };
   const none = v => !v || v === 'none' || v === 'transparent' || /rgba\\(.*,\\s*0\\)$/.test(v);
-  const shapes = new Set(['path', 'circle', 'ellipse', 'line', 'rect', 'polygon', 'polyline', 'text']);
+  const shapes = new Set(['path', 'circle', 'ellipse', 'line', 'rect', 'polygon', 'polyline', 'text', 'tspan']);
+  const indirect = new Set(['defs', 'clipPath', 'mask', 'marker', 'pattern', 'symbol', 'linearGradient', 'radialGradient', 'filter']);
   const drop = [];
-  const walk = e => { const s = style(e);
-    if (s.display === 'none' || s.visibility === 'hidden' || s.opacity !== undefined && +s.opacity === 0) { drop.push(e); return; }
-    if (shapes.has(e.localName)) { const fill = !none(s.fill) && s['fill-opacity'] !== '0', stroke = !none(s.stroke) && s['stroke-opacity'] !== '0' && parseFloat(s['stroke-width']) !== 0;
-      if (!fill && !stroke) { drop.push(e); return; } }
+  const walk = e => { if (indirect.has(e.localName)) return; const s = style(e);
+    if (s.display === 'none' || s.opacity !== undefined && +s.opacity === 0) { drop.push(e); return; }
+    if (shapes.has(e.localName) && ![...e.children].length) { const fill = !none(s.fill) && +s['fill-opacity'] !== 0, stroke = !none(s.stroke) && +s['stroke-opacity'] !== 0 && parseFloat(s['stroke-width']) !== 0;
+      const empty = e.localName === 'path' ? !(e.getAttribute('d') || '').trim() : e.localName === 'circle' ? !(parseFloat(e.getAttribute('r')) > 0) : false;
+      if (s.visibility === 'hidden' || empty || !fill && !stroke) { drop.push(e); return; } }
     for (const c of [...e.children]) walk(c); };
   walk(doc.documentElement); drop.forEach(e => e.remove());
   return new XMLSerializer().serializeToString(doc); }"""
@@ -182,16 +221,18 @@ DISK_PICK = """([n, tier]) => { const g = TauExplorer.graph, r = g.svg.node().ge
   out.sort((a, b) => a.d - b.d || (a.id < b.id ? -1 : 1));
   return out.slice(0, n); }"""
 
-# A Mathlib disk item's star on screen, whether the pointer there reaches it or not: [x, y], or null where it is not
-# drawn.
+# A Mathlib disk item's star on screen, whether the pointer there reaches it or not: [x, y] in hundredths of a pixel
+# (both pages must give the same), or null where it is not drawn.
 DISK_POINT = """(id) => { const el = document.querySelector('#graph g.tau-disk-item[data-node-id="' + CSS.escape(id) + '"]'), hit = el && el.querySelector('.tau-disk-hit'), d = hit && hit.__data__;
-  if (!d) return null; const p = new DOMPoint(d.x, d.y).matrixTransform(hit.getScreenCTM()); return [p.x, p.y]; }"""
+  if (!d) return null; const p = new DOMPoint(d.x, d.y).matrixTransform(hit.getScreenCTM()); return [Math.round(p.x * 100) / 100, Math.round(p.y * 100) / 100]; }"""
 
 # A point of the chart, in the band of its width from fraction f0 to f1, where the pointer reaches no object, name or
-# card (the bare map or the disk's ground), top to bottom: [x, y], or null.
+# card (the bare map or the disk's ground), top to bottom: [x, y] in hundredths of a pixel, or null. It asks only
+# what the pointer reaches (elementFromPoint), which is behaviour: marks that draw nothing and take no pointer (the
+# disk's rings, for one) are passed through whether they are there or not.
 BARE = """([f0, f1]) => { const r = TauExplorer.graph.svg.node().getBoundingClientRect();
   for (let i = 0; i <= 8; i++) for (let j = 1; j < 16; j++) { const x = r.left + r.width * (f0 + (f1 - f0) * i / 8), y = r.top + r.height * j / 16, e = document.elementFromPoint(x, y);
-    if (e && TauExplorer.graph.svg.node().contains(e) && !e.closest('[data-node-id], .tau-label, [tabindex]')) return [x, y]; }
+    if (e && TauExplorer.graph.svg.node().contains(e) && !e.closest('[data-node-id], .tau-label, [tabindex]')) return [Math.round(x * 100) / 100, Math.round(y * 100) / 100]; }
   return null; }"""
 
 # An object's screen point, if the pointer there reaches the object itself.
@@ -312,6 +353,33 @@ def both_at(x, y, n=300, around=120):
             f'\n        head: {y[max(0, i - around):i + around]!r}')
 
 
+DRAWN_COLUMNS = ['tag', 'object', 'x', 'y', 'width', 'height', 'fill', 'fill-opacity', 'stroke', 'stroke-opacity', 'stroke-width',
+                 'stroke-dasharray', 'stroke-linecap', 'opacity', 'clip, mask, filter, markers', 'text']
+
+
+def drawn_diff(a, b):
+    """Where two records of the chart as drawn (DRAWN) first differ: the mark, which of its values, and both."""
+    if not a or not b:
+        return [f'chart as drawn: base {clip(a)} / head {clip(b)}']
+    out = []
+    ia, ib = a['items'], b['items']
+    i = next((i for i, (x, y) in enumerate(zip(ia, ib)) if x != y), None)
+    if i is not None:
+        x, y = ia[i], ib[i]
+        cols = [DRAWN_COLUMNS[j] if j < len(DRAWN_COLUMNS) else str(j) for j, (p, q) in enumerate(zip(x, y)) if p != q] if len(x) == len(y) else ['the mark']
+        out.append(f'chart as drawn, mark {i + 1} of {len(ia)}/{len(ib)} ({x[0]} of {x[1] or "no object"} / {y[0]} of {y[1] or "no object"}), '
+                   f'{", ".join(cols)} differ: base {clip(x)} / head {clip(y)}')
+    elif len(ia) != len(ib):
+        k = min(len(ia), len(ib))
+        out.append(f'chart as drawn: {len(ia)}/{len(ib)} marks; the first beyond the shorter: base {clip(ia[k] if k < len(ia) else "(end)")} / head {clip(ib[k] if k < len(ib) else "(end)")}')
+    if a['defs'] != b['defs']:
+        out.append('chart as drawn, the contents of defs (clip paths, gradients, ...), ' + both_at('\n'.join(a['defs']), '\n'.join(b['defs']), n=0))
+    if a['canvases'] != b['canvases']:
+        out.append('chart as drawn, the canvas: ' + '; '.join(f'base {x[:4]} / head {y[:4]}' + (', pixels differ' if x[4] != y[4] else '') for x, y in zip(a['canvases'], b['canvases']))
+                   + (f' ({len(a["canvases"])}/{len(b["canvases"])} canvases)' if len(a['canvases']) != len(b['canvases']) else ''))
+    return out or ['chart as drawn: (same values, different text)']
+
+
 def compare(a, b):
     """What differs between two records of the same step, most telling first: [text]."""
     out = []
@@ -333,13 +401,11 @@ def compare(a, b):
     if a['hits'] != b['hits']:
         diffs = [(x, y) for x, y in zip(a['hits'], b['hits']) if x != y]
         out.append(f'pointer hit grid: {len(diffs) or "length"} points differ; first: base {clip(diffs[0][0]) if diffs else len(a["hits"])} / head {clip(diffs[0][1]) if diffs else len(b["hits"])}')
-    if a.get('disk') != b.get('disk'):
-        p, x, y = json_diff(a.get('disk'), b.get('disk')) or ('', '(same values, different text)', '')
-        m = re.match(r'\.items\[(\d+)\](?:\[(\d)\])?', p)
-        if m and a['disk'] and int(m[1]) < len(a['disk']['items']):
-            column = ['id', 'x', 'y', 'opacity', 'core', 'glow', 'halo', 'ring'][int(m[2])] if m[2] else 'item'
-            p += f' (item {a["disk"]["items"][int(m[1])][0]}, its {column})'
-        out.append(f'disk as drawn{p}: {both_at(x, y)}')
+    if a.get('reach') != b.get('reach'):
+        diffs = [(x, y) for x, y in zip(a['reach'], b['reach']) if x != y]
+        out.append(f'what the pointer reaches: {len(diffs) or "length"} points differ; first: base {clip(diffs[0][0]) if diffs else len(a["reach"])} / head {clip(diffs[0][1]) if diffs else len(b["reach"])}')
+    if a.get('drawn') != b.get('drawn'):
+        out += drawn_diff(a['drawn'], b['drawn'])
     if a.get('exportDrawn') != b.get('exportDrawn'):
         out.append('exportSVG() reduced to what it draws, ' + both_at(a['exportDrawn'] or '', b['exportDrawn'] or '', n=0))
     if a['export'] != b['export']:
@@ -351,8 +417,11 @@ def compare(a, b):
 
 # With --past-structure, the records that describe how the chart's DOM is built rather than what it draws or does: a
 # step at which only these differ does not end the sequence. The exported file's text is one (the marks it holds that
-# draw nothing are structure); what it draws (exportDrawn) is behaviour, with every other record.
-STRUCTURE = ('dom', 'export')
+# draw nothing are structure); what it draws (exportDrawn) is behaviour. So is the pointer hit grid's element (which
+# of an object's marks takes the pointer, a clear hit path or a halo drawn at stroke-opacity 0); the object it reaches
+# (reach: the grid with each point's element replaced by its object, where it has one) is behaviour, with every other
+# record.
+STRUCTURE = ('dom', 'export', 'hits')
 
 
 class Differs(Exception):
@@ -397,15 +466,17 @@ IDLE = """async () => { const frame = () => new Promise(r => requestAnimationFra
 #   The export is made last: exportSVG() reads every element's computed style, after which what is read from the page
 #   may no longer show what the steps left in it. exportDrawn (--past-structure only) is the export reduced to what it
 #   draws (EXPORT_DRAWN), made from the same export.
-FIELDS = """async ([grid, withExport, only]) => { const g = TauExplorer.graph; let svg;
+FIELDS = """async ([grid, withExport, only]) => { const g = TauExplorer.graph; let svg, hit;
   const exported = () => svg === undefined ? (svg = withExport ? g.exportSVG() : null) : svg;
+  const points = () => hit || (hit = (""" + HITS + """)(grid));
   const all = { state: () => (""" + STATE + """)(), debug: () => JSON.stringify(g.debugState()), dom: () => (""" + DOM + """)(),
-    tabs: () => (""" + TABS + """)(), hits: () => (""" + HITS + """)(grid), disk: () => (""" + DISK_LOOK + """)(), export: exported,
+    tabs: () => (""" + TABS + """)(), hits: () => points().map(([at, element, owner]) => at + ' ' + element + (owner !== null ? ' ' + owner : '')),
+    reach: () => points().map(([at, element, owner]) => at + ' ' + (owner !== null ? owner : element)), drawn: () => (""" + DRAWN + """)(), export: exported,
     exportDrawn: () => (""" + EXPORT_DRAWN + """)(exported()) };
   const out = {}; for (const k of only) out[k] = all[k](); return out; }"""
 # With --past-structure (keep), the texts the digests were made from are kept in the page (window.__eqFields), and the
 # details of a difference are read from them (KEPT), not made again later.
-DIGESTS = """async ([grid, withExport, keep]) => { const keys = ['debug', 'dom', 'tabs', 'hits', 'disk', 'export'].concat(keep ? ['exportDrawn'] : []);
+DIGESTS = """async ([grid, withExport, keep]) => { const keys = ['debug', 'dom', 'tabs', 'hits'].concat(keep ? ['reach', 'drawn'] : [], ['export'], keep ? ['exportDrawn'] : []);
   const fields = await (""" + FIELDS + """)([grid, withExport, ['state'].concat(keys)]);
   const hex = async v => { const t = typeof v === 'string' ? v : JSON.stringify(v); const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t));
     return [...new Uint8Array(d)].map(b => b.toString(16).padStart(2, '0')).join(''); };
@@ -556,7 +627,7 @@ class Run:
             fields = [k for k in fields if not only or k in only]
             if not fields: return []
             x, y = self.both(lambda side: side.page.evaluate(KEPT if self.past else FIELDS, fields if self.past else [HIT_GRID, export, fields]))
-            empty = {k: None for k in ('state', 'debug', 'dom', 'tabs', 'hits', 'disk', 'exportDrawn', 'export')}
+            empty = {k: None for k in ('state', 'debug', 'dom', 'tabs', 'hits', 'reach', 'drawn', 'exportDrawn', 'export')}
             if not self.past:
                 return compare({**empty, **x}, {**empty, **y})
             # The differences in behaviour first, then those in structure, said as such.
@@ -887,21 +958,22 @@ def disk_camera(r, selected):
     at = r.ev(DISK_POINT, selected)
     need(at, f'the selected item {selected} is not drawn on the framed disk')
     box = r.ev("() => { const b = TauExplorer.graph.svg.node().getBoundingClientRect(); return [b.left, b.top, b.width, b.height]; }")
-    # From the side of the chart the item is not on, towards and past that side, so that it leaves the view.
-    left = at[0] > box[0] + box[2] / 2
-    start = r.ev(BARE, [.82, .97] if left else [.03, .18])
-    need(start, 'no bare point to drag the map from')
-    dx = -(at[0] - box[0] + 60) if left else box[0] + box[2] - at[0] + 60
-    need(box[0] + 4 < start[0] + dx < box[0] + box[2] - 4, f'the drag that takes {selected} out of the view leaves the chart')
+    # Towards the edge the item is nearer, until it is 60 px past it: at most half the chart's width and 60 px. The drag
+    # starts in the third of the chart away from that edge, and the drag back in the third on the other side, so both
+    # stay in the chart whatever the item's place (on a chart at least 430 px wide).
+    right = at[0] > box[0] + box[2] / 2
+    dx = round(box[0] + box[2] - at[0] + 60 if right else -(at[0] - box[0] + 60), 2)
 
-    def drag(x, y, dx, name):
+    def drag(dx, name):
+        start = r.ev(BARE, [.03, .35] if dx > 0 else [.65, .97])
+        need(start, 'no bare point to drag the map from')
+        x, y = start
+        need(box[0] + 2 < x + dx < box[0] + box[2] - 2, f'the drag ({dx:.0f} px from {x:.0f}) leaves the chart')
         r.page.mouse.move(x, y); r.settle(); r.page.mouse.down()
         for i in range(1, 11): r.page.mouse.move(x + dx * i / 10, y); r.settle()
         r.page.mouse.up(); r.snap(name, 400)
-    drag(start[0], start[1], dx, f'pan by dragging until {selected} (selected) leaves the view')
-    back = r.ev(BARE, [.03, .97])
-    need(back, 'no bare point to drag the map from')
-    drag(back[0], back[1], -dx, f'pan back: {selected} in view again, still selected')
+    drag(dx, f'pan by dragging until {selected} (selected) leaves the view')
+    drag(-dx, f'pan back: {selected} in view again, still selected')
     at = r.ev(DISK_POINT, selected)
     need(at, f'{selected} is not drawn after the pan back')
     r.move(*at)
@@ -1016,8 +1088,8 @@ def main():
     ap.add_argument('--only', help='comma-separated sequence names')
     ap.add_argument('--report', type=Path, help='write the outcome of every sequence as JSON')
     ap.add_argument('--fail-fast', action='store_true', help='stop at the first sequence that differs')
-    ap.add_argument('--past-structure', action='store_true', help='a step whose only difference is in the chart\'s DOM (or the export\'s text) '
-                    'does not end its sequence; behaviour is still compared at every step (exit status 5 when only the structure differs)')
+    ap.add_argument('--past-structure', action='store_true', help='a step whose only difference is in the chart\'s DOM as written (or the export\'s text) '
+                    'does not end its sequence; behaviour, with the chart as drawn, is still compared at every step (exit status 5 when only the structure differs)')
     ap.add_argument('--list', action='store_true', help='list the sequences and exit')
     ap.add_argument('--verbose', action='store_true', help='print every step as it is recorded')
     args = ap.parse_args()

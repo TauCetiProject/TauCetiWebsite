@@ -4,7 +4,8 @@ with whose turn each one is.
 
 A pull request is infrastructure if its repository is all infrastructure (the worker, the tools, the
 review engine, ...) or, in TauCeti and TauCetiRoadmap, if it changes a file outside the library or
-the roadmaps. tracker/config.json lists the repositories (one outside the organization names its
+the roadmaps (a new roadmap's own line in the README's list and the issue forms' dropdowns does not
+count: `index_entries`). tracker/config.json lists the repositories (one outside the organization names its
 "owner" and is shown as owner/name) and the accounts that are bots;
 tracker/annotations.json gives a pull request its topic group, a one-line note and its place in the
 group, which nothing here can work out.
@@ -22,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import hashlib
 import json
 import re
 import subprocess
@@ -100,6 +102,33 @@ def outside(paths: list[str], prefixes: list[str]) -> bool:
     return any(not any(p.startswith(prefix) for prefix in prefixes) for p in paths)
 
 
+def index_only(patches: dict[str, str | None], rules: dict[str, str]) -> bool:
+    """Is a change to these files (path -> its diff) nothing but entries in the lists of roadmaps?
+    A new roadmap adds its line to the README's list and to the issue forms' dropdowns; `rules` gives,
+    for each such file, the form every added or removed line must have. A file with no rule, a diff
+    GitHub did not send, or any other changed line makes the answer no."""
+    if not patches:
+        return False
+    for path, patch in patches.items():
+        if path not in rules or patch is None:
+            return False
+        rule = re.compile(rules[path])
+        changed = [l[1:] for l in patch.splitlines() if l[:1] in "+-" and not l.startswith(("+++", "---"))]
+        if not changed or not all(rule.fullmatch(l) for l in changed):
+            return False
+    return True
+
+
+def patches_outside(owner: str, repo: dict, number: int) -> dict[str, str | None]:
+    """The diffs of the files a pull request changes outside the repository's trees."""
+    p = subprocess.run(["gh", "api", "--paginate", f"repos/{owner}/{repo['name']}/pulls/{number}/files?per_page=100",
+                        "--jq", ".[] | [.filename, .patch] | @json"], capture_output=True, text=True)
+    if p.returncode:
+        raise RuntimeError(f"could not read the files of {repo['name']}#{number}: {p.stderr.strip()[:200]}")
+    rows = [json.loads(line) for line in p.stdout.splitlines() if line.strip()]
+    return {name: patch for name, patch in rows if outside([name], repo["outside"])}
+
+
 def classify(owner: str, repo: dict, known: dict[str, bool]) -> list[int]:
     """The open infrastructure pull requests of a mixed repository. `known` maps a head commit to its
     answer and is updated in place; only heads it lacks are read."""
@@ -115,7 +144,12 @@ def classify(owner: str, repo: dict, known: dict[str, bool]) -> list[int]:
             files = (data.get(f"p{n['number']}") or {}).get("files") or {"totalCount": 0, "nodes": []}
             paths = [f["path"] for f in files["nodes"]]
             # Past the first hundred files the rest are unread; such a pull request is library work.
-            known[n["headRefOid"]] = outside(paths, repo["outside"])
+            infra = outside(paths, repo["outside"])
+            rules = repo.get("index_entries") or {}
+            if infra and rules and all(p in rules for p in paths if outside([p], repo["outside"])):
+                # Only the lists of roadmaps are touched: read the diff to see whether it is just an entry.
+                infra = not index_only(patches_outside(owner, repo, n["number"]), rules)
+            known[n["headRefOid"]] = infra
     live = {n["headRefOid"] for n in heads}
     for oid in [o for o in known if o not in live]:
         del known[oid]
@@ -335,7 +369,11 @@ def build(cfg: dict, notes: dict, cache: dict) -> dict:
         name, owner = repo_key(repo, cfg), repo.get("owner", cfg["owner"])
         try:
             if "outside" in repo:
-                numbers = classify(owner, repo, heads.setdefault(name, {}))
+                # The answers are kept per head commit and per rule: a changed rule asks again.
+                rule = name + ":" + hashlib.sha256(json.dumps(repo, sort_keys=True).encode()).hexdigest()[:12]
+                for stale in [k for k in heads if k.split(":")[0] == name and k != rule]:
+                    del heads[stale]
+                numbers = classify(owner, repo, heads.setdefault(rule, {}))
                 gone = [int(i.split("#")[1]) for i in was_open if i.split("#")[0] == name and int(i.split("#")[1]) not in numbers]
                 wanted = numbers + gone
                 nodes = []

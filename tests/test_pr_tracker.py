@@ -106,6 +106,24 @@ class Classify(unittest.TestCase):
         self.assertFalse(tracker.outside(["TauCeti/A.lean", "TauCeti/B.lean"], ["TauCeti/"]))
         self.assertFalse(tracker.outside([], ["TauCeti/"]))
 
+    def test_a_new_roadmaps_own_index_entries_are_not_infrastructure(self):
+        rules = next(r for r in CFG["repos"] if r["name"] == "TauCetiRoadmap")["index_entries"]
+        readme = "@@ -32,6 +32,7 @@ intro\n - [Global quadratic forms](TauCetiRoadmap/GlobalQuadraticForms/README.md)\n+- [Gorenstein homological algebra](TauCetiRoadmap/GorensteinHomologicalAlgebra/README.md)\n - [Heegaard Floer](TauCetiRoadmap/HeegaardFloer/README.md)"
+        form = "@@ -35,6 +35,7 @@ body:\n         - GlobalQuadraticForms\n+        - GorensteinHomologicalAlgebra\n         - HeegaardFloer"
+        self.assertTrue(tracker.index_only({"README.md": readme}, rules))
+        self.assertTrue(tracker.index_only({"README.md": readme, ".github/ISSUE_TEMPLATE/1-intention.yml": form, ".github/ISSUE_TEMPLATE/2-roadmap-issue.yml": form}, rules))
+
+    def test_any_other_change_to_those_files_is_infrastructure(self):
+        rules = next(r for r in CFG["repos"] if r["name"] == "TauCetiRoadmap")["index_entries"]
+        prose = "@@ -80,3 +80,4 @@\n ## Building\n+Fetch Tau Ceti's cache first: `lake cache get`.\n lake build"
+        entry = "@@ -1 +1,2 @@\n+- [A](TauCetiRoadmap/A/README.md)"
+        self.assertFalse(tracker.index_only({"README.md": prose}, rules))
+        self.assertFalse(tracker.index_only({"README.md": entry + "\n+and a sentence"}, rules))
+        self.assertFalse(tracker.index_only({"README.md": entry, "CONTRIBUTING.md": prose}, rules))
+        self.assertFalse(tracker.index_only({"README.md": None}, rules), "a diff GitHub did not send is not judged")
+        self.assertFalse(tracker.index_only({".github/ISSUE_TEMPLATE/1-intention.yml": "@@ -1 +1,2 @@\n+  description: claim it when it opens"}, rules))
+        self.assertFalse(tracker.index_only({}, rules))
+
     def test_stacks_and_references_are_read_from_the_description(self):
         deps, refs = tracker.references("Stacked on #169, which is stacked on #163. The worker side is TauCetiProject/TauCetiWorker#679; "
                                         "see https://github.com/TauCetiProject/TauCetiProgress/pull/57.", "TauCetiFleet")

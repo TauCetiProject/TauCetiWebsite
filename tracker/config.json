@@ -14,9 +14,13 @@
         "Completed/"
       ],
       "skip_titles": [
-        "^progress: ",
-        "^(roadmap\\b|Roadmap:|Add \\w+ roadmap|feat: add the \\w+ roadmap)"
-      ]
+        "^progress: "
+      ],
+      "index_entries": {
+        "README.md": "^- \\[[^\\]]+\\]\\(TauCetiRoadmap/[\\w./-]+/README\\.md\\)$",
+        ".github/ISSUE_TEMPLATE/1-intention.yml": "^\\s+- \\w+$",
+        ".github/ISSUE_TEMPLATE/2-roadmap-issue.yml": "^\\s+- \\w+$"
+      }
     },
     {
       "name": "TauCetiWorker"

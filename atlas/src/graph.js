@@ -296,7 +296,7 @@
       this.zoom = d3.zoom().scaleExtent([.015, 900]).clickDistance(6)
         .wheelDelta(() => -d3.event.deltaY * (d3.event.deltaMode === 1 ? .05 : d3.event.deltaMode ? 1 : .002) * (d3.event.ctrlKey ? 1.6 : 3.2))
         .filter(() => !this.busy && !d3.event.button && (!d3.event.ctrlKey || d3.event.type === 'wheel'))
-        .on('zoom', () => { this.transform = d3.event.transform; this.viewport.attr('transform', this.transform); this.aboveViewport.attr('transform', this.transform); this.scheduleRender(); this.scheduleFocus();
+        .on('zoom', () => { this.transform = d3.event.transform; if (!d3.event.sourceEvent) this.fallbackSpots = null; this.viewport.attr('transform', this.transform); this.aboveViewport.attr('transform', this.transform); this.scheduleRender(); this.scheduleFocus();
           // The stars move with the map in the same frame: a gesture's event comes before the frame's callbacks, and a travel's step is one of them.
           if (d3.event.sourceEvent) this.queueStars(); else this.paintStars(); });
       this.svg.call(this.zoom).on('dblclick.zoom', null);
@@ -395,7 +395,7 @@
     // ----- data -----------------------------------------------------------
     setUniverse(universe, settings) {
       settings = settings || {};
-      this.universe = universe; this.busy = false;
+      this.universe = universe; this.busy = false; this.fallbackSpots = null;
       this.selectedId = universe.byId.has(settings.selectedId) ? settings.selectedId : null;
       this.showReferences = !!settings.showReferences;
       this.edgeIndex = this.indexEdges(universe);
@@ -1153,9 +1153,10 @@
         const [reach, side] = exits.filter(([s]) => s > 0).sort((a, b) => a[0] - b[0])[0] || [];
         if (!(reach > 0) || reach / k > outer) return [];
         // At the edge, then stepping in along the sector a row at a time, so that neighbouring names can stagger.
-        return [0, 1, 2, 3, 4].map(row => reach - row * 2.6 * (font + 3)).filter(at => at > 0 && at / k > inner).map(at => {
+        // Each spot is marked with its edge and row (edge), which name it from frame to frame while it moves with the chart.
+        return [0, 1, 2, 3, 4].map(row => [row, reach - row * 2.6 * (font + 3)]).filter(([, at]) => at > 0 && at / k > inner).map(([row, at]) => {
           const sx = cx + dx * at + (side === 'left' ? 4 : side === 'right' ? -4 : 0), sy = cy + dy * at + (side === 'top' ? font + 4 : side === 'bottom' ? -4 : 0);
-          return { x: (sx - this.transform.x) / k, y: (sy - this.transform.y) / k, above: side !== 'top', anchor: side === 'left' ? 'start' : side === 'right' ? 'end' : 'middle' };
+          return { x: (sx - this.transform.x) / k, y: (sy - this.transform.y) / k, above: side !== 'top', anchor: side === 'left' ? 'start' : side === 'right' ? 'end' : 'middle', edge: side + row };
         });
       };
       // A name is drawn only for an object whose centre is on the chart: a name
@@ -1200,7 +1201,7 @@
         const along = field.labelSpots ? [...edgeSpots((field.a0 + field.a1) / 2, field.r1, field.r0), ...field.labelSpots] : null;
         labels.push({ id: 'field:' + field.id, nodeId: field.id, kind: 'field', x: (along || spots)[0].x, y: (along || spots)[0].y, lines, font: T.small ? 10 : 11,
           anchor: along ? along[0].anchor : 'middle', above: along ? along[0].above : true,
-          priority: 150 + field.count, active: active === field.id, members: new Set(field.galaxyIds), alternatives: (along || spots).slice(1), sector: !!along });
+          priority: 150 + field.count, active: active === field.id, members: new Set(field.galaxyIds), alternatives: (along || spots).slice(1), sector: !!along, edge: along ? along[0].edge : undefined });
       });
       // A sector with no roadmaps yet is named faintly along its middle, with its identifier: Mathlib's disk has
       // material there (the Mathlib-only areas), and roadmaps will come.
@@ -1237,7 +1238,7 @@
           const along = galaxy.labelSpots ? [...edgeSpots((galaxy.a0 + galaxy.a1) / 2, galaxy.r1, galaxy.r0), ...galaxy.labelSpots] : null;
           const first = along ? along[0] : { x: galaxy.x, y: top, above: true, anchor: 'middle' };
           labels.push({ id: 'galaxy:' + galaxy.id, nodeId: galaxy.id, kind: 'galaxy', field, x: first.x, y: first.y, lines, font: T.small ? 10 : 11, anchor: first.anchor, above: first.above,
-            priority: (field ? 150 : 100) + galaxy.count, active: active === galaxy.id, alternatives: along ? along.slice(1) : around, sector: !!along && field });
+            priority: (field ? 150 : 100) + galaxy.count, active: active === galaxy.id, alternatives: along ? along.slice(1) : around, sector: !!along && !!field, edge: along ? along[0].edge : undefined });
         }
         galaxy.constellationIds.forEach(id => {
           const c = universe.byId.get(id);
@@ -1587,6 +1588,8 @@
         const { box, anchor, sx, sy, shift } = at;
         label.shown = true; label.box = box; label.x = spot.screen || shift ? (sx - t.x) / k : spot.x; label.y = spot.screen ? (sy - t.y) / k : spot.y; label.above = !!spot.above; label.anchor = anchor; placed.push(box);
       };
+      // The fallback names of the frames before, while the reader drags the map (below, at the fallback search).
+      const memory = this.fallbackSpots, last = memory && memory.k === k && memory.width === this.width && memory.height === this.height ? memory.spots : null;
       const missed = [];
       labels.forEach(label => {
         // Widths come from measured text where a line has been drawn before;
@@ -1597,9 +1600,12 @@
         // An area heading or a constellation name may step aside rather than
         // vanish: below its object, or to either side, when the place above
         // is taken. Star and planet names keep their single place.
-        const spots = [{ x: label.x, y: label.y, above: label.above }];
+        const spots = [{ x: label.x, y: label.y, above: label.above, edge: label.edge }];
         if (label.alternatives) label.alternatives.forEach(spot => spots.push(spot));
         label.shown = false; label.fallback = false;
+        // A name held during a drag is placed after every other name (below), so that it never takes another's place.
+        const held = last && label.sector && last.get(label.id);
+        if (held) { missed.push({ label, spots, w, h, held }); label.box = { x: label.x * k + t.x - w / 2, y: label.y * k + t.y - h + 3, w, h }; return; }
         if (label.follows) {
           // A follower hangs under the label it follows, flush with its left
           // or right edge, and disappears with it.
@@ -1624,24 +1630,55 @@
       // at the spot in view under the fewest points, the first such in its order, still clear of every other name, of
       // the other sectors, of Mathlib and of the corner controls and the progress card. Its points stay within reach:
       // such a name takes no pointer (below). The names placed above keep their places, since these come after them.
-      // A phone's chart, where every sector meets at Mathlib, takes three such names, the largest sectors' first: more
-      // would crowd it.
-      let room = this.width < 600 || this.height < 400 ? 3 : Infinity;
-      missed.forEach(({ label, spots, w, h }) => {
+      // A chart takes one such name for every 90,000 square pixels, and at least three, the largest sectors' first: a
+      // phone's three, five or six on a laptop's, a dozen on a large screen's, which names every sector there. More crowd
+      // the smaller charts, where every sector meets at Mathlib.
+      let room = Math.max(3, Math.floor(this.width * this.height / 90000));
+      // While the reader drags the map, a name that has lain over points as a fallback is held (this.fallbackSpots: the
+      // key of its spot, and the points under it when it was chosen): it keeps that spot, without a search, as long as the
+      // spot is in view, clear of the other names, of the other sectors and of anything solid but roadmap points, and
+      // under no more than twice its points and four more; it takes the pointer again where the spot has come clear.
+      // Only a held name whose spot is lost is placed afresh. Choosing every frame made these names hop between spots and
+      // blink out (issue #28's review). Held names come after every other name, and before the other fallback names.
+      // Any other move of the camera (a change of scale, a travel, a fit, a resize, a new universe) lets them go, so
+      // that the picture at rest after it is the fresh choice; after a drag it can differ from the fresh choice, on
+      // purpose.
+      const spotKey = (label, spot) => spot.edge !== undefined ? 'edge:' + spot.edge : spot.x + ',' + spot.y + ',' + (spot.anchor || label.anchor) + ',' + !!spot.above;
+      const chosen = new Map(), searching = [];
+      const take = (label, spot, at, points, since) => {
+        show(label, spot, at); label.fallback = points > 0; if (label.fallback) room--;
+        chosen.set(label.id, { key: spotKey(label, spot), points: since === undefined ? points : since });
+      };
+      missed.forEach(entry => {
+        const { label, spots, w, h, held } = entry;
+        if (held) {
+          const spot = spots.find(candidate => spotKey(label, candidate) === held.key);
+          if (spot && (room || !held.points)) {
+            const at = spotBox(label, spot, w, h);
+            if (onScreen(at.box) && !nearName(at.box)) {
+              const points = pointsUnder(at.box, label.ownerId || label.nodeId, label, held.points * 2 + 5);
+              if (points >= 0 && (room || !points) && !onOtherDisc(at.box, label)) { take(label, spot, at, points, held.points); return; }
+            }
+          }
+        }
+        searching.push(entry);
+      });
+      searching.forEach(({ label, spots, w, h, held }) => {
         if (!room) return;
         let best = null, fewest = Infinity;
         // The cheap tests first; the other sectors' wedges only for a spot that would be chosen so far. A spot under no
-        // point would have been taken above, so one point is the least there can be.
+        // point would have been taken by the first pass, so one point is the least there can be, but for a held name.
         for (const spot of spots) {
           const at = spotBox(label, spot, w, h);
           if (!onScreen(at.box) || nearName(at.box)) continue;
           const points = pointsUnder(at.box, label.ownerId || label.nodeId, label, fewest);
           if (points < 0 || onOtherDisc(at.box, label)) continue;
           best = { spot, at }; fewest = points;
-          if (points <= 1) break;
+          if (points <= (held ? 0 : 1)) break;
         }
-        if (best) { show(label, best.spot, best.at); label.fallback = true; room--; }
+        if (best) take(label, best.spot, best.at, fewest);
       });
+      this.fallbackSpots = { k, width: this.width, height: this.height, spots: chosen };
       const shown = labels.filter(label => label.shown);
       const join = this.layers.label.selectAll('g.tau-label').data(shown, d => d.id);
       join.exit().remove();

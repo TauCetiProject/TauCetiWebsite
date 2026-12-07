@@ -38,6 +38,8 @@ jobs:
     # A warm run takes minutes. With no pull-request snapshot in the cache (the first run, or after
     # eviction) the walk fetches every pull request's timeline and waits out the rate limit.
     timeout-minutes: 330
+    env:
+      SIGNERS_APP: ${{ secrets.APP_ID != '' && secrets.APP_PRIVATE_KEY != '' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -63,9 +65,37 @@ jobs:
           git clone --quiet https://github.com/TauCetiProject/TauCeti.git "$RUNNER_TEMP/TauCeti"
           git clone --quiet https://github.com/TauCetiProject/TauCetiRoadmap.git "$RUNNER_TEMP/TauCetiRoadmap"
 
+      # The charts and the pull-request walk. A cold walk waits out the rate limit for hours, so
+      # nothing that expires is made before it.
       - name: Generate the data under /static/
         env:
           GH_TOKEN: ${{ github.token }}
+          STATIC_STAGE: collect
+        run: |
+          scripts/build_static.sh "$RUNNER_TEMP/TauCeti" "$RUNNER_TEMP/TauCetiRoadmap" data/static data/cache \
+            || echo "::warning::some generators failed; their previous files are kept"
+
+      # pipeline-health.json's readiness audit runs TauCeti's merge gate, which counts only the
+      # scoreboards of the signers team, and the workflow token cannot list an organization team.
+      # This token can do nothing else, and only that listing uses it: every other read stays on the
+      # workflow token's own budget. It lasts an hour and the audit lists the team once, at its
+      # start, so it is made here and not before the walk. Without the two secrets the step is skipped.
+      - uses: actions/create-github-app-token@29824e69f54612133e76f7eaac726eef6c875baf # v2.2.1; v1 ignores permission-* inputs
+        if: env.SIGNERS_APP == 'true'
+        id: signers-token
+        continue-on-error: true
+        with:
+          app-id: ${{ secrets.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          owner: TauCetiProject
+          repositories: TauCeti
+          permission-members: read
+
+      - name: Audit merge readiness and generate pipeline health and roadmap progress
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAUCETI_SIGNERS_TOKEN: ${{ steps.signers-token.outputs.token }}
+          STATIC_STAGE: audit
         run: |
           scripts/build_static.sh "$RUNNER_TEMP/TauCeti" "$RUNNER_TEMP/TauCetiRoadmap" data/static data/cache \
             || echo "::warning::some generators failed; their previous files are kept"

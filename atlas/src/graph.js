@@ -404,7 +404,8 @@
         else { container.createSVGPoint = () => map.createSVGPoint(); container.getScreenCTM = () => map.getScreenCTM(); }
         this.zoom.extent([[0, 0], [this.width, this.height]]);
         // Drawn at once: this runs after layout and before the frame is painted, which then shows the stars at the new size.
-        this.paintStars();
+        // Their circles too, where a larger box now reaches (the render that culls with it comes a frame later).
+        this.paintStars(); this.positionLive(true);
         if (this.awaitingFit && box.width > 0 && box.height > 0) { this.awaitingFit = false; this.fitAll(false); return; }
         const aspectBefore = previousWidth / previousHeight, aspectAfter = this.width / this.height;
         if (this.universe && Math.abs(aspectAfter / aspectBefore - 1) > .25 && this.options.onAspectChange) this.options.onAspectChange({ width: previousWidth, height: previousHeight });

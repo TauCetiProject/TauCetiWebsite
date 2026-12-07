@@ -299,6 +299,16 @@
         .on('zoom', () => { this.transform = d3.event.transform; if (!d3.event.sourceEvent) this.fallbackSpots = null; this.viewport.attr('transform', this.transform); this.aboveViewport.attr('transform', this.transform); this.scheduleRender(); this.scheduleFocus();
           // The stars move with the map in the same frame: a gesture's event comes before the frame's callbacks, and a travel's step is one of them.
           if (d3.event.sourceEvent) this.queueStars(); else this.paintStars(); });
+      // A drag holds the names lying over points in their spots (renderLabels); its release lets them go and places the
+      // names afresh, once, so that the picture at rest is the fresh choice whatever way the camera came. A wheel or a
+      // pinch changes the scale, which lets them go already; a click moves nothing.
+      this.zoom.on('start.hold', () => { this.gestureFrom = this.transform; })
+        .on('end.hold', () => {
+          const from = this.gestureFrom, t = this.transform;
+          this.gestureFrom = null;
+          if (!d3.event.sourceEvent || !this.fallbackSpots || !from || from.k !== t.k || (from.x === t.x && from.y === t.y)) return;
+          this.fallbackSpots = null; this.labelsDue = true; this.queueFrame();
+        });
       this.svg.call(this.zoom).on('dblclick.zoom', null);
       // A gesture that starts on a name or the card goes to the zoom behaviour's own listeners on the map's SVG, called
       // for that SVG: its pointer positions, state and transitions, as when the names were drawn in it. The styles the
@@ -1600,7 +1610,7 @@
         // An area heading or a constellation name may step aside rather than
         // vanish: below its object, or to either side, when the place above
         // is taken. Star and planet names keep their single place.
-        const spots = [{ x: label.x, y: label.y, above: label.above, edge: label.edge }];
+        const spots = [{ x: label.x, y: label.y, above: label.above, anchor: label.anchor, edge: label.edge }];
         if (label.alternatives) label.alternatives.forEach(spot => spots.push(spot));
         label.shown = false; label.fallback = false;
         // A name held during a drag is placed after every other name (below), so that it never takes another's place.
@@ -1640,10 +1650,11 @@
       // under no more than twice its points and four more; it takes the pointer again where the spot has come clear.
       // Only a held name whose spot is lost is placed afresh. Choosing every frame made these names hop between spots and
       // blink out (issue #28's review). Held names come after every other name, and before the other fallback names.
-      // Any other move of the camera (a change of scale, a travel, a fit, a resize, a new universe) lets them go, so
-      // that the picture at rest after it is the fresh choice; after a drag it can differ from the fresh choice, on
-      // purpose.
-      const spotKey = (label, spot) => spot.edge !== undefined ? 'edge:' + spot.edge : spot.x + ',' + spot.y + ',' + (spot.anchor || label.anchor) + ',' + !!spot.above;
+      // The drag's release lets them go and places the names afresh, once (the zoom's end.hold), and any other move of
+      // the camera (a change of scale, a travel, a fit, a resize, a new universe) lets them go too: the picture at rest
+      // is always the fresh choice at that camera. Only while the drag goes on can it differ; a name may move once at
+      // the release.
+      const spotKey = (label, spot) => spot.edge !== undefined ? 'edge:' + spot.edge : spot.x + ',' + spot.y + ',' + spot.anchor + ',' + !!spot.above;
       const chosen = new Map(), searching = [];
       const take = (label, spot, at, points, since) => {
         show(label, spot, at); label.fallback = points > 0; if (label.fallback) room--;
@@ -1664,8 +1675,9 @@
         searching.push(entry);
       });
       searching.forEach(({ label, spots, w, h, held }) => {
-        if (!room) return;
-        let best = null, fewest = Infinity;
+        // With no room left, a held name whose spot was lost may still take a spot clear of points, as in the first pass.
+        if (!room && !held) return;
+        let best = null, fewest = room ? Infinity : 1;
         // The cheap tests first; the other sectors' wedges only for a spot that would be chosen so far. A spot under no
         // point would have been taken by the first pass, so one point is the least there can be, but for a held name.
         for (const spot of spots) {
@@ -1678,7 +1690,6 @@
         }
         if (best) take(label, best.spot, best.at, fewest);
       });
-      this.fallbackSpots = { k, width: this.width, height: this.height, spots: chosen };
       const shown = labels.filter(label => label.shown);
       const join = this.layers.label.selectAll('g.tau-label').data(shown, d => d.id);
       join.exit().remove();
@@ -1721,6 +1732,9 @@
         // A sector's name that lies over roadmap points as a fallback takes no pointer, so the points under it are hovered
         // and clicked as anywhere else; its sector is reached through them, or the name once it has room.
         .style('pointer-events', d => (d.kind === 'galaxy' || d.kind === 'field') && !d.fallback ? 'all' : 'none');
+      // A frame that measured new text is laid out again with the measured widths: it keeps no held names, so that the
+      // next is a fresh choice.
+      this.fallbackSpots = measured ? null : { k, width: this.width, height: this.height, spots: chosen };
       if (measured) { this.labelsDue = true; this.queueFrame(); }
     }
 

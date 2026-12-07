@@ -42,9 +42,10 @@ jobs:
         with:
           node-version: '22'
 
-      # A run that writes nothing leaves a warning, not a failed run (which would mail the maintainers every five
-      # minutes). The run fails once, when the published file passes an hour old (60-80 minutes, allowing for late
-      # schedules), so an outage is noticed; later runs only warn until it works again.
+      # A run that writes nothing leaves a warning while the published file is still fresh, not a failed run (which
+      # would mail the maintainers every five minutes for one bad read). It fails when there is no usable published
+      # file, or it is 60 minutes old or more (the age at which the page stops trusting it): every such run fails
+      # until one succeeds, as failing only once would need state kept between runs.
       - name: Read the open pull requests
         id: read
         env:
@@ -58,8 +59,12 @@ jobs:
           fi
           echo "::warning title=Live stars::No snapshot this run; the published one stays (the reason is in the log above)."
           age=$(node -e 'try { const g = Date.parse(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).generated);
-                           console.log(Math.round((Date.now() - g) / 60000)) } catch (e) { console.log(-1) }' "$previous")
-          if [ "$age" -ge 60 ] && [ "$age" -lt 80 ]; then
+                           console.log(Number.isFinite(g) ? Math.floor((Date.now() - g) / 60000) : "none") } catch (e) { console.log("none") }' "$previous")
+          if [ "$age" = none ]; then
+            echo "::error title=Live stars::No snapshot is published, or the published one cannot be read."
+            exit 1
+          fi
+          if [ "$age" -ge 60 ]; then
             echo "::error title=Live stars::The published snapshot is $age minutes old: no run has refreshed it for an hour."
             exit 1
           fi

@@ -10,9 +10,13 @@ which each changed file's text is replaced by the head's, exactly as build.py in
 the text itself for a stylesheet). Exit status 0: HEAD_SITE is written. 4: the change needs a full build (a file the
 build reads to make the data changed, the page's template or the website's site bar changed, a file was added or
 removed, or a changed file's old text is not found exactly once in a page); nothing is written. 2: bad arguments.
+1: a page made this way fails a check build.py makes of the pages it writes (a closing style tag in a stylesheet, an
+unresolved build marker, an external script or stylesheet, a home directory's path); nothing is written. A full build
+would fail on it too, so this is a failure, not a reason to build.
 
 --check BASE_CHECKOUT HEAD_CHECKOUT: only say whether the head's site can be made this way (exit status 0 or 4), before
-any build, so that a base whose site will not be reused need not be built in full.
+any build, so that a base whose site will not be reused need not be built in full. A file it needs that cannot be read
+(an older base whose scripts/derive.js or scripts/build.py is missing or different) means a full build: 4.
 
 --work DATA: DATA is the base's build left in the data checkout (build_equivalence_site.sh with ATLAS_KEEP_BUILD=1).
 Its pages get the same replacement and its src/ the head's files, so that it is what a build of the head would leave
@@ -27,7 +31,6 @@ import re
 import shutil
 import sys
 from pathlib import Path
-
 
 
 def inlined_as_they_are(checkout):
@@ -79,6 +82,26 @@ def needs_build(reason):
     sys.exit(4)
 
 
+# The checks scripts/build.py makes of what it writes (its expressions, copied): a page made here must pass them too.
+def build_checks(page, text, styles):
+    """What build.py would refuse in a page made here, or None. `styles` is the head's text of the changed stylesheets."""
+    for path, css in styles.items():
+        if re.search(r"</style", css, re.IGNORECASE):
+            return f'{path}: stylesheets must not contain a closing HTML style tag'
+    if re.search(r"/\*__[A-Z_]+__\*/", text):
+        return f'{page}: an unresolved build marker remains in the page'
+    if re.search(r"<(?:script|link)\b[^>]*(?:src|href)\s*=\s*['\"]https?://", text, re.IGNORECASE):
+        return f'{page}: an external runtime asset would prevent a self-contained build'
+    if re.search(r"/(?:Users|home)/[^/\s]+/", text):
+        return f'{page}: an absolute home directory remains in the public atlas'
+    return None
+
+
+def fails_build_check(reason):
+    print(f'rebundle: the head\'s page fails a check of scripts/build.py: {reason}', file=sys.stderr)
+    sys.exit(1)
+
+
 def rebundled(text, page, base, head, changed):
     """The page's text with each changed file's inlined text replaced by the head's."""
     spans = []
@@ -107,10 +130,13 @@ def main():
         i = args.index('--work'); work = Path(args[i + 1]).resolve(); del args[i:i + 2]
     if args[:1] == ['--check'] and len(args) == 3:
         base, head = (Path(a).resolve() for a in args[1:])
-        changed, added_or_removed = changes(base, head)
-        if added_or_removed:
-            needs_build('added or removed: ' + ', '.join(added_or_removed))
-        other = [p for p in changed if p not in inlined_as_they_are(base)]
+        try:
+            changed, added_or_removed = changes(base, head)
+            if added_or_removed:
+                needs_build('added or removed: ' + ', '.join(added_or_removed))
+            other = [p for p in changed if p not in inlined_as_they_are(base)]
+        except OSError as e:
+            needs_build(f'a file could not be read: {e}')
         if other:
             needs_build('changed: ' + ', '.join(other))
         print('rebundle: the head can be made from the base' + (': ' + ', '.join(changed) if changed else ' (no change)'))
@@ -128,6 +154,11 @@ def main():
         needs_build('changed: ' + ', '.join(other))
     pages = {page: rebundled((base_site / page).read_text(encoding='utf-8'), page, base, head, changed) for page in PAGES}
     work_pages = {page: rebundled((work / page).read_text(encoding='utf-8'), page, base, head, changed) for page in WORK_PAGES} if work else {}
+    styles = {path: (head / path).read_text(encoding='utf-8') for path in changed if path.endswith('.css')}
+    for page, text in list(pages.items()) + list(work_pages.items()):
+        problem = build_checks(page, text, styles)
+        if problem:
+            fails_build_check(problem)
     # Everything checked: now write.
     tmp = head_site.with_name(head_site.name + '.tmp')
     shutil.rmtree(tmp, ignore_errors=True)

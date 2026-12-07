@@ -28,11 +28,15 @@
    with the file or with an earlier answer. The file may be 5 to 25 minutes old (the
    schedule runs late, and its host caches it for five), so the first look after reading it
    may take a few pages to catch up. When more changed than one answer holds, or the page
-   comes back after a long time hidden, it reads the file again and catches up from there;
-   it also reads it every ten minutes in case search missed something, keeping what search
-   has said since the file was written. A file that cannot be read, or is older than
-   options.snapshotMaxAge minutes (60), is passed over: the page looks as it does without
-   one, and tries the file again five minutes later.
+   comes back after a long time hidden, it reads the file again and catches up from there
+   (what eight pages cannot hold is passed over, for the next file to fill in); it also
+   reads it every ten minutes in case search missed something, keeping what search has said
+   since the file was written. A file that cannot be read, or is older than
+   options.snapshotMaxAge minutes (60), is passed over and tried again five minutes later.
+   Meanwhile search goes on saying what changes in the list the page has; when the page has
+   no list from a file it pages as it does without one, keeping, while search gives less than
+   it holds, what search did not give. When no file or whole answer has been had for longer
+   than that, the status says so (`limited`).
    Without a snapshot address the page behaves exactly as described above. */
 (function () {
   'use strict';
@@ -69,13 +73,16 @@
     let status = { open: 0, shown: 0, roadmaps: 0, updated: null, error: null };
     const snapshotUrl = options.snapshot || '';
     const maxAge = (Number(options.snapshotMaxAge) || 60) * 60 * 1000;
+    // With a snapshot address the status also says whether the list may be incomplete (`limited`: no usable snapshot
+    // or whole answer from search for longer than maxAge), and since when it is not known whole (`complete`).
+    if (snapshotUrl) status = { ...status, limited: false, complete: null };
+    let completeAt = 0, limited = false; // when the list was last known whole: a snapshot's time, or a whole search answer's
     let applied = 0;                   // the `generated` time of the snapshot last applied
-    let whole = false;                 // the list still holds all of that snapshot's (a fallback look replaces it)
+    let whole = false;                 // the list holds all of that snapshot's, and what search has said since
     let appliedHere = false;           // a snapshot was applied on this page, not only recalled with the kept list
     let confirmed = 0;                 // while whole, the time the list holds: the snapshot's, or search's answer since
     let since = 0;                     // changes are asked for from here (GitHub's clock, not the browser's)
     let needSnapshot = true, resync = true, catchUp = false, snapshotDue = 0, snapshotRetry = 0, lastSearch = 0, hiddenAt = 0;
-    let unreachable = 0;               // the snapshot whose catch-up held more changes than CATCH_UP pages
     const asked = [];                  // when each search request of the last minute was sent
     let doubted = 0;                   // the `generated` time of a snapshot that would have taken most stars away
     const closedAt = new Map();        // number -> when search saw it closed, so an older snapshot cannot bring it back
@@ -100,8 +107,10 @@
     // Oldest first: a pull request opened while the pages are fetched joins the end of the list instead of
     // shifting every page by one, which made the default "best match" order repeat some pull requests and
     // skip others.
+    // `truncated`: search held more than it gave (it gives a thousand at most).
     async function search(query) {
       const items = [];
+      let total = 0, partial = false;
       for (let page = 1; page <= 10; page += 1) {
         asked.push(Date.now());
         const response = await fetch(`${SEARCH}?q=${encodeURIComponent(query)}&sort=created&order=asc&per_page=100&page=${page}`,
@@ -112,9 +121,11 @@
         }
         const body = await response.json();
         items.push(...(body.items || []));
+        total = body.total_count || 0;
+        partial = partial || !!body.incomplete_results;
         if ((body.items || []).length < 100 || items.length >= body.total_count) break;
       }
-      return items;
+      return Object.assign(items, { truncated: items.length < total || partial });
     }
 
     // The pull requests whose commits reached main in the last hour: a squashed commit's first line ends in
@@ -147,13 +158,14 @@
     // The browser keeps the last list seen, with the time it held (`at`: now, or a snapshot's time when search has
     // not confirmed it since). Storage can be blocked or full; the page works without it.
     // With a snapshot address it also keeps what a reload needs to hold on to it against an older snapshot: the
-    // snapshot it is based on (`based`), whether it still holds all of that snapshot's (`whole`; not after a fallback
-    // look), and what search has said since that snapshot (`seen`, `closed`: only the pull requests it changed).
+    // snapshot it is based on (`based`), whether it holds all of that snapshot's (`whole`; not a list from search
+    // alone), what search has said since that snapshot (`seen`, `closed`: only the pull requests it changed), and
+    // where search was to be asked from next (`since`).
     function remember(at = Date.now()) {
       try {
         const kept = { repo, at, prs: [...open.values()].map(pr => ({ ...pr, fresh: false })) };
         if (snapshotUrl) Object.assign(kept, { based: applied, whole, seen: [...seenAt].filter(([, t]) => t >= applied),
-                                               closed: [...closedAt] });
+                                               closed: [...closedAt], since });
         localStorage.setItem(CACHE_KEY, JSON.stringify(kept));
       } catch (error) { /* nothing to do */ }
     }
@@ -177,7 +189,10 @@
           if (Number.isFinite(saved.at) && Number.isFinite(saved.based) && saved.based > 0
               && saved.based <= Math.min(saved.at, Date.now()) + FUTURE) {
             applied = saved.based;
-            if (saved.whole === true && open.size) { whole = true; confirmed = saved.at; }
+            if (saved.whole === true && open.size) {
+              whole = true; confirmed = saved.at; completeAt = applied;
+              if (Number.isFinite(saved.since) && saved.since <= Date.now() + FUTURE) since = saved.since;
+            }
           }
         }
         const at = new Date(saved.at);
@@ -202,6 +217,7 @@
     function publish() {
       const shown = [...open.values()].filter(pr => pr.roadmaps.length);
       status = { ...status, open: open.size, shown: shown.length, roadmaps: new Set(shown.flatMap(pr => pr.roadmaps)).size };
+      if (snapshotUrl) status = { ...status, limited, complete: completeAt ? new Date(completeAt) : null };
       onChange(paused ? [] : items(), { ...status, paused });
     }
 
@@ -229,7 +245,10 @@
         // The first look after a remembered list was shown drops what has gone since without a display;
         // after that, a pull request that leaves the open list flares if it landed and fades if it was closed.
         const quiet = first && remembered;
-        const gone = [...open.keys()].filter(number => !openNow.has(number));
+        // With a snapshot address, an answer search cut short (it is oldest first) shows as gone only what was opened
+        // before the last pull request it holds: one opened later may be open beyond what it gave.
+        const cut = snapshotUrl && current.truncated ? Math.max(0, ...current.map(item => Date.parse(item.created_at) || 0)) : Infinity;
+        const gone = [...open.keys()].filter(number => !openNow.has(number) && open.get(number).created < cut);
         const landed = gone.length && !quiet ? await landedOnMain() : new Set();
         gone.forEach(number => {
           const pr = open.get(number);
@@ -241,7 +260,10 @@
           else open.set(number, { ...pull(item, open.get(number).fresh) });
         });
         first = false;
-        whole = false;                    // search's thousand at most, not the snapshot's list
+        if (snapshotUrl) {
+          if (!current.truncated) completeAt = now;
+          limited = Date.now() - completeAt > maxAge;
+        }
         status = { ...status, updated: new Date(now), error: null };
         remember();
         schedule(INTERVAL);
@@ -295,10 +317,9 @@
     // One that would take away more than half of a hundred or more stars at once is more likely a bad file than a
     // mass closing: it is not applied ('doubt'), and the next look reads the file again. The drop is believed when
     // a second, newer file agrees (two files, as the same file read again is no second opinion).
-    // The snapshot last applied is applied again when a fallback look has replaced the list with search's thousand
-    // at most, unless a catch-up from it could not be finished (then the page goes on paging, as below).
+    // The snapshot last applied is applied again over a list that is not whole (one kept from search alone).
     function applySnapshot(snapshot, quiet, now) {
-      if (snapshot.generated < applied || snapshot.generated === applied && (whole || unreachable === applied)) return false;
+      if (snapshot.generated < applied || snapshot.generated === applied && whole) return false;
       const listed = new Map(snapshot.prs.map(p => [p.number, p]));
       const states = new Map(snapshot.recent.map(r => [r.number, r.state]));
       const newer = number => (seenAt.get(number) || 0) >= snapshot.generated;
@@ -406,15 +427,16 @@
           } catch (error) {
             snapshot = null;              // whatever it held, it could not be used
           }
-          // A catch-up from this same snapshot already found more changes than it can read: page as before instead.
-          // So too with an older snapshot while a fallback look's list stands, which may lack open pull requests.
-          if (snapshot && !newer && (unreachable === applied || !whole)) snapshot = null;
+          // An older snapshot cannot stand for a list that is not whole, which may lack open pull requests: page instead.
+          if (snapshot && !newer && !whole) snapshot = null;
           if (newer === 'doubt') {
             needSnapshot = true;          // read it again next look; meanwhile keep the stars, and search as usual
             if (!appliedHere) fallBack = true;
           } else if (snapshot) {
             if (resync) { since = applied - MARGIN; catchUp = true; }
             needSnapshot = resync = false;
+            limited = false;
+            completeAt = Math.max(completeAt, snapshot.generated);
             snapshotDue = now + SNAPSHOT_REFRESH;
             status = { ...status, updated: new Date(confirmed), error: null };
             // A newer snapshot is shown and kept at once, before search is asked for what changed since: that answer
@@ -428,8 +450,17 @@
             }
           } else {
             if (now >= snapshotRetry) snapshotRetry = now + SNAPSHOT_RETRY;
-            needSnapshot = resync = true;
-            fallBack = true;
+            needSnapshot = true;
+            limited = Date.now() - completeAt > maxAge;
+            // With a whole list search goes on saying what changes, however long the snapshot is missing or late (after
+            // a long time hidden, or an answer too long to hold, it catches up from where it was asked from last, and
+            // what that catch-up cannot hold is passed over); without one, the look pages instead.
+            if (whole) {
+              if (resync) { since = since || applied - MARGIN; catchUp = true; resync = false; }
+            } else {
+              resync = true;
+              fallBack = true;
+            }
           }
         }
         const pages = catchUp ? CATCH_UP : 1;
@@ -440,9 +471,11 @@
             const found = await changes(pages);
             lastSearch = Date.now();      // a catch-up's last page, so the next look is a minute after it
             // More changed than the answer holds: `since` stays, and the snapshot is read again to catch up from,
-            // rather than paging further. If that was already a catch-up from it, the next look pages as before.
-            await applyChanges(found.items, first, now, found.complete);
-            if (!found.complete) { needSnapshot = resync = true; if (catchUp) unreachable = applied; }
+            // rather than paging further. What a catch-up cannot hold is passed over instead, `since` moving on, and the
+            // snapshot read again: a newer one fills it in.
+            const passOver = !found.complete && catchUp;
+            await applyChanges(found.items, first, now, found.complete || passOver);
+            if (!found.complete) { needSnapshot = true; if (!passOver) resync = true; }
             catchUp = false;
             confirmed = now;
             status = { ...status, updated: new Date(now), error: null };

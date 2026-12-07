@@ -1,0 +1,279 @@
+{
+  "groups": [
+    {
+      "id": "merge-gate",
+      "title": "Merge gate counts only signers' scoreboards"
+    },
+    {
+      "id": "repair",
+      "title": "Wasted repair rounds, stuck PRs and disk"
+    },
+    {
+      "id": "hosts",
+      "title": "Hosts and macOS"
+    },
+    {
+      "id": "speed",
+      "title": "Speed and scale"
+    },
+    {
+      "id": "quota",
+      "title": "Quota"
+    },
+    {
+      "id": "targets",
+      "title": "Target lists"
+    },
+    {
+      "id": "fleet-config",
+      "title": "Fleet configuration"
+    },
+    {
+      "id": "review-quality",
+      "title": "Review quality and reviewers"
+    },
+    {
+      "id": "roadmap-process",
+      "title": "Roadmap process"
+    },
+    {
+      "id": "docs",
+      "title": "Website and docs"
+    }
+  ],
+  "prs": {
+    "TauCeti#16682": {
+      "group": "docs",
+      "rank": 5
+    },
+    "TauCeti#42837": {
+      "group": "docs",
+      "rank": 4
+    },
+    "TauCeti#45521": {
+      "group": "docs",
+      "rank": 3
+    },
+    "TauCeti#50273": {
+      "group": "merge-gate",
+      "rank": 5
+    },
+    "TauCeti#50405": {
+      "group": "merge-gate",
+      "rank": 6,
+      "note": "The audit it changes moved to TauCetiWebsite (#33, merged); nothing left to change here."
+    },
+    "TauCeti#52558": {
+      "group": "docs",
+      "rank": 1
+    },
+    "TauCetiFleet#164": {
+      "group": "repair",
+      "rank": 8
+    },
+    "TauCetiFleet#166": {
+      "group": "fleet-config",
+      "rank": 1
+    },
+    "TauCetiFleet#168": {
+      "group": "fleet-config",
+      "rank": 9
+    },
+    "TauCetiFleet#169": {
+      "group": "fleet-config",
+      "rank": 2
+    },
+    "TauCetiFleet#170": {
+      "group": "hosts",
+      "rank": 3
+    },
+    "TauCetiFleet#171": {
+      "group": "hosts",
+      "rank": 5
+    },
+    "TauCetiFleet#172": {
+      "group": "repair",
+      "rank": 6
+    },
+    "TauCetiFleet#173": {
+      "group": "fleet-config",
+      "rank": 3
+    },
+    "TauCetiFleet#174": {
+      "group": "fleet-config",
+      "rank": 7
+    },
+    "TauCetiFleet#186": {
+      "group": "fleet-config",
+      "rank": 8
+    },
+    "TauCetiFleet#309": {
+      "group": "repair",
+      "rank": 9
+    },
+    "TauCetiFleet#310": {
+      "group": "hosts",
+      "rank": 1
+    },
+    "TauCetiFleet#311": {
+      "group": "hosts",
+      "rank": 2
+    },
+    "TauCetiReview#147": {
+      "group": "review-quality",
+      "rank": 6
+    },
+    "TauCetiReview#163": {
+      "group": "review-quality",
+      "rank": 1
+    },
+    "TauCetiReview#164": {
+      "group": "review-quality",
+      "rank": 2
+    },
+    "TauCetiReview#208": {
+      "group": "review-quality",
+      "rank": 5
+    },
+    "TauCetiReview#213": {
+      "group": "review-quality",
+      "rank": 4
+    },
+    "TauCetiReview#272": {
+      "group": "merge-gate",
+      "rank": 2
+    },
+    "TauCetiReview#275": {
+      "group": "roadmap-process",
+      "rank": 1
+    },
+    "TauCetiRoadmap#3513": {
+      "group": "docs",
+      "rank": 2
+    },
+    "TauCetiRoadmap#3514": {
+      "group": "speed",
+      "rank": 6
+    },
+    "TauCetiRoadmap#3522": {
+      "group": "roadmap-process",
+      "rank": 2
+    },
+    "TauCetiRoadmap#3537": {
+      "group": "roadmap-process",
+      "rank": 3
+    },
+    "TauCetiRoadmap#3538": {
+      "group": "roadmap-process",
+      "rank": 4
+    },
+    "TauCetiRoadmap#3540": {
+      "group": "roadmap-process",
+      "rank": 5
+    },
+    "TauCetiRoadmapWorker#143": {
+      "group": "roadmap-process",
+      "rank": 6
+    },
+    "TauCetiRoadmapWorker#151": {
+      "group": "roadmap-process",
+      "rank": 7
+    },
+    "TauCetiTools#428": {
+      "group": "merge-gate",
+      "rank": 3
+    },
+    "TauCetiTools#433": {
+      "group": "merge-gate",
+      "rank": 1
+    },
+    "TauCetiTools#447": {
+      "group": "review-quality",
+      "rank": 3
+    },
+    "TauCetiTools#455": {
+      "group": "speed",
+      "rank": 4
+    },
+    "TauCetiTools#54": {
+      "group": "docs",
+      "rank": 1
+    },
+    "TauCetiWorker#1071": {
+      "group": "hosts",
+      "rank": 6
+    },
+    "TauCetiWorker#1097": {
+      "group": "quota",
+      "rank": 1
+    },
+    "TauCetiWorker#1117": {
+      "group": "review-quality",
+      "rank": 7
+    },
+    "TauCetiWorker#1150": {
+      "group": "merge-gate",
+      "rank": 4
+    },
+    "TauCetiWorker#1187": {
+      "group": "speed",
+      "rank": 3
+    },
+    "TauCetiWorker#1206": {
+      "group": "speed",
+      "rank": 5
+    },
+    "TauCetiWorker#1207": {
+      "group": "repair",
+      "rank": 2
+    },
+    "TauCetiWorker#1208": {
+      "group": "speed",
+      "rank": 2
+    },
+    "TauCetiWorker#670": {
+      "group": "fleet-config",
+      "rank": 5
+    },
+    "TauCetiWorker#671": {
+      "group": "repair",
+      "rank": 7
+    },
+    "TauCetiWorker#672": {
+      "group": "fleet-config",
+      "rank": 6
+    },
+    "TauCetiWorker#673": {
+      "group": "repair",
+      "rank": 1
+    },
+    "TauCetiWorker#677": {
+      "group": "repair",
+      "rank": 5
+    },
+    "TauCetiWorker#679": {
+      "group": "fleet-config",
+      "rank": 4
+    },
+    "TauCetiWorker#682": {
+      "group": "hosts",
+      "rank": 4
+    },
+    "TauCetiWorker#871": {
+      "group": "targets",
+      "rank": 1
+    },
+    "TauCetiWorker#873": {
+      "group": "repair",
+      "rank": 3
+    },
+    "TauCetiWorker#877": {
+      "group": "repair",
+      "rank": 4
+    },
+    "TauCetiWorker#994": {
+      "group": "speed",
+      "rank": 1
+    }
+  }
+}

@@ -43,7 +43,7 @@ NAV = [
     ("Contribute", [("Quickstart", "contribute.html"), ("Run a worker", "contribute/worker.html"),
                     ("Run a fleet", "contribute/fleet.html"), ("Write a roadmap", "contribute/write-roadmap.html"),
                     ("Review roadmaps", "contribute/review-roadmaps.html"), ("Statement review", "contribute/statements.html")]),
-    ("Project", [("News", "blog/"), ("Growth", "growth.html"), ("People", "people.html"), ("Health", "health.html"), ("CI and runners", "ci/index.html"),
+    ("Project", [("News", "blog/"), ("Growth", "growth.html"), ("People", "people.html"), ("Health", "health.html"), ("Infrastructure pull requests", "infra.html"), ("CI and runners", "ci/index.html"),
                  ("Acknowledgments", "acknowledgments.html")]),
     ("FAQ", "faq.html"),
 ]

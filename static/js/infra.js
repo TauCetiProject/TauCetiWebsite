@@ -1,0 +1,197 @@
+/* infra.html: data/infra-prs.json (scripts/pr_tracker.py), filtered and grouped in the page. The
+   filters live in the URL's fragment, so a view ("everything waiting on X") can be linked. */
+document.addEventListener("DOMContentLoaded", function () {
+  "use strict";
+  var TC = window.TC;
+  var FILTERS = ["person", "role", "repo", "show", "group"];
+  var data = null;
+
+  function state() {
+    var s = {};
+    FILTERS.forEach(function (k) { s[k] = TC.$("#f-" + k).value; });
+    return s;
+  }
+  function readHash() {
+    new URLSearchParams(location.hash.slice(1)).forEach(function (v, k) {
+      var el = TC.$("#f-" + k);
+      if (el && Array.prototype.some.call(el.options, function (o) { return o.value === v; })) el.value = v;
+    });
+  }
+  function writeHash() {
+    var s = state(), p = new URLSearchParams();
+    FILTERS.forEach(function (k) { if (s[k] && TC.$("#f-" + k).options[0].value !== s[k]) p.set(k, s[k]); });
+    history.replaceState(null, "", p.toString() ? "#" + p.toString() : location.pathname + location.search);
+  }
+
+  function short(repo) { return repo.replace(/^TauCeti(?=.)/, ""); }
+  function days(iso) { return (Date.now() - new Date(iso).getTime()) / 86400000; }
+  function age(iso) {
+    var d = days(iso);
+    return d < 1 ? Math.max(1, Math.round(d * 24)) + " h" : Math.round(d) + " d";
+  }
+
+  function matches(pr, s) {
+    var t = pr.turn;
+    if (s.repo && pr.repo !== s.repo) return false;
+    if (s.person) {
+      var awaited = t.on.indexOf(s.person) >= 0, wrote = pr.author === s.person;
+      if (s.role === "waiting" ? !awaited : s.role === "author" ? !wrote : !(awaited || wrote)) return false;
+    }
+    if (s.show === "ready") return pr.ready;
+    if (s.show === "conflict") return pr.conflict;
+    if (s.show === "failing") return pr.ci.state === "failing";
+    if (s.show === "code_only") return !!t.code_only;
+    if (s.show === "nodraft") return !pr.draft;
+    return true;
+  }
+
+  function waitsOn(pr) {
+    var t = pr.turn;
+    if (t.who === "review") return t.reason === "approved, not merged" ? "a merge" : "a first review";
+    return t.on.join(", ");
+  }
+
+  function pills(pr) {
+    var out = [];
+    function pill(cls, text, title) { out.push(TC.el("span", { class: "status-pill " + cls, text: text, title: title || null })); }
+    if (pr.ready) pill("good", "ready");
+    if (pr.draft) pill("", "draft");
+    if (pr.conflict) pill("critical", "conflict");
+    if (pr.ci.state === "failing") pill("critical", "checks", "Failing: " + pr.ci.failing.join(", "));
+    if (pr.ci.state === "running") pill("", "checks running");
+    if (pr.turn.changes_requested_by.length) pill("warning", "changes requested", "By " + pr.turn.changes_requested_by.join(", "));
+    if (pr.turn.stale_approval.length) pill("warning", "approval stale", "Approved by " + pr.turn.stale_approval.join(", ") + " before the last push");
+    else if (pr.turn.approved_by.length) pill("good", "approved", "By " + pr.turn.approved_by.join(", "));
+    if (pr.turn.code_only) pill("warning", "pushed, no reply");
+    return out;
+  }
+
+  function row(pr) {
+    var t = pr.turn;
+    var why = t.event && t.event.url ? TC.el("a", { href: t.event.url, text: t.reason, title: t.event.excerpt }) : document.createTextNode(t.reason);
+    var title = [TC.el("a", { href: pr.url, text: short(pr.repo) + "#" + pr.number, class: "pr-id" }), document.createTextNode(" " + pr.title)];
+    if (pr.note) title.push(TC.el("div", { class: "muted small", text: pr.note }));
+    if (pr.stacked_on.length) title.push(TC.el("div", { class: "muted small", text: "Stacked on " + pr.stacked_on.map(function (d) { return short(d); }).join(", ") }));
+    return TC.el("tr", null, [
+      TC.el("td", null, title),
+      TC.el("td", { class: "who", text: pr.author }),
+      TC.el("td", { class: "turn-" + t.who }, [TC.el("b", { text: waitsOn(pr) }), TC.el("div", { class: "muted small" }, [why, document.createTextNode(", " + age(t.since))])]),
+      TC.el("td", null, [TC.el("div", { class: "pills" }, pills(pr))]),
+    ]);
+  }
+
+  function table(prs) {
+    return TC.el("div", { class: "table-wrap" }, [TC.el("table", { class: "data infra" }, [
+      TC.el("thead", null, [TC.el("tr", null, ["Pull request", "Author", "Waits on", "State"].map(function (h) { return TC.el("th", { text: h }); }))]),
+      TC.el("tbody", null, prs.map(row)),
+    ])]);
+  }
+
+  // Within a group: the annotated order first, then what its author must act on, oldest wait first.
+  var TURN_ORDER = { author: 0, reviewer: 1, review: 2 };
+  function order(a, b) {
+    var ra = a.rank == null ? 1e9 : a.rank, rb = b.rank == null ? 1e9 : b.rank;
+    return ra - rb || (b.ready - a.ready) || TURN_ORDER[a.turn.who] - TURN_ORDER[b.turn.who] || (a.turn.since < b.turn.since ? -1 : 1);
+  }
+
+  function sections(prs, by) {
+    var out = [];
+    function add(title, list, sub) { if (list.length) out.push({ title: title, sub: sub, prs: list.slice().sort(order) }); }
+    if (by === "turn") {
+      add("Waiting on a reviewer", prs.filter(function (p) { return p.turn.who === "reviewer"; }), "The author pushed or replied after a reviewer asked for something.");
+      add("Ready, waiting for a review or a merge", prs.filter(function (p) { return p.turn.who === "review" && p.ready; }));
+      add("Waiting on their author", prs.filter(function (p) { return p.turn.who === "author" && !p.draft; }));
+      add("Not ready, no review yet", prs.filter(function (p) { return p.turn.who === "review" && !p.ready; }));
+      add("Drafts", prs.filter(function (p) { return p.draft; }));
+    } else if (by === "repo") {
+      data.repos.forEach(function (r) { add(r, prs.filter(function (p) { return p.repo === r; })); });
+    } else {
+      data.groups.forEach(function (g, i) { add((i + 1) + ". " + g.title, prs.filter(function (p) { return p.group === g.id; }), g.note); });
+      var known = data.groups.map(function (g) { return g.id; });
+      add("Not yet placed", prs.filter(function (p) { return known.indexOf(p.group) < 0; }), "No topic has been given to these in tracker/annotations.json.");
+    }
+    return out;
+  }
+
+  var shown = [];
+  function render() {
+    var s = state();
+    var prs = data.prs.filter(function (p) { return matches(p, s); });
+    shown = sections(prs, s.group);
+    var root = TC.$("#infra");
+    if (!prs.length) { root.replaceChildren(TC.el("p", { class: "muted", text: "No open pull request matches." })); return; }
+    root.replaceChildren.apply(root, shown.map(function (sec) {
+      return TC.el("div", { class: "panel" }, [
+        TC.el("h3", { text: sec.title + " (" + sec.prs.length + ")" }),
+        sec.sub ? TC.el("p", { class: "sub", text: sec.sub }) : null,
+        table(sec.prs),
+      ]);
+    }));
+  }
+
+  // The current view as a Zulip message: Markdown, each pull request a full link.
+  function zulip() {
+    var s = state(), lines = [];
+    var when = data.generated_at.replace("T", " ").slice(0, 16) + " UTC";
+    var scope = s.person ? (s.role === "author" ? " by " + s.person : s.role === "waiting" ? " waiting on " + s.person : " involving " + s.person) : "";
+    lines.push("**Open infrastructure PRs" + scope + ", " + when + "** ([live page](" + location.href + "))", "");
+    shown.forEach(function (sec) {
+      lines.push("**" + sec.title + "**");
+      sec.prs.forEach(function (pr) {
+        var tags = [];
+        if (pr.ready) tags.push("ready");
+        if (pr.draft) tags.push("draft");
+        if (pr.conflict) tags.push("conflict");
+        if (pr.ci.state === "failing") tags.push("failing: " + pr.ci.failing.join(", "));
+        lines.push("- [" + pr.id + "](" + pr.url + ")" + (tags.length ? " [" + tags.join("; ") + "]" : "") + " " + pr.title +
+          (pr.note ? ". " + pr.note : "") + " — waits on " + waitsOn(pr) + " (" + pr.turn.reason + ", " + age(pr.turn.since) + ")");
+      });
+      lines.push("");
+    });
+    return lines.join("\n").trim() + "\n";
+  }
+
+  function resolved() {
+    var list = data.resolved;
+    var merged = list.filter(function (r) { return r.outcome === "merged"; }), closed = list.filter(function (r) { return r.outcome !== "merged"; });
+    function item(r) {
+      var kids = [TC.el("a", { href: r.url, text: short(r.repo) + "#" + r.number, class: "pr-id" }), document.createTextNode(" " + r.title + " "),
+        TC.el("span", { class: "muted small", text: "(" + r.author + ", " + TC.ago(r.at) + ")" })];
+      if (r.last_comment) kids.push(TC.el("div", { class: "muted small" }, [TC.el("a", { href: r.last_comment.url, text: r.last_comment.by }), document.createTextNode(": " + r.last_comment.excerpt)]));
+      return TC.el("li", null, kids);
+    }
+    TC.$("#resolved-days").textContent = "last " + data.resolved_days + " days";
+    TC.$("#resolved").replaceChildren(
+      TC.el("h3", { text: "Closed without merging (" + closed.length + ")" }), TC.el("ul", { class: "resolved" }, closed.map(item)),
+      TC.el("h3", { text: "Merged (" + merged.length + ")" }), TC.el("ul", { class: "resolved" }, merged.map(item)));
+  }
+
+  TC.local("infra-prs.json").then(function (d) {
+    data = d;
+    var prs = d.prs, people = {};
+    prs.forEach(function (p) { people[p.author] = 1; p.turn.on.forEach(function (w) { people[w] = 1; }); });
+    Object.keys(people).sort(function (a, b) { return a.toLowerCase() < b.toLowerCase() ? -1 : 1; }).forEach(function (w) { TC.$("#f-person").append(TC.el("option", { value: w, text: w })); });
+    d.repos.forEach(function (r) { TC.$("#f-repo").append(TC.el("option", { value: r, text: short(r) })); });
+    TC.$("#infra-meta").textContent = "Read " + TC.ago(d.generated_at) + " (" + d.generated_at.replace("T", " ").slice(0, 16) + " UTC) from " + d.repos.length + " repositories." +
+      (d.failed.length ? " Not refreshed this time: " + d.failed.join(", ") + "." : "");
+    function count(f) { return prs.filter(f).length; }
+    TC.set("open", TC.fmt(prs.length), count(function (p) { return p.draft; }) + " drafts · " + count(function (p) { return p.conflict; }) + " with conflicts");
+    TC.set("ready", TC.fmt(count(function (p) { return p.ready; })), count(function (p) { return p.ready && p.turn.approved_by.length && !p.turn.stale_approval.length; }) + " of them approved");
+    TC.set("author", TC.fmt(count(function (p) { return p.turn.who === "author" && !p.draft; })), "not counting drafts");
+    TC.set("reviewer", TC.fmt(count(function (p) { return p.turn.who === "reviewer"; })), count(function (p) { return p.turn.code_only; }) + " pushed without a reply");
+    TC.set("resolved", TC.fmt(d.resolved.length), "in the last " + d.resolved_days + " days");
+    readHash();
+    render();
+    resolved();
+    FILTERS.forEach(function (k) { TC.$("#f-" + k).addEventListener("change", function () { writeHash(); render(); }); });
+    window.addEventListener("hashchange", function () { readHash(); render(); });
+    TC.$("#copy-zulip").addEventListener("click", function () {
+      var b = this, text = zulip();
+      navigator.clipboard.writeText(text).then(function () {
+        b.textContent = "Copied (" + TC.fmt(text.length) + " characters" + (text.length > 10000 ? ", over Zulip’s 10,000" : "") + ")";
+        setTimeout(function () { b.textContent = "Copy for Zulip"; }, 4000);
+      });
+    });
+    window.TCInfra = { zulip: zulip };
+  }).catch(function (e) { TC.fail("#infra", e); TC.fail("#resolved", e); });
+});

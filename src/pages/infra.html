@@ -1,0 +1,36 @@
+<!-- {"title": "Infrastructure pull requests", "description": "The open pull requests on Tau Ceti's infrastructure across its repositories: what each waits on, which are ready, and what was merged or closed in the last days.", "scripts": ["infra.js"], "data": ["data/infra-prs.json"]} -->
+<p class="eyebrow">Internal health</p>
+<h1>Whose turn is it?</h1>
+<p class="lede">For maintainers and authors: the open pull requests on the worker, the tools, the review engine, the fleet and the rest of the project’s infrastructure, across its repositories, with who each one waits on.</p>
+<p class="freshness" id="infra-meta"></p>
+
+<div class="tiles">
+  <div class="tile loading" data-stat="open"><div class="v">…</div><div class="k">open</div><div class="d"></div></div>
+  <div class="tile loading" data-stat="ready"><div class="v">…</div><div class="k">ready to merge</div><div class="d"></div></div>
+  <div class="tile loading" data-stat="author"><div class="v">…</div><div class="k">waiting on their author</div><div class="d"></div></div>
+  <div class="tile loading" data-stat="reviewer"><div class="v">…</div><div class="k">waiting on a reviewer</div><div class="d"></div></div>
+  <div class="tile loading" data-stat="resolved"><div class="v">…</div><div class="k">merged or closed</div><div class="d"></div></div>
+</div>
+
+<div class="board-controls infra-controls">
+  <label>Person <select id="f-person"><option value="">anyone</option></select></label>
+  <label>as <select id="f-role"><option value="any">author or awaited</option><option value="waiting">the one it waits on</option><option value="author">its author</option></select></label>
+  <label>Repository <select id="f-repo"><option value="">all</option></select></label>
+  <label>Show <select id="f-show"><option value="">everything</option><option value="ready">ready to merge</option><option value="conflict">merge conflicts</option><option value="failing">failing checks</option><option value="code_only">pushed without a reply</option><option value="nodraft">no drafts</option></select></label>
+  <label>Group by <select id="f-group"><option value="topic">topic</option><option value="turn">whose turn</option><option value="repo">repository</option></select></label>
+  <button type="button" id="copy-zulip" class="btn-ghost">Copy for Zulip</button>
+</div>
+
+<div id="infra"><p class="muted">Loading…</p></div>
+
+<h2>Merged or closed, <span id="resolved-days">recently</span></h2>
+<p class="prose">A closed pull request shows the last thing said on it, which is usually the reason.</p>
+<div class="panel"><div id="resolved"><p class="muted">Loading…</p></div></div>
+
+<h2>How to read this</h2>
+<div class="prose">
+<p>Every repository of the project is read every three hours. All pull requests of the infrastructure repositories are listed; in TauCeti and TauCetiRoadmap, those that change a file outside the library or the roadmaps.</p>
+<p><b>Waits on</b> is worked out from what GitHub records. A pull request waits on its <em>author</em> if it is a draft, conflicts with main, has a failing check, or if someone’s comment or review is newer than the author’s last push and last reply. It waits on a <em>reviewer</em> once the author has pushed or replied after that reviewer asked for something, or when an approval was given before the last push. Otherwise it waits for a first review, or for someone to merge it. “Pushed, no reply” marks a push that answers a comment with no written reply: the reviewer may not have noticed.</p>
+<p><b>Ready</b> means not a draft, no conflict, every check green, no changes requested and nothing waiting on the author. It does not mean anyone has judged the change.</p>
+<p>The topic groups, their order and the notes come from <a href="https://github.com/TauCetiProject/TauCetiWebsite/blob/main/tracker/annotations.json"><code>tracker/annotations.json</code></a>, which people and agents edit; a pull request nobody has placed is listed under “Not yet placed”. What a failing check means, whether a reply really answers a review, and which pull request matters most are judgements this page does not make.</p>
+</div>

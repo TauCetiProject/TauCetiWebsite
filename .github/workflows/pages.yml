@@ -107,6 +107,14 @@ jobs:
           python3 scripts/build_data.py --tauceti-repo "$RUNNER_TEMP/TauCeti" \
             || echo "::warning::some data sources failed; their previous files are kept"
 
+      # infra.html: every repository's open infrastructure pull requests and whose turn each is.
+      - name: List the open infrastructure pull requests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/pr_tracker.py \
+            || echo "::warning::some repositories could not be read; their previous pull requests are kept"
+
       - name: Count theorems and definitions
         run: |
           python3 scripts/library_counts.py --tauceti-repo "$RUNNER_TEMP/TauCeti" \

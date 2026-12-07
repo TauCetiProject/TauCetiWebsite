@@ -1,0 +1,127 @@
+import importlib.util
+import json
+from pathlib import Path
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location("pr_tracker", ROOT / "scripts/pr_tracker.py")
+tracker = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(tracker)
+
+CFG = json.loads((ROOT / "tracker/config.json").read_text())
+HEAD = "b" * 40
+
+
+def pr(**over):
+    """An open, mergeable pull request by alice, pushed on the 2nd with one green check."""
+    base = {
+        "number": 7, "title": "A change", "url": "https://example.org/pull/7", "state": "OPEN", "isDraft": False,
+        "createdAt": "2026-12-01T00:00:00Z", "updatedAt": "2026-12-02T00:00:00Z", "closedAt": None, "mergedAt": None,
+        "mergeable": "MERGEABLE", "reviewDecision": None, "body": "", "headRefOid": HEAD, "author": {"login": "alice"},
+        "labels": {"nodes": []}, "comments": {"nodes": []}, "reviews": {"nodes": []}, "reviewThreads": {"nodes": []},
+        "commits": {"nodes": [{"commit": {"committedDate": "2026-12-02T00:00:00Z", "statusCheckRollup": {"contexts": {"nodes": [
+            {"__typename": "CheckRun", "name": "test", "conclusion": "SUCCESS", "status": "COMPLETED", "startedAt": "2026-12-02T00:01:00Z"}]}}}}]},
+    }
+    base.update(over)
+    return base
+
+
+def comment(who, at, body="Could this be narrower?"):
+    return {"author": {"login": who}, "createdAt": at, "body": body, "url": "u"}
+
+
+def review(who, at, state, oid=HEAD, body=""):
+    return {"author": {"login": who}, "submittedAt": at, "state": state, "body": body, "url": "u", "commit": {"oid": oid}}
+
+
+def checks(*runs):
+    return {"nodes": [{"commit": {"committedDate": "2026-12-02T00:00:00Z", "statusCheckRollup": {"contexts": {"nodes": [
+        {"__typename": "CheckRun", "name": n, "conclusion": c, "status": "COMPLETED", "startedAt": "2026-12-02T00:01:00Z"} for n, c in runs]}}}}]}
+
+
+class WhoseTurn(unittest.TestCase):
+    def turn(self, **over):
+        return tracker.whose_turn(pr(**over), CFG)
+
+    def test_an_untouched_pull_request_waits_for_a_review(self):
+        t = self.turn()
+        self.assertEqual((t["who"], t["reason"]), ("review", "no review yet"))
+
+    def test_a_draft_is_its_authors(self):
+        self.assertEqual(self.turn(isDraft=True)["reason"], "draft")
+
+    def test_a_comment_after_the_last_push_is_the_authors_to_answer(self):
+        t = self.turn(comments={"nodes": [comment("bob", "2026-12-03T00:00:00Z")]})
+        self.assertEqual((t["who"], t["on"], t["reason"]), ("author", ["alice"], "comment by bob"))
+
+    def test_a_reply_hands_it_back_to_the_one_who_asked(self):
+        t = self.turn(comments={"nodes": [comment("bob", "2026-12-03T00:00:00Z"), comment("alice", "2026-12-03T01:00:00Z", "Done in abc.")]})
+        self.assertEqual((t["who"], t["on"]), ("reviewer", ["bob"]))
+        self.assertNotIn("code_only", t)
+
+    def test_a_push_with_no_written_reply_is_marked(self):
+        t = self.turn(comments={"nodes": [comment("bob", "2026-12-01T12:00:00Z")]})
+        self.assertEqual((t["who"], t["on"], t.get("code_only")), ("reviewer", ["bob"], True))
+
+    def test_changes_requested_then_a_push_waits_on_that_reviewer(self):
+        t = self.turn(reviewDecision="CHANGES_REQUESTED", reviews={"nodes": [review("bob", "2026-12-01T12:00:00Z", "CHANGES_REQUESTED", "a" * 40, "Three findings.")]})
+        self.assertEqual((t["who"], t["on"], t["reason"]), ("reviewer", ["bob"], "re-review after changes requested"))
+
+    def test_an_approval_before_the_last_push_is_stale(self):
+        t = self.turn(reviews={"nodes": [review("bob", "2026-12-01T12:00:00Z", "APPROVED", "a" * 40)]})
+        self.assertEqual((t["who"], t["stale_approval"]), ("reviewer", ["bob"]))
+
+    def test_an_approval_settles_what_the_same_reviewer_said_before_it(self):
+        t = self.turn(
+            reviews={"nodes": [review("bob", "2026-12-01T12:00:00Z", "CHANGES_REQUESTED", "a" * 40, "One finding."), review("bob", "2026-12-03T00:00:00Z", "APPROVED")]},
+            reviewThreads={"nodes": [{"isResolved": False, "isOutdated": False, "comments": {"nodes": [comment("bob", "2026-12-02T23:59:40Z", "A nit, not blocking.")]}}]})
+        self.assertEqual((t["who"], t["reason"], t["approved_by"]), ("review", "approved, not merged", ["bob"]))
+
+    def test_a_conflict_or_a_failing_check_is_the_authors(self):
+        self.assertEqual(self.turn(mergeable="CONFLICTING")["reason"], "merge conflict")
+        self.assertEqual(self.turn(commits=checks(("lint", "FAILURE"), ("test", "SUCCESS")))["reason"], "failing check: lint")
+
+    def test_a_check_listed_as_flaky_does_not_fail_the_pull_request(self):
+        cfg = dict(CFG, flaky_checks=["lint"])
+        p = pr(commits=checks(("lint", "FAILURE")))
+        self.assertEqual(tracker.checks(p, cfg), {"state": "green", "failing": [], "flaky": ["lint"]})
+        self.assertEqual(tracker.whose_turn(p, cfg)["who"], "review")
+
+    def test_bots_and_automated_notices_are_not_reviewers(self):
+        t = self.turn(comments={"nodes": [comment("tauceti-review-bot", "2026-12-03T00:00:00Z"), comment("carol", "2026-12-03T00:00:00Z", "<!--tauceti-scoreboard--> ## AI review")]})
+        self.assertEqual(t["who"], "review")
+
+    def test_a_second_account_of_the_author_replies_for_the_author(self):
+        t = tracker.whose_turn(pr(author={"login": "roed-math"}, comments={"nodes": [comment("bob", "2026-12-03T00:00:00Z"), comment("roed314", "2026-12-03T01:00:00Z", "Agreed, done.")]}), CFG)
+        self.assertEqual((t["who"], t["on"]), ("reviewer", ["bob"]))
+
+    def test_a_review_posted_from_the_authors_account_asks_the_author(self):
+        t = self.turn(comments={"nodes": [comment("alice", "2026-12-03T00:00:00Z", "Reviewed `abc`. I found one issue to address.")]})
+        self.assertEqual((t["who"], t["reason"]), ("author", "comment by alice (AI review)"))
+
+
+class Classify(unittest.TestCase):
+    def test_a_file_outside_the_trees_makes_it_infrastructure(self):
+        self.assertTrue(tracker.outside(["TauCeti/A.lean", ".github/workflows/ci.yml"], ["TauCeti/"]))
+        self.assertFalse(tracker.outside(["TauCeti/A.lean", "TauCeti/B.lean"], ["TauCeti/"]))
+        self.assertFalse(tracker.outside([], ["TauCeti/"]))
+
+    def test_stacks_and_references_are_read_from_the_description(self):
+        deps, refs = tracker.references("Stacked on #169, which is stacked on #163. The worker side is TauCetiProject/TauCetiWorker#679; "
+                                        "see https://github.com/TauCetiProject/TauCetiProgress/pull/57.", "TauCetiFleet")
+        self.assertEqual(deps, ["TauCetiFleet#169", "TauCetiFleet#163"])
+        self.assertEqual(refs, ["TauCetiFleet#169", "TauCetiFleet#163", "TauCetiWorker#679", "TauCetiProgress#57"])
+
+
+class Resolution(unittest.TestCase):
+    def test_the_merge_queue_closes_what_it_lands(self):
+        r = tracker.resolution("TauCeti", pr(state="CLOSED", title="[Merged by Bors] - feat: a thing", closedAt="2026-12-04T00:00:00Z"), CFG)
+        self.assertEqual((r["outcome"], r["title"], r["at"]), ("merged", "feat: a thing", "2026-12-04T00:00:00Z"))
+
+    def test_a_closed_pull_request_carries_the_last_thing_said(self):
+        r = tracker.resolution("TauCetiWorker", pr(state="CLOSED", closedAt="2026-12-04T00:00:00Z", comments={"nodes": [comment("bob", "2026-12-03T23:59:00Z", "Closing as superseded by #9.")]}), CFG)
+        self.assertEqual((r["outcome"], r["last_comment"]["excerpt"]), ("closed", "Closing as superseded by #9."))
+
+
+if __name__ == "__main__":
+    unittest.main()

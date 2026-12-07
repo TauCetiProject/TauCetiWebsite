@@ -296,19 +296,21 @@
       this.zoom = d3.zoom().scaleExtent([.015, 900]).clickDistance(6)
         .wheelDelta(() => -d3.event.deltaY * (d3.event.deltaMode === 1 ? .05 : d3.event.deltaMode ? 1 : .002) * (d3.event.ctrlKey ? 1.6 : 3.2))
         .filter(() => !this.busy && !d3.event.button && (!d3.event.ctrlKey || d3.event.type === 'wheel'))
-        .on('zoom', () => { this.transform = d3.event.transform; if (!d3.event.sourceEvent) this.fallbackSpots = null; this.viewport.attr('transform', this.transform); this.aboveViewport.attr('transform', this.transform); this.scheduleRender(); this.scheduleFocus();
+        .on('zoom', () => { this.transform = d3.event.transform; const source = d3.event.sourceEvent; if (!source) this.fallbackSpots = null; else if (source.type === 'mousemove' || source.type === 'touchmove') this.holding = true; this.viewport.attr('transform', this.transform); this.aboveViewport.attr('transform', this.transform); this.scheduleRender(); this.scheduleFocus();
           // The stars move with the map in the same frame: a gesture's event comes before the frame's callbacks, and a travel's step is one of them.
           if (d3.event.sourceEvent) this.queueStars(); else this.paintStars(); });
-      // A drag holds the names lying over points in their spots (renderLabels); its release lets them go and places the
-      // names afresh, once, so that the picture at rest is the fresh choice whatever way the camera came. A wheel or a
-      // pinch changes the scale, which lets them go already; a click moves nothing.
-      this.zoom.on('start.hold', () => { this.gestureFrom = this.transform; })
-        .on('end.hold', () => {
-          const from = this.gestureFrom, t = this.transform;
-          this.gestureFrom = null;
-          if (!d3.event.sourceEvent || !this.fallbackSpots || !from || from.k !== t.k || (from.x === t.x && from.y === t.y)) return;
-          this.fallbackSpots = null; this.labelsDue = true; this.queueFrame();
-        });
+      // A drag holds the names lying over points in their spots (renderLabels) from its first move (above: a mouse's or a
+      // finger's, a pinch's too) until the gesture ends, by any way: a release, a wheel's or a travel's end, the window
+      // losing focus (letGo). Then, if any frame placed the names while they were held, they are placed afresh once,
+      // whatever the camera's net move, so that the picture at rest is always the fresh choice at that camera. No other
+      // frame (a hover, a selection, a resize, a travel) uses what was held.
+      this.letGo = () => {
+        this.holding = false;
+        if (!this.heldUsed) return;
+        this.heldUsed = false; this.fallbackSpots = null; this.labelsDue = true; this.queueFrame();
+      };
+      this.zoom.on('end.hold', this.letGo);
+      window.addEventListener('blur', this.letGo);
       this.svg.call(this.zoom).on('dblclick.zoom', null);
       // A gesture that starts on a name or the card goes to the zoom behaviour's own listeners on the map's SVG, called
       // for that SVG: its pointer positions, state and transitions, as when the names were drawn in it. The styles the
@@ -1598,8 +1600,9 @@
         const { box, anchor, sx, sy, shift } = at;
         label.shown = true; label.box = box; label.x = spot.screen || shift ? (sx - t.x) / k : spot.x; label.y = spot.screen ? (sy - t.y) / k : spot.y; label.above = !!spot.above; label.anchor = anchor; placed.push(box);
       };
-      // The fallback names of the frames before, while the reader drags the map (below, at the fallback search).
-      const memory = this.fallbackSpots, last = memory && memory.k === k && memory.width === this.width && memory.height === this.height ? memory.spots : null;
+      // The fallback names of the frames before, only while the reader drags the map (below, at the fallback search).
+      if (this.holding) this.heldUsed = true;
+      const memory = this.holding ? this.fallbackSpots : null, last = memory && memory.k === k && memory.width === this.width && memory.height === this.height ? memory.spots : null;
       const missed = [];
       labels.forEach(label => {
         // Widths come from measured text where a line has been drawn before;
@@ -1650,8 +1653,8 @@
       // under no more than twice its points and four more; it takes the pointer again where the spot has come clear.
       // Only a held name whose spot is lost is placed afresh. Choosing every frame made these names hop between spots and
       // blink out (issue #28's review). Held names come after every other name, and before the other fallback names.
-      // The drag's release lets them go and places the names afresh, once (the zoom's end.hold), and any other move of
-      // the camera (a change of scale, a travel, a fit, a resize, a new universe) lets them go too: the picture at rest
+      // Only a frame during a drag reads them (this.holding); the gesture's end lets them go and places the names
+      // afresh, once (letGo), and a change of scale, a resize or a new universe lets them go too: the picture at rest
       // is always the fresh choice at that camera. Only while the drag goes on can it differ; a name may move once at
       // the release.
       const spotKey = (label, spot) => spot.edge !== undefined ? 'edge:' + spot.edge : spot.x + ',' + spot.y + ',' + spot.anchor + ',' + !!spot.above;
@@ -2120,7 +2123,7 @@
       this.destroyed = true; clearTimeout(this.focusTimer);
       if (this.observer) this.observer.disconnect(); else window.removeEventListener('resize', this.resize);
       if (this.overlayWatch) this.overlayWatch.disconnect();
-      window.removeEventListener('scroll', this.chartMoved, { capture: true }); window.removeEventListener('resize', this.chartMoved);
+      window.removeEventListener('scroll', this.chartMoved, { capture: true }); window.removeEventListener('resize', this.chartMoved); window.removeEventListener('blur', this.letGo);
       clearTimeout(this.starTimer); if (this.starFrame) cancelAnimationFrame(this.starFrame); this.starTimer = this.starFrame = 0; if (this.unlisten) this.unlisten();
       this.releaseStars(); this.liveContext = this.scratchContext = this.starScratch = null; Object.entries(this.boxListeners).forEach(([type, listener]) => this.container.removeEventListener(type, listener, true));
       ['pointerup', 'pointercancel'].forEach(type => window.removeEventListener(type, this.pressEnded, true));

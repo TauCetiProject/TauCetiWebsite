@@ -72,6 +72,7 @@
     let applied = 0;                   // the `generated` time of the snapshot last applied
     let whole = false;                 // the list still holds all of that snapshot's (a fallback look replaces it)
     let appliedHere = false;           // a snapshot was applied on this page, not only recalled with the kept list
+    let confirmed = 0;                 // while whole, the time the list holds: the snapshot's, or search's answer since
     let since = 0;                     // changes are asked for from here (GitHub's clock, not the browser's)
     let needSnapshot = true, resync = true, catchUp = false, snapshotDue = 0, snapshotRetry = 0, lastSearch = 0, hiddenAt = 0;
     let unreachable = 0;               // the snapshot whose catch-up held more changes than CATCH_UP pages
@@ -161,17 +162,21 @@
       try {
         const saved = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null');
         if (!saved || saved.repo !== repo || !Array.isArray(saved.prs) || !(Date.now() - saved.at < CACHE_AGE)) return false;
-        saved.prs.forEach(pr => open.set(pr.number, { ...pr, fresh: false,
-                                                      roadmaps: (pr.roadmaps || []).filter(id => known.has(id)) }));
+        const prs = saved.prs.map(pr => ({ ...pr, fresh: false, roadmaps: (pr.roadmaps || []).filter(id => known.has(id)) }));
+        prs.forEach(pr => open.set(pr.number, pr));
         // A whole list is held as of its snapshot, so the same or an older one changes nothing and search catches up
         // from it; one from a fallback look may lack pull requests that are open, so any snapshot is applied over it.
-        // Either way what search said since stands. A list kept without these (an older page) is held as before.
+        // Either way what search said since stands. A list kept without these (an older page) is held as before, and
+        // so is an empty one, or one whose snapshot time is after the time it was kept.
         if (snapshotUrl) {
           const pairs = list => (Array.isArray(list) ? list : []).filter(e => Array.isArray(e) && Number.isSafeInteger(e[0])
                                                                             && Number.isFinite(e[1]));
           pairs(saved.seen).forEach(([number, t]) => seenAt.set(number, t));
           pairs(saved.closed).forEach(([number, t]) => closedAt.set(number, t));
-          if (saved.whole === true && Number.isFinite(saved.based) && saved.based > 0) { applied = saved.based; whole = true; }
+          if (saved.whole === true && open.size && Number.isFinite(saved.at) && Number.isFinite(saved.based) && saved.based > 0
+              && saved.based <= Math.min(saved.at, Date.now()) + FUTURE) {
+            applied = saved.based; whole = true; confirmed = saved.at;
+          }
         }
         const at = new Date(saved.at);
         rememberedNote = `Showing the pull requests open at ${at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
@@ -270,11 +275,11 @@
         const serverNow = Date.parse(response.headers.get('Date')) || Date.now();
         if (!body || body.repo !== repo || !Array.isArray(body.prs) || body.prs.length > SNAPSHOT_MAX || !generated
             || serverNow - generated > maxAge || generated - serverNow > FUTURE) return null;
-        const whole = n => Number.isSafeInteger(n) && n > 0;
-        const prs = body.prs.filter(p => p && typeof p === 'object' && whole(p.number)).map(p => ({
+        const counting = n => Number.isSafeInteger(n) && n > 0;
+        const prs = body.prs.filter(p => p && typeof p === 'object' && counting(p.number)).map(p => ({
           number: p.number, title: text(p.title), user: text(p.user), created: text(p.created),
           labels: Array.isArray(p.labels) ? p.labels.filter(label => typeof label === 'string') : [] }));
-        const recent = (Array.isArray(body.recent) ? body.recent : []).filter(r => r && typeof r === 'object' && whole(r.number))
+        const recent = (Array.isArray(body.recent) ? body.recent : []).filter(r => r && typeof r === 'object' && counting(r.number))
           .map(r => ({ number: r.number, state: r.state === 'merged' ? 'merged' : 'closed' }));
         return { generated, prs, recent };
       } catch (error) {
@@ -313,6 +318,7 @@
         if (!open.has(number)) open.set(number, pull(item, !quiet && Date.parse(item.created_at) > started - OVERLAP));
         else open.set(number, pull(item, open.get(number).fresh));
       });
+      confirmed = whole ? Math.max(confirmed, snapshot.generated) : snapshot.generated;
       applied = snapshot.generated;
       whole = appliedHere = true;
       return true;
@@ -399,7 +405,8 @@
             snapshot = null;              // whatever it held, it could not be used
           }
           // A catch-up from this same snapshot already found more changes than it can read: page as before instead.
-          if (snapshot && !newer && unreachable === applied) snapshot = null;
+          // So too with an older snapshot while a fallback look's list stands, which may lack open pull requests.
+          if (snapshot && !newer && (unreachable === applied || !whole)) snapshot = null;
           if (newer === 'doubt') {
             needSnapshot = true;          // read it again next look; meanwhile keep the stars, and search as usual
             if (!appliedHere) fallBack = true;
@@ -407,12 +414,13 @@
             if (resync) { since = applied - MARGIN; catchUp = true; }
             needSnapshot = resync = false;
             snapshotDue = now + SNAPSHOT_REFRESH;
-            status = { ...status, updated: appliedHere ? new Date(applied) : status.updated, error: null };
+            status = { ...status, updated: new Date(confirmed), error: null };
             // A newer snapshot is shown and kept at once, before search is asked for what changed since: that answer
-            // may be slow, or refused. It is kept as of its own time, so a reload while search has not confirmed it
-            // says how old it is; a search that answers keeps the list again as of then.
+            // may be slow, or refused. It is kept as of its own time (or of a later search answer the list already
+            // holds), so a reload while search has not confirmed it says how old it is; a search that answers keeps
+            // the list again as of then.
             if (newer) {
-              remember(Math.min(applied, Date.now()));
+              remember(Math.min(confirmed, Date.now()));
               publish();
               setTimeout(() => { prune(); publish(); }, LINGER + 500);
             }
@@ -434,6 +442,7 @@
             await applyChanges(found.items, first, now, found.complete);
             if (!found.complete) { needSnapshot = resync = true; if (catchUp) unreachable = applied; }
             catchUp = false;
+            confirmed = now;
             status = { ...status, updated: new Date(now), error: null };
             next = INTERVAL;
           } else {

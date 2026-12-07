@@ -273,6 +273,8 @@ test('a reload with an older snapshot, while search refuses, keeps the newer kep
   assert.equal(r.stars().size, 1499);
   assert.ok(!r.stars().has(20));
   assert.ok(!JSON.parse(storage.get('tauceti-live-v1')).prs.some(pr => pr.number === 20));
+  assert.equal(JSON.parse(storage.get('tauceti-live-v1')).at, T0, 'kept as of what search confirmed, not the snapshot');
+  assert.equal(r.last().status.updated, iso(T0).replace('Z', '.000Z'));
   // Search answers again: caught up, and kept as of then.
   github.refuse = false;
   await r.advance(10 * 60e3);
@@ -294,6 +296,87 @@ test('a kept list from a fallback look may lack open pull requests: a reload app
   q.live.start();
   await q.advance(0);
   assert.equal(q.stars().size, 1500, 'the same snapshot, older than the kept list, fills in what it lacked');
+});
+
+test('a reload keeps a pull request search saw reopened after the snapshot', async () => {
+  const github = new GitHub(1500, T0);
+  github.close(25, T0 - 90e3);                 // closed before the snapshot,
+  github.reopen(25, T0 - 30e3);                // reopened after it: search says so
+  const storage = new Map();
+  const p = page(SOURCE, {github, snapshot: SNAPSHOT, snapshotAt: () => T0 - 60e3, storage});
+  p.live.start();
+  await p.advance(0);
+  assert.ok(p.stars().has(25));
+  github.refuse = true;
+  const r = page(SOURCE, {github, snapshot: SNAPSHOT, snapshotAt: () => T0 - 45e3, storage});
+  r.live.start();
+  await r.advance(0);
+  assert.ok(r.stars().has(25), 'a newer snapshot, written before it reopened, does not take it away');
+  assert.equal(r.stars().size, 1500);
+});
+
+test('a reload of a whole kept list with a snapshot that would take most stars away pages, as without a kept list', async () => {
+  const github = new GitHub(1500, T0);
+  const storage = new Map();
+  const p = page(SOURCE, {github, snapshot: SNAPSHOT, snapshotAt: () => T0 - 60e3, storage});
+  p.live.start();
+  await p.advance(0);
+  const truncated = server => { const s = github.snapshot(server - 30e3); s.prs = s.prs.slice(0, 100); s.count = 100; return s; };
+  const q = page(SOURCE, {github, snapshot: SNAPSHOT, body: truncated, storage});
+  q.live.start();
+  await q.advance(0);
+  assert.deepEqual(q.kinds(), ['snapshot', 'open', 'open', 'open', 'open', 'open', 'open', 'open', 'open', 'open', 'open']);
+});
+
+test('a kept list that cannot be used is not half recalled, and a bad snapshot time in it is not believed', async () => {
+  const github = new GitHub(1500, T0);
+  github.refuse = true;
+  const one = {number: 1, title: 'Pull request 1', url: `https://github.com/${REPO}/pull/1`, user: 'u', created: T0 - 1e6, roadmaps: ['R1'], fresh: false};
+  const broken = page(SOURCE, {github, snapshot: SNAPSHOT, snapshotStatus: () => 404,
+    storage: new Map([['tauceti-live-v1', JSON.stringify({repo: REPO, at: T0, prs: [one, null]})]])});
+  broken.live.start();
+  await broken.advance(0);
+  assert.equal(broken.last().items.length, 0, 'nothing from a list that could not be read');
+  github.refuse = false;
+  for (const kept of [{based: 1e16, prs: [one]}, {based: T0 + 60 * 60e3, prs: [one]}, {based: T0 - 60e3, prs: []}]) {
+    const q = page(SOURCE, {github, snapshot: SNAPSHOT, snapshotAt: () => T0 - 60e3,
+      storage: new Map([['tauceti-live-v1', JSON.stringify({repo: REPO, at: T0, whole: true, seen: [], closed: [], ...kept})]])});
+    q.live.start();
+    await q.advance(0);
+    assert.deepEqual(q.kinds(), ['snapshot', 'changes'], JSON.stringify(kept.based));
+    assert.equal(q.stars().size, 1500, JSON.stringify(kept));
+  }
+});
+
+test('the snapshot read again does not set the time shown back when search then refuses', async () => {
+  const github = new GitHub(1500, T0);
+  const p = page(SOURCE, {github, snapshot: SNAPSHOT, snapshotAt: () => T0 - 60e3});
+  p.live.start();
+  await p.advance(9 * 60e3 + 30e3);
+  const confirmed = p.last().status.updated;
+  assert.ok(Date.parse(confirmed) >= T0 + 9 * 60e3);
+  github.refuse = true;
+  await p.advance(2 * 60e3);
+  assert.equal(p.requests.filter(r => r.url === SNAPSHOT).length, 2);
+  assert.equal(p.last().status.error, 'GitHub asked us to wait');
+  assert.equal(p.last().status.updated, confirmed);
+});
+
+test('an older snapshot read during a fallback does not end it while the list lacks what paging could not see', async () => {
+  const github = new GitHub(1500, T0);
+  let reads = 0;
+  const p = page(SOURCE, {github, snapshot: SNAPSHOT, snapshotStatus: () => (reads++ === 1 ? 404 : 200),
+                          snapshotAt: () => reads === 3 ? T0 - 10 * 60e3 : T0 - 5 * 60e3});
+  p.live.start();
+  await p.advance(17 * 60e3);
+  assert.equal(reads, 3, 'the snapshot, not found, then an older one');
+  const third = p.requests.map(r => r.url).lastIndexOf(SNAPSHOT);
+  await p.advance(3 * 60e3);
+  assert.ok(p.kinds().slice(third + 1).length && p.kinds().slice(third + 1).every(k => k === 'open'), 'still paging');
+  assert.equal(p.stars().size, 1000);
+  await p.advance(5 * 60e3);
+  assert.equal(reads, 4);
+  assert.equal(p.stars().size, 1500, 'the snapshot it had applied, read again');
 });
 
 test('a list kept by an older page (without what the snapshot was) is held as before', async () => {

@@ -180,7 +180,7 @@ document.addEventListener("DOMContentLoaded", function () {
     } else if (by === "repo") {
       data.repos.forEach(function (r) { add(r, prs.filter(function (p) { return p.repo === r; })); });
     } else {
-      data.groups.forEach(function (g, i) { add((i + 1) + ". " + g.title, prs.filter(function (p) { return p.group === g.id; }), g.note); });
+      data.groups.forEach(function (g, i) { add((i + 1) + ". " + g.title, prs.filter(function (p) { return p.group === g.id; }), g.scope); });
       var known = data.groups.map(function (g) { return g.id; });
       add("Not yet placed", prs.filter(function (p) { return known.indexOf(p.group) < 0; }), "No topic has been given to these in tracker/annotations.json.");
     }

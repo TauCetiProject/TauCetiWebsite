@@ -41,6 +41,10 @@ the review app's tests pass against the data repository (`REVIEW_DATA_REPO`).
   each with who it waits on, and what was merged or closed in the last days. `tracker/annotations.json`
   gives a pull request its topic group, a note and its place in the group; edit it by hand or have an
   agent propose changes. A pull request it does not name is listed under "Not yet placed".
+  `scripts/tracker_annotate.py` is how they get placed: `prepare` prints the pull requests not yet in
+  a group, with their descriptions and links; an agent following `src/agent/infra-annotate.md` (served at
+  `/infra-annotate.md`) writes a proposal; `apply` checks it and merges it into `tracker/annotations.json`,
+  to go up as a pull request for a person to accept.
   For agents it also writes `data/infra/LOGIN.json` and `.md` (what waits on each person, with the next
   action and a link to what changed since their last review) and `data/infra/unreviewed.*`;
   `src/agent/infra.md`, served at `/infra.md`, is their guide.

@@ -90,7 +90,7 @@ function page(source, {github, snapshot = '', snapshotAt = () => T0, snapshotSta
       if (github.refuse) return json({message: 'rate limited'}, 403, {'x-ratelimit-reset': String(Math.ceil(clock.now / 1000) + 30)});
       const q = u.searchParams.get('q'), page = Number(u.searchParams.get('page')), per = Number(u.searchParams.get('per_page'));
       if (github.blank && q.includes('updated:')) return json({total_count: 0, incomplete_results: true, items: []});   // timed out, nothing found
-      let list = [...github.prs.values()].filter(pr => pr.created <= clock.now).map(pr => ({...pr, ...github.lag.get(pr.number)}));
+      let list = [...github.prs.values()].filter(pr => pr.created <= clock.now - skew)   // GitHub's clock.map(pr => ({...pr, ...github.lag.get(pr.number)}));
       let partial = false;
       if (q.includes('is:open')) list = list.filter(pr => pr.state === 'open').sort((a, b) => a.created - b.created);
       else {
@@ -780,6 +780,63 @@ test('paging without a snapshot: a partial answer after a long time hidden is no
   assert.ok(p.changes.some(c => c.items.some(i => i.number === 31 && i.state === 'closed')), 'gone between two whole looks: fades');
 });
 
+// The harness's `skew` is how far the browser's clock is ahead of the server's.
+test('a closing search saw is held against an older snapshot whatever the browser\'s clock says', async () => {
+  for (const ahead of [90, -90]) for (const dateHeader of [true, false]) {
+    const S = T0 - ahead * 60e3;               // the server's time when the page starts
+    const github = new GitHub(300, S);
+    let written = S - 60e3;
+    const p = page(SOURCE, {github, snapshot: SNAPSHOT, snapshotAt: () => written, skew: ahead * 60e3, dateHeader});
+    p.live.start();
+    await p.advance(0);
+    github.later.push({at: T0 + 30e3, fn: () => github.close(30, S + 30e3)});
+    github.later.push({at: T0 + 5 * 60e3, fn: () => github.edit(5, S + 5 * 60e3, 'Renamed')});   // search moves on
+    await p.advance(9 * 60e3);
+    assert.equal(p.stars().size, 299, `${ahead} ${dateHeader}`);
+    written = S + 15e3;                        // newer than the first, written before the closing
+    await p.advance(3 * 60e3);
+    assert.ok(!p.stars().has(30), `${ahead} ${dateHeader}: not brought back`);
+    assert.equal(p.kinds().includes('open'), !dateHeader, `${ahead} ${dateHeader}: without the header the file looks too old or too new, so the page pages`);
+  }
+});
+
+test('a browser ninety minutes slow keeps its hole, snapshot and the age of its whole list across a reload', async () => {
+  const S = T0 + 90 * 60e3;
+  const github = new GitHub(1500, S);
+  for (let n = 1; n <= 900; n += 1) github.edit(n, S - 50e3 + n * 50, `Renamed ${n}`);   // more than a catch-up holds
+  const storage = new Map();
+  const p = page(SOURCE, {github, snapshot: SNAPSHOT, snapshotAt: () => S - 60e3, skew: -90 * 60e3, dateHeader: true, storage});
+  p.live.start();
+  await p.advance(0);
+  assert.equal(p.last().status.limited, true, 'passed over');
+  const q = page(SOURCE, {github, snapshot: SNAPSHOT, snapshotAt: () => S - 60e3, skew: -90 * 60e3, dateHeader: true, storage});
+  q.live.start();
+  await q.advance(0);
+  assert.deepEqual(q.kinds(), ['snapshot', 'changes'], 'the kept snapshot holds: the same file read again is no catch-up from it');
+  assert.equal(q.last().status.limited, true, 'the hole too');
+  // A whole list kept, reloaded seventy minutes later with no file: no whole list for over an hour.
+  const whole = new Map();
+  const a = page(SOURCE, {github: new GitHub(300, S), snapshot: SNAPSHOT, snapshotAt: () => S - 60e3, skew: -90 * 60e3, dateHeader: true, storage: whole});
+  a.live.start();
+  await a.advance(0);
+  assert.equal(a.last().status.limited, false);
+  const b = page(SOURCE, {github: new GitHub(300, S), snapshot: SNAPSHOT, snapshotStatus: () => 404, skew: -90 * 60e3, dateHeader: true, storage: whole});
+  b.clock.now = T0 + 70 * 60e3;
+  b.live.start();
+  await b.advance(0);
+  assert.equal(b.last().status.limited, true);
+});
+
+test('a browser ninety minutes fast shows the snapshot\'s time on its own clock', async () => {
+  const github = new GitHub(300, T0 - 90 * 60e3);
+  github.refuse = true;
+  const p = page(SOURCE, {github, snapshot: SNAPSHOT, snapshotAt: server => server - 60e3, skew: 90 * 60e3, dateHeader: true});
+  p.live.start();
+  await p.advance(0);
+  assert.equal(p.last().status.updated, iso(T0 - 60e3).replace('Z', '.000Z'));
+  assert.equal(p.last().status.limited, false);
+});
+
 test('a list kept by an older page (without what the snapshot was) is held as before', async () => {
   const github = new GitHub(1500, T0);
   github.close(20, T0 - 30e3);
@@ -974,7 +1031,7 @@ test('a snapshot with entries of the wrong types keeps the good ones; an unusabl
 });
 
 test("the snapshot's age is judged by the server's clock when its Date header can be read", async () => {
-  const github = new GitHub(250, T0);
+  const github = new GitHub(250, T0 - 90 * 60e3);   // the server's clock is ninety minutes behind the browser's
   const ahead = page(SOURCE, {github, snapshot: SNAPSHOT, snapshotAt: server => server - 60e3, skew: 90 * 60e3, dateHeader: true});
   ahead.live.start();
   await ahead.advance(0);

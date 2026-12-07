@@ -98,7 +98,8 @@
     let hole = 0;                      // changes before this (GitHub's clock) were passed over; a newer snapshot fills them
     let short = false;                 // the list is from search alone, which gave less than it holds
     const pagedOpen = new Map();       // number -> when a look through every open pull request last gave it (snapshot address)
-    let skew = 0;                      // the server's clock less the browser's, where the snapshot's Date header says
+    let skew = 0;                      // the server's clock less the browser's, where the snapshot's Date header says (it is
+                                       // 0 without one, as then the snapshot's age is judged by the browser's clock too)
     let applied = 0;                   // the `generated` time of the snapshot last applied
     let whole = false;                 // the list holds all of that snapshot's, and what search has said since
     let appliedHere = false;           // a snapshot was applied on this page, not only recalled with the kept list
@@ -157,12 +158,12 @@
     async function landedOnMain() {
       const landed = new Set();
       if (Date.now() < coreWaitUntil) return landed;
-      const since = new Date(Date.now() - LANDED).toISOString().replace(/\.\d+Z$/, 'Z');
+      const since = new Date(Date.now() + skew - LANDED).toISOString().replace(/\.\d+Z$/, 'Z');   // GitHub's clock
       try {
         const response = await fetch(`${API}/repos/${repo}/commits?sha=${encodeURIComponent(branch)}&since=${since}&per_page=100`,
                                      { headers: { Accept: 'application/vnd.github+json' } });
         if (!response.ok) {
-          const reset = Number(response.headers.get('x-ratelimit-reset')) * 1000 || 0;
+          const reset = Number(response.headers.get('x-ratelimit-reset')) * 1000 - skew || 0;   // on the browser's clock
           coreWaitUntil = reset > Date.now() ? reset : Date.now() + 15 * 60 * 1000;
           return landed;
         }
@@ -182,12 +183,14 @@
     // With a snapshot address it also keeps what a reload needs to hold on to it against an older snapshot: the
     // snapshot it is based on (`based`), whether it holds all of that snapshot's (`whole`; not a list from search
     // alone), what search has said since that snapshot (`seen`, `closed`: only the pull requests it changed), and
-    // where search was to be asked from next (`since`), and before when it passed over changes (`hole`).
+    // where search was to be asked from next (`since`), before when it passed over changes (`hole`), and the server's
+    // clock less the browser's (`skew`): `based`, `seen`, `closed`, `since` and `hole` are on GitHub's clock, `at` on
+    // the browser's.
     function remember(at = Date.now()) {
       try {
         const kept = { repo, at, prs: [...open.values()].map(pr => ({ ...pr, fresh: false })) };
         if (snapshotUrl) Object.assign(kept, { based: applied, whole, seen: [...seenAt].filter(([, t]) => t >= applied),
-                                               closed: [...closedAt], since, hole });
+                                               closed: [...closedAt], since, hole, skew });
         localStorage.setItem(CACHE_KEY, JSON.stringify(kept));
       } catch (error) { /* nothing to do */ }
     }
@@ -208,13 +211,15 @@
                                                                             && Number.isFinite(e[1]));
           pairs(saved.seen).forEach(([number, t]) => seenAt.set(number, t));
           pairs(saved.closed).forEach(([number, t]) => closedAt.set(number, t));
+          if (Number.isFinite(saved.skew)) skew = saved.skew;
+          const server = t => t + skew;       // a time on the browser's clock, on the server's
           if (Number.isFinite(saved.at) && Number.isFinite(saved.based) && saved.based > 0
-              && saved.based <= Math.min(saved.at, Date.now()) + FUTURE) {
+              && saved.based <= server(Math.min(saved.at, Date.now())) + FUTURE) {
             applied = saved.based;
             if (saved.whole === true && open.size) {
-              whole = true; confirmed = saved.at; completeAt = applied;
-              const sane = t => Number.isFinite(t) && t > 0 && t <= Date.now() + FUTURE;
-              if (sane(saved.since) && saved.since >= Date.now() - CACHE_AGE) since = saved.since;   // lifted to the snapshot's when used
+              whole = true; confirmed = saved.at; completeAt = applied - skew;
+              const sane = t => Number.isFinite(t) && t > 0 && t <= server(Date.now()) + FUTURE;
+              if (sane(saved.since) && saved.since >= server(Date.now()) - CACHE_AGE) since = saved.since;   // lifted to the snapshot's when used
               if (sane(saved.hole)) hole = Math.max(saved.hole, applied);
             }
           }
@@ -296,7 +301,8 @@
         remember();
         schedule(INTERVAL);
       } catch (error) {
-        const wait = error.reset && error.reset > Date.now() ? error.reset - Date.now() + 5000 : 3 * INTERVAL;
+        const reset = error.reset ? error.reset - skew : 0;   // GitHub's time, on the browser's clock (skew is 0 without a snapshot)
+        const wait = reset > Date.now() ? reset - Date.now() + 5000 : 3 * INTERVAL;
         const why = error.status === 403 || error.status === 429 ? 'GitHub asked us to wait' : 'GitHub could not be reached';
         status = { ...status, error: remembered && first ? `${rememberedNote}; ${why}` : why };
         schedule(Math.max(wait, MIN_GAP));
@@ -378,7 +384,7 @@
         if (!open.has(number)) open.set(number, pull(item, !quiet && Date.parse(item.created_at) > started - OVERLAP));
         else open.set(number, pull(item, open.get(number).fresh));
       });
-      confirmed = whole ? Math.max(confirmed, snapshot.generated) : snapshot.generated;
+      confirmed = whole ? Math.max(confirmed, snapshot.generated - skew) : snapshot.generated - skew;   // the browser's clock
       applied = snapshot.generated;
       short = false;
       whole = appliedHere = true;
@@ -439,7 +445,7 @@
           else open.set(number, pull(item, open.get(number).fresh));
           return;
         }
-        closedAt.set(number, Date.parse(item.closed_at) || now);
+        closedAt.set(number, Date.parse(item.closed_at) || now + skew);
         const pr = open.get(number);
         if (!pr) return;
         open.delete(number);
@@ -537,7 +543,8 @@
         }
         if (!fallBack) { first = false; remember(); }
       } catch (error) {
-        const wait = error.reset && error.reset > Date.now() ? error.reset - Date.now() + 5000 : 3 * INTERVAL;
+        const reset = error.reset ? error.reset - skew : 0;   // GitHub's time, on the browser's clock
+        const wait = reset > Date.now() ? reset - Date.now() + 5000 : 3 * INTERVAL;
         const why = error.status === 403 || error.status === 429 ? 'GitHub asked us to wait' : 'GitHub could not be reached';
         // Once a snapshot is shown the stars are its, not the remembered list's.
         status = { ...status, error: remembered && first && !appliedHere ? `${rememberedNote}; ${why}` : why };
@@ -555,7 +562,9 @@
       const cutoff = Date.now() - LINGER;
       leaving.forEach((entry, number) => { if (entry.at < cutoff) leaving.delete(number); });
       open.forEach(pr => { pr.fresh = false; });
-      closedAt.forEach((at, number) => { if (at < Date.now() - LANDED) closedAt.delete(number); });
+      // A closing matters only against a snapshot written before it, and only one newer than the snapshot applied can
+      // be applied: one before that is dropped, on GitHub's clock alone. (Without a snapshot nothing is kept here.)
+      closedAt.forEach((at, number) => { if (at < applied) closedAt.delete(number); });
       seenAt.forEach((at, number) => { if (at < applied - MARGIN) seenAt.delete(number); });
       while (asked.length && asked[0] <= Date.now() - 60 * 1000) asked.shift();
     }

@@ -741,6 +741,24 @@ test('a snapshot that stops coming: search keeps the whole list, which says it m
   assert.equal(p.last().status.limited, false);
 });
 
+test('a snapshot after a long time hidden takes away quietly what went without its recent list saying how', async () => {
+  const github = new GitHub(1500, T0);
+  const p = page(SOURCE, {github, snapshot: SNAPSHOT, snapshotAt: now => now - 60e3});
+  p.live.start();
+  await p.advance(0);
+  await p.visibility('hidden');
+  github.close(30, T0 + 60 * 60e3, {bors: true});   // landed through bors nine hours before the next file
+  await p.advance(10 * 60 * 60e3);
+  github.close(31, p.clock.now - 5 * 60e3);         // closed in the file's recent list
+  const before = p.changes.length;
+  await p.visibility('visible');
+  await p.advance(0);
+  assert.ok(!p.stars().has(30) && !p.stars().has(31));
+  const after = p.changes.slice(before).flatMap(c => c.items);
+  assert.ok(!after.some(i => i.number === 30), 'no fade for the one that landed long before');
+  assert.ok(after.some(i => i.number === 31 && i.state === 'closed'), 'the recent one fades as the file says');
+});
+
 test('every search counts toward one budget: never more than ten in any minute', async () => {
   const github = new GitHub(1500, T0 - 2 * 60 * 60e3);
   churn(github, T0 - 55 * 60e3, T0 + 10 * 60e3, 16);           // over 800 changes since the snapshot

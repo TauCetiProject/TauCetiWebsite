@@ -36,7 +36,8 @@
    Meanwhile search goes on saying what changes in the list the page has; when the page has
    no list from a file it pages as it does without one, keeping, while search gives less than
    it holds, what search did not give. When no file or whole answer has been had for longer
-   than that, the status says so (`limited`).
+   than that, the status says so (`limited`). A file after a long gap removes quietly the
+   pull requests that went without its recent list saying how.
    Without a snapshot address the page behaves exactly as described above. */
 (function () {
   'use strict';
@@ -60,6 +61,8 @@
   const SNAPSHOT_MAX = 20000;              // a snapshot listing more pull requests than this is not used
   const SNAPSHOT_BYTES = 8 * 1024 * 1024;  // nor one larger than this
   const FUTURE = 5 * 60 * 1000;            // nor one written more than this after the server's "now"
+  const RECENT = 15 * 60 * 1000;           // a snapshot's recent list holds the closings this long before it was
+                                           // written (scripts/live_stars.mjs)
 
   function create(options) {
     const repo = options.repo, labelPrefix = options.labelPrefix || 'roadmap/', idPrefix = options.idPrefix || '';
@@ -318,10 +321,14 @@
     // mass closing: it is not applied ('doubt'), and the next look reads the file again. The drop is believed when
     // a second, newer file agrees (two files, as the same file read again is no second opinion).
     // The snapshot last applied is applied again over a list that is not whole (one kept from search alone).
+    // A pull request that has gone without the recent list saying how, when the snapshot before was written more than
+    // that list's RECENT minutes before (a tab long hidden, or files long missing or late), leaves quietly: it may
+    // have landed, and search did not say.
     function applySnapshot(snapshot, quiet, now) {
       if (snapshot.generated < applied || snapshot.generated === applied && whole) return false;
       const listed = new Map(snapshot.prs.map(p => [p.number, p]));
       const states = new Map(snapshot.recent.map(r => [r.number, r.state]));
+      const late = snapshot.generated - applied > RECENT;
       const newer = number => (seenAt.get(number) || 0) >= snapshot.generated;
       const going = [...open.keys()].filter(number => !listed.has(number) && open.get(number).created < snapshot.generated && !newer(number));
       if (open.size >= 100 && going.length > open.size / 2) {
@@ -332,7 +339,7 @@
         const pr = open.get(number);
         if (listed.has(number) || pr.created >= snapshot.generated || newer(number)) return;
         open.delete(number);
-        if (!quiet) leaving.set(number, { pr, state: states.get(number) === 'merged' ? 'merged' : 'closed', at: now });
+        if (!quiet && (states.has(number) || !late)) leaving.set(number, { pr, state: states.get(number) === 'merged' ? 'merged' : 'closed', at: now });
       });
       listed.forEach((p, number) => {
         if ((closedAt.get(number) || 0) >= snapshot.generated || (open.has(number) && newer(number))) return;

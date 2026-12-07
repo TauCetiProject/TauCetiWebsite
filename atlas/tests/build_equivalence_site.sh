@@ -14,6 +14,8 @@
 #             as they are. Give the same folder to both builds, so that they read the same snapshots.
 #   OUT       the site to write: OUT/atlas/ (the pages, as scripts/build_atlas.sh writes them) and OUT/static/ (the
 #             site bar the pages link to), to be served at /
+# ATLAS_PAGES=atlas builds only the all-roadmaps page, not the Tau Ceti page (build.py --tauceti), for a site whose
+# comparison does not open that page (--quick).
 #
 # This is scripts/build_atlas.sh, except that it does not fetch the data repository's tip and fetches the snapshots
 # only once for the two builds, so that both read exactly the same data. The build itself writes no date or time into
@@ -54,17 +56,21 @@ done
     cp -R "$SNAPSHOTS/." .
   fi
   python3 scripts/build.py > /dev/null
-  python3 scripts/build.py --tauceti > /dev/null
+  [ "${ATLAS_PAGES:-}" = atlas ] || python3 scripts/build.py --tauceti > /dev/null
 )
 
 rm -rf "$OUT/atlas" "$OUT/static"
 mkdir -p "$OUT/atlas/tauceti" "$OUT/static/js"
 cp "$DATA/index.html" "$DATA/definitions.html" "$OUT/atlas/"
-cp "$DATA/tauceti/index.html" "$DATA/tauceti/areas.json" "$OUT/atlas/tauceti/"
 cp -R "$DATA/atlas-data" "$OUT/atlas/atlas-data"
-cp -R "$DATA/tauceti/atlas-data" "$OUT/atlas/tauceti/atlas-data"
+if [ "${ATLAS_PAGES:-}" != atlas ]; then
+  cp "$DATA/tauceti/index.html" "$DATA/tauceti/areas.json" "$OUT/atlas/tauceti/"
+  cp -R "$DATA/tauceti/atlas-data" "$OUT/atlas/tauceti/atlas-data"
+fi
 python3 "$CHECKOUT/scripts/atlas_nav.py" "$OUT/atlas"
-sed -i -E 's/(sitebar\.(css|js)\?v=)[0-9]{14}/\1equivalence/g' "$OUT/atlas/index.html" "$OUT/atlas/tauceti/index.html"
+for page in "$OUT/atlas/index.html" "$OUT/atlas/tauceti/index.html"; do
+  [ ! -f "$page" ] || sed -i -E 's/(sitebar\.(css|js)\?v=)[0-9]{14}/\1equivalence/g' "$page"
+done
 cp "$CHECKOUT/static/sitebar.css" "$OUT/static/"
 cp "$CHECKOUT/static/js/sitebar.js" "$OUT/static/js/"
 echo "built $(git -C "$CHECKOUT" rev-parse --short HEAD 2>/dev/null || echo "$CHECKOUT") into $OUT"

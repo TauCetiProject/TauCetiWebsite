@@ -11,12 +11,16 @@ the text itself for a stylesheet). Exit status 0: HEAD_SITE is written. 4: the c
 build reads to make the data changed, the page's template or the website's site bar changed, a file was added or
 removed, or a changed file's old text is not found exactly once in a page); nothing is written. 2: bad arguments.
 
+--check BASE_CHECKOUT HEAD_CHECKOUT: only say whether the head's site can be made this way (exit status 0 or 4), before
+any build, so that a base whose site will not be reused need not be built in full.
+
 --work DATA: DATA is the base's build left in the data checkout (build_equivalence_site.sh with ATLAS_KEEP_BUILD=1).
 Its pages get the same replacement and its src/ the head's files, so that it is what a build of the head would leave
 there, for the Atlas's own browser suites.
 
-What build.py derives with Node (scripts/derive.js) runs landmarks.js, presentation.js and references.js, so a change
-to any of them needs a full build too.
+Which files are inlined as they are is read from the base's scripts/build.py (its `assets` and `style_paths`), and
+which of them the build also runs with Node to make the data from scripts/derive.js (`source('...')`, today
+landmarks.js, presentation.js and references.js): a change to one of those needs a full build too.
 """
 import filecmp
 import re
@@ -24,9 +28,17 @@ import shutil
 import sys
 from pathlib import Path
 
-# Inlined as they are (build.py, `assets` and `style_paths`). Not derive.js's three.
-SCRIPTS = ['src/markdown.js', 'src/universe.js', 'src/graph.js', 'src/camera.js', 'src/progress.js', 'src/lazy.js', 'src/live.js', 'src/app.js']
-STYLES = ['src/style.css', 'src/voyager.css']
+
+
+def inlined_as_they_are(checkout):
+    """The src/ files build.py puts into the page as they are, less those derive.js also runs at build time."""
+    build = (checkout / 'atlas/scripts/build.py').read_text(encoding='utf-8')
+    derive = (checkout / 'atlas/scripts/derive.js').read_text(encoding='utf-8')
+    inlined = set(re.findall(r'"(src/[\w.-]+\.(?:js|css))"', build))
+    run_by_derive = {'src/' + name for name in re.findall(r"['\"]([\w.-]+\.js)['\"]", derive)}
+    if not inlined or 'src/graph.js' not in inlined or not run_by_derive:
+        needs_build('scripts/build.py or scripts/derive.js no longer read as expected')
+    return {f'atlas/{p}' for p in inlined - run_by_derive}
 # What else in atlas/ the build reads: any change there needs a full build. (README, tests and the Atlas's own
 # workflows are not read by the build.)
 BUILD_INPUTS = ['src', 'scripts', 'vendor', 'NOTICE', 'LICENSE']
@@ -93,6 +105,16 @@ def main():
     work = None
     if '--work' in args:
         i = args.index('--work'); work = Path(args[i + 1]).resolve(); del args[i:i + 2]
+    if args[:1] == ['--check'] and len(args) == 3:
+        base, head = (Path(a).resolve() for a in args[1:])
+        changed, added_or_removed = changes(base, head)
+        if added_or_removed:
+            needs_build('added or removed: ' + ', '.join(added_or_removed))
+        other = [p for p in changed if p not in inlined_as_they_are(base)]
+        if other:
+            needs_build('changed: ' + ', '.join(other))
+        print('rebundle: the head can be made from the base' + (': ' + ', '.join(changed) if changed else ' (no change)'))
+        return 0
     if len(args) != 4:
         print(__doc__.split('\n\n')[1], file=sys.stderr)
         return 2
@@ -100,7 +122,7 @@ def main():
     changed, added_or_removed = changes(base, head)
     if added_or_removed:
         needs_build('added or removed: ' + ', '.join(added_or_removed))
-    inlined = {f'atlas/{p}' for p in SCRIPTS + STYLES}
+    inlined = inlined_as_they_are(base)
     other = [p for p in changed if p not in inlined]
     if other:
         needs_build('changed: ' + ', '.join(other))

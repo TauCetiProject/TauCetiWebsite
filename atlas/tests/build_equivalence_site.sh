@@ -49,8 +49,12 @@ done
     git ls-files --modified --others -- data | while IFS= read -r f; do
       mkdir -p "$SNAPSHOTS/$(dirname "$f")"; cp "$f" "$SNAPSHOTS/$f"
     done
+    # The three snapshots are kept whether or not the fetch changed them: one that came back as the data
+    # repository already has it is not in that list.
+    mkdir -p "$SNAPSHOTS/data"
     for f in tauceti-progress.json tauceti-prs.json tauceti-prs-readmes.json; do
-      [ -s "$SNAPSHOTS/data/$f" ] || { echo "the snapshot fetch wrote no data/$f" >&2; exit 1; }
+      [ -s "data/$f" ] || { echo "the snapshot fetch left no data/$f" >&2; exit 1; }
+      cp "data/$f" "$SNAPSHOTS/data/$f"
     done
   else
     cp -R "$SNAPSHOTS/." .

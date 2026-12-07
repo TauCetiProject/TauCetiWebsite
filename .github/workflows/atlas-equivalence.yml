@@ -85,7 +85,7 @@ jobs:
               base=$(git -C head rev-parse --verify "$BASE_INPUT^{commit}")
             fi
           else
-            base=$(git -C head rev-list -1 --before="24 hours ago" origin/main)
+            base=$(git -C head rev-list --first-parent -1 --before="24 hours ago" origin/main)
           fi
           echo "base: $base, head: $HEAD_SHA"
           if [ "$GITHUB_EVENT_NAME" != pull_request ] && [ "$base" = "$(git -C head rev-parse HEAD)" ]; then

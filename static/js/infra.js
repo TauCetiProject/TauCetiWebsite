@@ -104,7 +104,7 @@ document.addEventListener("DOMContentLoaded", function () {
       if (s.role === "waiting" ? !awaited : s.role === "author" ? !wrote : !(awaited || wrote)) return false;
     }
     if (s.show === "unreviewed") return t.who === "review" && t.reason === "no review yet";
-    if (s.show === "approved") return t.who === "review" && t.reason === "approved, not merged";
+    if (s.show === "approved") return t.who === "review" && pr.action.do !== "first_review";
     if (s.show === "ready") return pr.ready;
     if (s.show === "conflict") return pr.conflict;
     if (s.show === "failing") return pr.ci.state === "failing" || pr.ci.state === "incomplete";
@@ -115,7 +115,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
   function waitsOn(pr) {
     var t = pr.turn;
-    if (t.who === "review") return t.reason !== "approved, not merged" ? "a first review" : pr.ready ? "a merge" : "its checks";
+    if (t.who === "review") return { merge: "a merge", wait_for_checks: "its checks", further_review: "a further review" }[pr.action.do] || "a first review";
     return t.on.join(", ") || "a reviewer";
   }
 
@@ -170,11 +170,12 @@ document.addEventListener("DOMContentLoaded", function () {
     function add(title, list, sub) { if (list.length) out.push({ title: title, sub: sub, prs: list.slice().sort(order) }); }
     if (by === "turn") {
       add("Waiting on a reviewer", prs.filter(function (p) { return p.turn.who === "reviewer"; }), "The author pushed or replied after a reviewer asked for something.");
-      add("Ready, waiting for a review or a merge", prs.filter(function (p) { return p.turn.who === "review" && p.ready; }));
+      function next(what) { return prs.filter(function (p) { return p.turn.who === "review" && p.action.do === what; }); }
+      add("Approved and ready, waiting for a merge", next("merge"));
+      add("Waiting for a first review", next("first_review"));
+      add("Approved, more review required", next("further_review"), "Approved by someone; GitHub still requires another approval or a code owner’s.");
+      add("Approved, waiting for checks", next("wait_for_checks"), "Approved on the current head; the checks are still running, or there are none.");
       add("Waiting on their author", prs.filter(function (p) { return p.turn.who === "author" && !p.draft; }));
-      add("Approved, waiting for checks", prs.filter(function (p) { return p.turn.who === "review" && !p.ready && p.turn.reason === "approved, not merged"; }),
-        "Approved on the current head; the checks are still running, or there are none.");
-      add("Not ready, no review yet", prs.filter(function (p) { return p.turn.who === "review" && !p.ready && p.turn.reason !== "approved, not merged"; }));
       add("Drafts", prs.filter(function (p) { return p.draft; }));
     } else if (by === "repo") {
       data.repos.forEach(function (r) { add(r, prs.filter(function (p) { return p.repo === r; })); });

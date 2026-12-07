@@ -12,7 +12,7 @@ All of these are static files, rebuilt about every three hours. `LOGIN` is a Git
 |---|---|
 | `https://taucetiproject.org/data/infra/LOGIN.md` | What waits on that person, and their own pull requests that wait on someone else, as a list. Start here. |
 | `https://taucetiproject.org/data/infra/LOGIN.json` | The same, structured: `waiting_on_you` and `yours_waiting_on_others`. |
-| `https://taucetiproject.org/data/infra/unreviewed.md` (`.json`) | Pull requests with no review yet that nothing blocks, oldest first, and approved ones not yet merged. |
+| `https://taucetiproject.org/data/infra/unreviewed.md` (`.json`) | Pull requests with no review yet that nothing blocks, oldest first; approved ones that still need another review; and approved ones not yet merged. |
 | `https://taucetiproject.org/data/infra/index.json` | The logins that have a file. |
 | `https://taucetiproject.org/data/infra-prs.json` | Everything: every open pull request with its checks, reviews and `turn`, and what was merged or closed in the last days. |
 
@@ -33,6 +33,7 @@ Every entry has `id` (`TauCetiWorker#673`), `url`, `title`, `author`, `since` (w
 |---|---|---|
 | `first_review` | Nobody has reviewed it; it is not a draft, has no conflict and no failing check. | any reviewer |
 | `merge` | Approved, mergeable, checks green. | a maintainer |
+| `further_review` | Approved by someone, but GitHub still requires review: another approval, or a code owner's. Listed in `unreviewed.*` under `further_review`. | another reviewer |
 | `wait_for_checks` | Approved on the current head, but its checks are running or there are none. Nothing to review again. | nobody yet |
 | `re_review` | You asked for something (or an AI review posted from your account did) and the author has pushed or replied since. `action.links.compare` shows what changed between the commit you yourself last reviewed and the head, compared directly, so it is right after a rebase too; `action.links.event` is what you asked. | that reviewer |
 | `re_approve` | You approved an earlier commit and the author pushed after. `action.links.compare` shows what changed. | that reviewer |

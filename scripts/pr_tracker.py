@@ -291,7 +291,8 @@ def whose_turn(pr: dict, cfg: dict) -> dict:
     reviewer  the author pushed or replied after a reviewer asked for something: the named reviewers
               are due another look. `code_only` marks a push with no written reply, which the
               reviewer may not have noticed. An approval given before the last push is `stale`.
-    review    nothing above: it waits for a first review, or for someone to merge it.
+    review    nothing above: it waits for a first review, for a further one where GitHub still requires
+              review after an approval, or for someone to merge it.
     """
     others, own = events(pr, cfg)
     ci = checks(pr, cfg)
@@ -345,6 +346,9 @@ def whose_turn(pr: dict, cfg: dict) -> dict:
         if asked:
             out["event"] = asked[-1]
         return out
+    if approved and pr.get("reviewDecision") == "REVIEW_REQUIRED":
+        # Approved by someone, and GitHub still requires review: a second approval, or a code owner's.
+        return {**base, "who": "review", "on": [], "reason": "approved, more review required", "since": pushed}
     return {**base, "who": "review", "on": [], "reason": "approved, not merged" if approved else "no review yet", "since": pushed}
 
 
@@ -387,9 +391,9 @@ def summarize(repo: str, pr: dict, cfg: dict) -> dict:
         "turn": turn,
         "ready": not pr["isDraft"] and pr["mergeable"] == "MERGEABLE" and ci["state"] == "green"
                  and turn["who"] != "author" and not turn["changes_requested_by"]
-                 # GitHub's own verdict has the last word: no merge is offered against it, even if the
-                 # reviewer who asked could not be worked out.
-                 and pr["reviewDecision"] != "CHANGES_REQUESTED",
+                 # GitHub's own verdict has the last word: no merge is offered while it says changes are
+                 # requested or review is still required, whatever the reviews that were read suggest.
+                 and pr["reviewDecision"] not in ("CHANGES_REQUESTED", "REVIEW_REQUIRED"),
         "stacked_on": [d for d in deps if d != ident], "refs": [r for r in refs if r != ident],
     }
 
@@ -407,6 +411,7 @@ def action(pr: dict, who: str | None = None) -> dict:
       first_review     nobody has reviewed it, and nothing blocks a review
       merge            approved, mergeable, checks green
       wait_for_checks  approved, but its checks are running or absent: there is nothing to review again
+      further_review   approved by someone, but GitHub still requires review (another approval, a code owner's)
       re_review        the author answered a reviewer's request; `compare` is what changed since
       re_approve       a reviewer approved an earlier commit; `compare` is what changed since
       answer           someone asked the author something; `event` is where
@@ -427,6 +432,8 @@ def action(pr: dict, who: str | None = None) -> dict:
         seen = [t["reviewed"][w] for w in ([who] if who else t["on"]) if t["reviewed"].get(w)]
         if seen:
             links["compare"] = compare(pr, seen[0])
+    elif t["reason"] == "approved, more review required":
+        do = "further_review"
     elif t["reason"] == "approved, not merged":
         do = "merge" if pr["ready"] else "wait_for_checks"
     else:
@@ -502,9 +509,11 @@ def write_queues(out: Path, result: dict, site: str) -> None:
                     action=pr["action"], since=pr["turn"]["since"], checks=pr["ci"]["state"], conflict=pr["conflict"])
     first = sorted((item(p) for p in result["prs"] if p["action"]["do"] == "first_review"), key=lambda i: i["since"])
     merge = sorted((item(p) for p in result["prs"] if p["action"]["do"] == "merge"), key=lambda i: i["since"])
-    (d / "unreviewed.json").write_text(json.dumps({**head, "first_review": first, "merge": merge}, separators=(",", ":")))
-    (d / "unreviewed.md").write_text(markdown("Tau Ceti infrastructure pull requests nobody has reviewed", [
-        ("No review yet, oldest first", first), ("Approved and ready, not merged", merge)], result, site))
+    further = sorted((item(p) for p in result["prs"] if p["action"]["do"] == "further_review"), key=lambda i: i["since"])
+    (d / "unreviewed.json").write_text(json.dumps({**head, "first_review": first, "further_review": further, "merge": merge}, separators=(",", ":")))
+    (d / "unreviewed.md").write_text(markdown("Tau Ceti infrastructure pull requests that need a review", [
+        ("No review yet, oldest first", first), ("Approved by someone, more review required", further),
+        ("Approved and ready, not merged", merge)], result, site))
     # A login with no file has nothing waiting only if the snapshot is complete: index.json says which.
     (d / "index.json").write_text(json.dumps({**head, "people": sorted(w for w in qs if (d / f"{w}.json").exists())}, separators=(",", ":")))
 

@@ -126,6 +126,21 @@ class WhoseTurn(unittest.TestCase):
         self.assertEqual((s["turn"]["changes_requested_by"], s["turn"]["on"], s["ready"], s["action"]["do"]), (["bob"], ["bob"], False, "re_review"))
         self.assertTrue(s["action"]["links"]["compare"].endswith(f"{'a' * 40}..{HEAD}"))
 
+    def test_review_still_required_after_an_approval_is_neither_a_merge_nor_a_wait(self):
+        p = pr(reviewDecision="REVIEW_REQUIRED", reviews={"nodes": [review("bob", "2026-12-03T00:00:00Z", "APPROVED")]})
+        s = tracker.summarize("TauCetiWorker", p, CFG)
+        s["group"] = None
+        s["action"] = tracker.action(s)
+        self.assertEqual((s["ci"]["state"], s["ready"], s["turn"]["reason"], s["action"]["do"]), ("green", False, "approved, more review required", "further_review"))
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            tracker.write_queues(Path(d), {"generated_at": "2026-12-04T00:00:00Z", "refresh_hours": 3, "failed": [], "collected": {}, "prs": [s]}, "https://example.org/")
+            q = json.loads((Path(d) / "infra/unreviewed.json").read_text())
+            self.assertEqual(([i["number"] for i in q["further_review"]], q["first_review"], q["merge"]), ([7], [], []))
+        # with no review at all it is a first review, and not ready to merge either
+        s = tracker.summarize("TauCetiWorker", pr(reviewDecision="REVIEW_REQUIRED"), CFG)
+        self.assertEqual((s["ready"], tracker.action(s)["do"]), (False, "first_review"))
+
     def test_githubs_changes_requested_alone_stops_a_merge(self):
         p = pr(reviewDecision="CHANGES_REQUESTED", reviews={"nodes": [review("carol", "2026-12-03T00:00:00Z", "APPROVED")]})
         s = tracker.summarize("TauCetiWorker", p, CFG)

@@ -420,7 +420,7 @@
       this.reducedMotion = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
       this.plainStars = window.matchMedia ? window.matchMedia('(forced-colors: active), print') : null;
       this.plainChanged = () => { this.settlePan(true); this.alignTwinkles(); this.starsChanged(); };
-      this.beforePrint = () => this.settlePan(true); window.addEventListener('beforeprint', this.beforePrint);
+      this.beforePrint = () => { this.settlePan(true); this.positionLive(); }; window.addEventListener('beforeprint', this.beforePrint);
       listen(this.reducedMotion, this.starsChanged, true); listen(this.plainStars, this.plainChanged, true); document.addEventListener('visibilitychange', this.starsChanged);
       // A tab hidden or a window left in the middle of a drag may never see its release: the slide ends there (settlePan),
       // and the names held for the drag are let go and placed afresh, as at a release (letGo; a blur calls it too).
@@ -540,10 +540,24 @@
     // An open pull request grows a little closer in, as the landed ones round it do (render).
     liveGrow(k) { return Math.max(1, Math.min(3, Math.sqrt(k / .5))); }
 
-    positionLive() {
-      const k = this.transform.k, grow = this.liveGrow(k);
-      (this.drawn || (this.drawn = {})).live = k;
-      this.layers.live.selectAll('g.tau-live').attr('transform', d => `translate(${d.x},${d.y}) scale(${grow / k})`);
+    // The stars' unseen circles (they take the pointer; forced colours, print and the export show them) at the scale's size.
+    // All of them (drawLive, print, exportSVG), or in a render (culled) only those whose circle, at the size it was written
+    // for or at the new one, reaches the part of the map the marks are culled with (cullRect): the rest keep the size of
+    // an earlier scale, out of sight, and are written when a render's cull reaches them. The canvas draws the stars from
+    // their data (drawStars), never from these.
+    positionLive(culled) {
+      const k = this.transform.k, scale = this.liveGrow(k) / k, stars = this.layers.live.node().children;
+      const rect = culled ? this.cullRect() : null, x1 = rect && rect.x + rect.w, y1 = rect && rect.y + rect.h, reach = LIVE_HALO * 2.3;  // 2.3: a merged star's largest
+      for (let i = 0; i < stars.length; i++) {
+        const star = stars[i], d = star.__data__;
+        if (!d) continue;
+        if (rect) {
+          if (star.__liveScale === scale) continue;
+          const r = reach * Math.max(scale, star.__liveScale || 0);
+          if (d.x + r < rect.x || d.x - r > x1 || d.y + r < rect.y || d.y - r > y1) continue;
+        }
+        star.setAttribute('transform', `translate(${d.x},${d.y}) scale(${scale})`); star.__liveScale = scale;
+      }
     }
 
     // What a star looks like now, written into `look`: its circles' opacity and scale, the opacity of its group as a whole,
@@ -1344,8 +1358,9 @@
         this.landedGrow = grow;
         this.layers.landed.selectAll('path').attr('stroke-width', function () { return Number(this.getAttribute('data-width')) * grow; });
       }
-      // The open pull requests' stars follow the scale only (drawLive places them again when they change).
-      if (drawn.live !== k) this.positionLive();
+      // The open pull requests' stars follow the scale only (drawLive places them again when they change): those the cull
+      // reaches that were written for another scale.
+      this.positionLive(true);
       this.painted = this.paintedState(active);
     }
 
@@ -2385,7 +2400,7 @@
 
     // ----- export and diagnostics ------------------------------------------------
     exportSVG() {
-      this.settlePan(true);
+      this.settlePan(true); this.positionLive();  // every star's circle, as the file holds them all
       const source = this.svg.node(), clone = source.cloneNode(true), names = this.layers.label.node(), card = this.overlay.node();
       // The file is one drawing: the names go back to the top of the map, and the link card after it (the constructor draws
       // them above it). Each is copied on its own, its elements paired with their copies, and laid into the map's copy after.

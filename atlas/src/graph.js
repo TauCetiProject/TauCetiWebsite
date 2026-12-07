@@ -298,9 +298,21 @@
       this.zoom = d3.zoom().scaleExtent([.015, 900]).clickDistance(6)
         .wheelDelta(() => -d3.event.deltaY * (d3.event.deltaMode === 1 ? .05 : d3.event.deltaMode ? 1 : .002) * (d3.event.ctrlKey ? 1.6 : 3.2))
         .filter(() => !this.busy && !d3.event.button && (!d3.event.ctrlKey || d3.event.type === 'wheel'))
-        .on('zoom', () => { this.transform = d3.event.transform; this.viewport.attr('transform', this.transform); this.aboveViewport.attr('transform', this.transform); this.scheduleRender(); this.scheduleFocus();
+        .on('zoom', () => { this.transform = d3.event.transform; const source = d3.event.sourceEvent; if (!source) this.fallbackSpots = null; else if (source.type === 'mousemove' || source.type === 'touchmove') this.holding = true; this.viewport.attr('transform', this.transform); this.aboveViewport.attr('transform', this.transform); this.scheduleRender(); this.scheduleFocus();
           // The stars move with the map in the same frame: a gesture's event comes before the frame's callbacks, and a travel's step is one of them.
           if (d3.event.sourceEvent) this.queueStars(); else this.paintStars(); });
+      // A drag holds the names lying over points in their spots (renderLabels) from its first move (above: a mouse's or a
+      // finger's, a pinch's too) until the gesture ends, by any way: a release, a wheel's or a travel's end, the window
+      // losing focus (letGo). Then, if any frame placed the names while they were held, they are placed afresh once,
+      // whatever the camera's net move, so that the picture at rest is always the fresh choice at that camera. No other
+      // frame (a hover, a selection, a resize, a travel) uses what was held.
+      this.letGo = () => {
+        this.holding = false;
+        if (!this.heldUsed) return;
+        this.heldUsed = false; this.fallbackSpots = null; this.labelsDue = true; this.queueFrame();
+      };
+      this.zoom.on('end.hold', this.letGo);
+      window.addEventListener('blur', this.letGo);
       this.svg.call(this.zoom).on('dblclick.zoom', null);
       // A gesture that starts on a name or the card goes to the zoom behaviour's own listeners on the map's SVG, called
       // for that SVG: its pointer positions, state and transitions, as when the names were drawn in it. The styles the
@@ -397,7 +409,7 @@
     // ----- data -----------------------------------------------------------
     setUniverse(universe, settings) {
       settings = settings || {};
-      this.universe = universe; this.busy = false;
+      this.universe = universe; this.busy = false; this.fallbackSpots = null;
       this.selectedId = universe.byId.has(settings.selectedId) ? settings.selectedId : null;
       this.showReferences = !!settings.showReferences;
       this.edgeIndex = this.indexEdges(universe);
@@ -1195,9 +1207,10 @@
         const [reach, side] = exits.filter(([s]) => s > 0).sort((a, b) => a[0] - b[0])[0] || [];
         if (!(reach > 0) || reach / k > outer) return [];
         // At the edge, then stepping in along the sector a row at a time, so that neighbouring names can stagger.
-        return [0, 1, 2, 3, 4].map(row => reach - row * 2.6 * (font + 3)).filter(at => at > 0 && at / k > inner).map(at => {
+        // Each spot is marked with its edge and row (edge), which name it from frame to frame while it moves with the chart.
+        return [0, 1, 2, 3, 4].map(row => [row, reach - row * 2.6 * (font + 3)]).filter(([, at]) => at > 0 && at / k > inner).map(([row, at]) => {
           const sx = cx + dx * at + (side === 'left' ? 4 : side === 'right' ? -4 : 0), sy = cy + dy * at + (side === 'top' ? font + 4 : side === 'bottom' ? -4 : 0);
-          return { x: (sx - this.transform.x) / k, y: (sy - this.transform.y) / k, above: side !== 'top', anchor: side === 'left' ? 'start' : side === 'right' ? 'end' : 'middle' };
+          return { x: (sx - this.transform.x) / k, y: (sy - this.transform.y) / k, above: side !== 'top', anchor: side === 'left' ? 'start' : side === 'right' ? 'end' : 'middle', edge: side + row };
         });
       };
       // A name is drawn only for an object whose centre is on the chart: a name
@@ -1242,7 +1255,7 @@
         const along = field.labelSpots ? [...edgeSpots((field.a0 + field.a1) / 2, field.r1, field.r0), ...field.labelSpots] : null;
         labels.push({ id: 'field:' + field.id, nodeId: field.id, kind: 'field', x: (along || spots)[0].x, y: (along || spots)[0].y, lines, font: T.small ? 10 : 11,
           anchor: along ? along[0].anchor : 'middle', above: along ? along[0].above : true,
-          priority: 150 + field.count, active: active === field.id, members: new Set(field.galaxyIds), alternatives: (along || spots).slice(1) });
+          priority: 150 + field.count, active: active === field.id, members: new Set(field.galaxyIds), alternatives: (along || spots).slice(1), sector: !!along, edge: along ? along[0].edge : undefined });
       });
       // A sector with no roadmaps yet is named faintly along its middle, with its identifier: Mathlib's disk has
       // material there (the Mathlib-only areas), and roadmaps will come.
@@ -1279,7 +1292,7 @@
           const along = galaxy.labelSpots ? [...edgeSpots((galaxy.a0 + galaxy.a1) / 2, galaxy.r1, galaxy.r0), ...galaxy.labelSpots] : null;
           const first = along ? along[0] : { x: galaxy.x, y: top, above: true, anchor: 'middle' };
           labels.push({ id: 'galaxy:' + galaxy.id, nodeId: galaxy.id, kind: 'galaxy', field, x: first.x, y: first.y, lines, font: T.small ? 10 : 11, anchor: first.anchor, above: first.above,
-            priority: (field ? 150 : 100) + galaxy.count, active: active === galaxy.id, alternatives: along ? along.slice(1) : around });
+            priority: (field ? 150 : 100) + galaxy.count, active: active === galaxy.id, alternatives: along ? along.slice(1) : around, sector: !!along && !!field, edge: along ? along[0].edge : undefined });
         }
         galaxy.constellationIds.forEach(id => {
           const c = universe.byId.get(id);
@@ -1561,7 +1574,7 @@
       (this.visible ? this.visible.stars : []).forEach(s => { const r = s.r * k; if (r >= 2.5) solids.push({ owner: s.id, x: s.x * k + t.x, y: s.y * k + t.y, r }); });
       (this.visible ? this.visible.planets : []).forEach(p => { const r = p.r * k; if (r >= 2.5) solids.push({ owner: p.id, x: p.x * k + t.x, y: p.y * k + t.y, r }); });
       // A roadmap drawn as a point, and Mathlib at the centre, are solid too.
-      (this.visible ? this.visible.constellations : []).forEach(c => { if (c.resolved) return; const r = Math.max(2.4, Math.min(c.r * k * .9, 2.4 + Math.min(2.4, c.r * k * .1))); solids.push({ owner: c.id, x: c.x * k + t.x, y: c.y * k + t.y, r: r + 1.5 }); });
+      (this.visible ? this.visible.constellations : []).forEach(c => { if (c.resolved) return; const r = Math.max(2.4, Math.min(c.r * k * .9, 2.4 + Math.min(2.4, c.r * k * .1))); solids.push({ owner: c.id, point: true, x: c.x * k + t.x, y: c.y * k + t.y, r: r + 1.5 }); });
       if (this.universe && this.universe.core) { const c = this.universe.core; solids.push({ owner: c.id, x: c.x * k + t.x, y: c.y * k + t.y, r: c.r * k * 1.2 + 1 }); }
       // The disk's dots are solid to the names of its items; the disk's own names (Mathlib, its areas) lie over them, as a
       // galaxy's name lies over its dust, and so does the name of the item selected or pointed at, among its neighbours.
@@ -1593,12 +1606,46 @@
         });
         return hit || overlays.some(o => Math.min(box.x + box.w, o.x + o.w) - Math.max(box.x, o.x) > 0 && Math.min(box.y + box.h, o.y + o.h) - Math.max(box.y, o.y) > 0);
       };
-      const collides = (box, label) => placed.some(other => Math.min(box.x + box.w, other.x + other.w) - Math.max(box.x, other.x) > -2 && Math.min(box.y + box.h, other.y + other.h) - Math.max(box.y, other.y) > -1)
-        || (label.kind === 'galaxy' && onDisc(box, label.nodeId)) || (label.kind === 'field' && onDisc(box, label.members)) || onSolid(box, label.ownerId || label.nodeId, label);
+      const nearName = box => placed.some(other => Math.min(box.x + box.w, other.x + other.w) - Math.max(box.x, other.x) > -2 && Math.min(box.y + box.h, other.y + other.h) - Math.max(box.y, other.y) > -1);
+      const onOtherDisc = (box, label) => (label.kind === 'galaxy' && onDisc(box, label.nodeId)) || (label.kind === 'field' && onDisc(box, label.members));
+      const collides = (box, label) => nearName(box) || onOtherDisc(box, label) || onSolid(box, label.ownerId || label.nodeId, label);
+      // The roadmap points under a box, or -1 when anything else solid is there (the test of onSolid, but counting the
+      // points instead of stopping at them), or when there are `limit` points or more: such a box would not be chosen.
+      const pointsUnder = (box, own, label, limit) => {
+        if (overlays.some(o => Math.min(box.x + box.w, o.x + o.w) - Math.max(box.x, o.x) > 0 && Math.min(box.y + box.h, o.y + o.h) - Math.max(box.y, o.y) > 0)) return -1;
+        let points = 0, blocked = false;
+        stamp++;
+        cellsOf(box.x, box.x + box.w, box.y, box.y + box.h, cell => {
+          const list = cells[cell];
+          if (blocked || !list) return;
+          for (let i = 0; i < list.length && !blocked; i++) { const index = list[i]; if (seen[index] === stamp) continue; seen[index] = stamp;
+            if (hitsSolid(box, own, label, solids[index])) { if (!solids[index].point || ++points >= limit) blocked = true; } }
+        });
+        return blocked ? -1 : points;
+      };
       const byId = new Map(labels.map(label => [label.id, label]));
       // A name is drawn only when the whole of it fits the chart; a clipped
       // name reads as a different name.
       const onScreen = box => box.x >= 2 && box.x + box.w <= this.width - 2 && box.y >= 2 && box.y + box.h <= this.height - 2;
+      // A spot's box on screen, and the point the name is drawn from there.
+      const spotBox = (label, spot, w, h) => {
+        const anchor = spot.screen ? 'start' : spot.anchor || label.anchor, sy = spot.screen ? spot.screen.y + label.font : spot.y * k + t.y;
+        let sx = spot.screen ? spot.screen.x : spot.x * k + t.x;
+        const box = { x: anchor === 'middle' ? sx - w / 2 : anchor === 'end' ? sx - w : sx, y: spot.above ? sy - h + 3 : sy - label.font, w, h };
+        // An area heading at the edge of the chart slides inward rather
+        // than vanish, by at most half its width, so it stays by its galaxy.
+        const shift = label.kind === 'galaxy' || label.kind === 'field' ? Math.max(0, 2 - box.x) - Math.max(0, box.x + box.w - (this.width - 2)) : 0;
+        if (shift && Math.abs(shift) <= w / 2) { box.x += shift; sx += shift; }
+        return { box, anchor, sx, sy, shift };
+      };
+      const show = (label, spot, at) => {
+        const { box, anchor, sx, sy, shift } = at;
+        label.shown = true; label.box = box; label.x = spot.screen || shift ? (sx - t.x) / k : spot.x; label.y = spot.screen ? (sy - t.y) / k : spot.y; label.above = !!spot.above; label.anchor = anchor; placed.push(box);
+      };
+      // The fallback names of the frames before, only while the reader drags the map (below, at the fallback search).
+      if (this.holding) this.heldUsed = true;
+      const memory = this.holding ? this.fallbackSpots : null, last = memory && memory.k === k && memory.width === this.width && memory.height === this.height ? memory.spots : null;
+      const missed = [];
       labels.forEach(label => {
         // Widths come from measured text where a line has been drawn before;
         // otherwise from an estimate that errs wide. A margin keeps neighbours
@@ -1608,9 +1655,12 @@
         // An area heading or a constellation name may step aside rather than
         // vanish: below its object, or to either side, when the place above
         // is taken. Star and planet names keep their single place.
-        const spots = [{ x: label.x, y: label.y, above: label.above }];
+        const spots = [{ x: label.x, y: label.y, above: label.above, anchor: label.anchor, edge: label.edge }];
         if (label.alternatives) label.alternatives.forEach(spot => spots.push(spot));
-        label.shown = false;
+        label.shown = false; label.fallback = false;
+        // A name held during a drag is placed after every other name (below), so that it never takes another's place.
+        const held = last && label.sector && last.get(label.id);
+        if (held) { missed.push({ label, spots, w, h, held }); label.box = { x: label.x * k + t.x - w / 2, y: label.y * k + t.y - h + 3, w, h }; return; }
         if (label.follows) {
           // A follower hangs under the label it follows, flush with its left
           // or right edge, and disappears with it.
@@ -1622,18 +1672,68 @@
             { screen: { x: b.x + b.w + 6, y: b.y } }, { screen: { x: b.x - w - 6, y: b.y } }, { screen: { x: b.x, y: b.y - h - 2 } }, { screen: { x: b.x + b.w - w, y: b.y - h - 2 } });
         }
         for (const spot of spots) {
-          const anchor = spot.screen ? 'start' : spot.anchor || label.anchor, sy = spot.screen ? spot.screen.y + label.font : spot.y * k + t.y;
-          let sx = spot.screen ? spot.screen.x : spot.x * k + t.x;
-          const box = { x: anchor === 'middle' ? sx - w / 2 : anchor === 'end' ? sx - w : sx, y: spot.above ? sy - h + 3 : sy - label.font, w, h };
-          // An area heading at the edge of the chart slides inward rather
-          // than vanish, by at most half its width, so it stays by its galaxy.
-          const shift = label.kind === 'galaxy' || label.kind === 'field' ? Math.max(0, 2 - box.x) - Math.max(0, box.x + box.w - (this.width - 2)) : 0;
-          if (shift && Math.abs(shift) <= w / 2) { box.x += shift; sx += shift; }
+          const at = spotBox(label, spot, w, h), box = at.box;
           if (!onScreen(box) || collides(box, label)) { label.box = label.box || box; continue; }
-          label.shown = true; label.box = box; label.x = spot.screen || shift ? (sx - t.x) / k : spot.x; label.y = spot.screen ? (sy - t.y) / k : spot.y; label.above = !!spot.above; label.anchor = anchor; placed.push(box);
+          show(label, spot, at);
           break;
         }
+        if (!label.shown && label.sector) missed.push({ label, spots, w, h });
         if (!label.box) { const sx = label.x * k + t.x, sy = label.y * k + t.y; label.box = { x: sx - w / 2, y: sy - h + 3, w, h }; }
+      });
+      // A sector's name (an arXiv category's, on the sector map) that found no free spot lies over roadmap points rather
+      // than vanish (issue #28: Number Theory, the largest sector, went unnamed), as a galaxy's name lies over its dust:
+      // at the spot in view under the fewest points, the first such in its order, still clear of every other name, of
+      // the other sectors, of Mathlib and of the corner controls and the progress card. Its points stay within reach:
+      // such a name takes no pointer (below). The names placed above keep their places, since these come after them.
+      // A chart takes one such name for every 90,000 square pixels, and at least three, the largest sectors' first: a
+      // phone's three, five or six on a laptop's, a dozen on a large screen's, which names every sector there. More crowd
+      // the smaller charts, where every sector meets at Mathlib.
+      let room = Math.max(3, Math.floor(this.width * this.height / 90000));
+      // While the reader drags the map, a name that has lain over points as a fallback is held (this.fallbackSpots: the
+      // key of its spot, and the points under it when it was chosen): it keeps that spot, without a search, as long as the
+      // spot is in view, clear of the other names, of the other sectors and of anything solid but roadmap points, and
+      // under no more than twice its points and four more; it takes the pointer again where the spot has come clear.
+      // Only a held name whose spot is lost is placed afresh. Choosing every frame made these names hop between spots and
+      // blink out (issue #28's review). Held names come after every other name, and before the other fallback names.
+      // Only a frame during a drag reads them (this.holding); the gesture's end lets them go and places the names
+      // afresh, once (letGo), and a change of scale, a resize or a new universe lets them go too: the picture at rest
+      // is always the fresh choice at that camera. Only while the drag goes on can it differ; a name may move once at
+      // the release.
+      const spotKey = (label, spot) => spot.edge !== undefined ? 'edge:' + spot.edge : spot.x + ',' + spot.y + ',' + spot.anchor + ',' + !!spot.above;
+      const chosen = new Map(), searching = [];
+      const take = (label, spot, at, points, since) => {
+        show(label, spot, at); label.fallback = points > 0; if (label.fallback) room--;
+        chosen.set(label.id, { key: spotKey(label, spot), points: since === undefined ? points : since });
+      };
+      missed.forEach(entry => {
+        const { label, spots, w, h, held } = entry;
+        if (held) {
+          const spot = spots.find(candidate => spotKey(label, candidate) === held.key);
+          if (spot && (room || !held.points)) {
+            const at = spotBox(label, spot, w, h);
+            if (onScreen(at.box) && !nearName(at.box)) {
+              const points = pointsUnder(at.box, label.ownerId || label.nodeId, label, held.points * 2 + 5);
+              if (points >= 0 && (room || !points) && !onOtherDisc(at.box, label)) { take(label, spot, at, points, held.points); return; }
+            }
+          }
+        }
+        searching.push(entry);
+      });
+      searching.forEach(({ label, spots, w, h, held }) => {
+        // With no room left, a held name whose spot was lost may still take a spot clear of points, as in the first pass.
+        if (!room && !held) return;
+        let best = null, fewest = room ? Infinity : 1;
+        // The cheap tests first; the other sectors' wedges only for a spot that would be chosen so far. A spot under no
+        // point would have been taken by the first pass, so one point is the least there can be, but for a held name.
+        for (const spot of spots) {
+          const at = spotBox(label, spot, w, h);
+          if (!onScreen(at.box) || nearName(at.box)) continue;
+          const points = pointsUnder(at.box, label.ownerId || label.nodeId, label, fewest);
+          if (points < 0 || onOtherDisc(at.box, label)) continue;
+          best = { spot, at }; fewest = points;
+          if (points <= (held ? 0 : 1)) break;
+        }
+        if (best) take(label, best.spot, best.at, fewest);
       });
       const shown = labels.filter(label => label.shown);
       const join = this.layers.label.selectAll('g.tau-label').data(shown, d => d.id);
@@ -1655,7 +1755,7 @@
       // Where it is (its transform) is kept apart from what it shows: a name that only moved, as every name does while the
       // camera zooms, gets its transform and nothing else.
       const place = d => `translate(${d.x},${d.y}) scale(${1 / k})`;
-      const look = d => [d.kind, d.active, !!d.field, !!d.landmark, d.anchor, d.font, d.above, d.box.w, d.box.h, ...d.lines].join('\u0001');
+      const look = d => [d.kind, d.active, !!d.field, !!d.landmark, !!d.fallback, d.anchor, d.font, d.above, d.box.w, d.box.h, ...d.lines].join('\u0001');
       const changed = all.filter(function (d) {
         const now = look(d), at = place(d);
         if (this.__tauLabel === now && d.lines.every((line, index) => cache.has(key(d, line, index)))) {
@@ -1664,7 +1764,7 @@
         }
         this.__tauLabel = now; this.__tauPlace = at; return true;
       });
-      changed.classed('is-active', d => d.active).classed('is-field', d => !!d.field).classed('is-landmark', d => !!d.landmark).attr('transform', d => `translate(${d.x},${d.y}) scale(${1 / k})`);
+      changed.classed('is-active', d => d.active).classed('is-field', d => !!d.field).classed('is-landmark', d => !!d.landmark).classed('is-fallback', d => !!d.fallback).attr('transform', d => `translate(${d.x},${d.y}) scale(${1 / k})`);
       let measured = false;
       changed.select('text').attr('text-anchor', d => d.anchor).attr('font-size', d => d.font).each(function (d) {
         const text = d3.select(this); text.selectAll('tspan').remove();
@@ -1674,7 +1774,12 @@
         });
       });
       changed.select('rect').attr('x', d => d.anchor === 'middle' ? -d.box.w / 2 : d.anchor === 'end' ? -d.box.w : 0).attr('y', d => d.above ? -d.box.h + 3 : -d.font).attr('width', d => d.box.w).attr('height', d => d.box.h)
-        .style('pointer-events', d => d.kind === 'galaxy' || d.kind === 'field' ? 'all' : 'none');
+        // A sector's name that lies over roadmap points as a fallback takes no pointer, so the points under it are hovered
+        // and clicked as anywhere else; its sector is reached through them, or the name once it has room.
+        .style('pointer-events', d => (d.kind === 'galaxy' || d.kind === 'field') && !d.fallback ? 'all' : 'none');
+      // A frame that measured new text is laid out again with the measured widths: it keeps no held names, so that the
+      // next is a fresh choice.
+      this.fallbackSpots = measured ? null : { k, width: this.width, height: this.height, spots: chosen };
       if (measured) { this.labelsDue = true; this.queueFrame(); }
     }
 
@@ -2060,7 +2165,7 @@
       this.destroyed = true; clearTimeout(this.focusTimer);
       if (this.observer) this.observer.disconnect(); else window.removeEventListener('resize', this.resize);
       if (this.overlayWatch) this.overlayWatch.disconnect();
-      window.removeEventListener('scroll', this.chartMoved, { capture: true }); window.removeEventListener('resize', this.chartMoved);
+      window.removeEventListener('scroll', this.chartMoved, { capture: true }); window.removeEventListener('resize', this.chartMoved); window.removeEventListener('blur', this.letGo);
       clearTimeout(this.starTimer); if (this.starFrame) cancelAnimationFrame(this.starFrame); this.starTimer = this.starFrame = 0; if (this.unlisten) this.unlisten();
       this.releaseStars(); this.liveContext = this.scratchContext = this.starScratch = null; Object.entries(this.boxListeners).forEach(([type, listener]) => this.container.removeEventListener(type, listener, true));
       ['pointerup', 'pointercancel'].forEach(type => window.removeEventListener(type, this.pressEnded, true));

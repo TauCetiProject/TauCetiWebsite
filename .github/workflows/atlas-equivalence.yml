@@ -24,8 +24,9 @@ name: Atlas checks
 #    attributes), the exported file's text, and which of an object's elements takes the pointer; behaviour is
 #    everything else the check records: state, debugState(), tab order, the object the pointer reaches on a 48 px
 #    grid, the chart as drawn (each mark that shows in the chart, from computed style and geometry: its box on screen,
-#    colours, opacities, stroke, text and font; the canvas's pixels when it is shown), what the exported file draws,
-#    page errors, and what the sequences read to choose their input. A step at which only the
+#    colours, opacities, stroke, text and font; the backgrounds; the canvas's pixels when it is shown), what the
+#    exported file draws (read the same way from the file alone), page errors, and what the sequences read to choose
+#    their input; the checker's docstring lists what neither record sees. A step at which only the
 #    structure differs does not end its sequence, and behaviour is still compared at every step after it. The step's
 #    notice says which it was: only the structure differed (exit status 5), or behaviour differed (exit status 1; a
 #    warning, which still does not fail the check, since the marker says the change is intended). A check that could

@@ -28,23 +28,29 @@ step, what differs and where. The sequence stops there (what follows would follo
 (elements that were there unseen no longer made, attributes left stale on what is not shown, a path written
 differently): there a sequence would stop at its first step and say nothing of the rest. With it, two more records
 are taken at every step:
-  - drawn:  the chart as drawn (DRAWN), read from computed style and geometry rather than attributes: every mark that
-            draws inside the chart's box, in paint order, with its object, box on screen, colours, opacities, stroke
-            width and dashes, clip, mask and filter, and for text its text and font; what defs hold; the canvas's
-            pixels when it is shown. Marks that draw nothing (display none, opacity 0, no fill or stroke that shows)
-            or lie wholly outside the chart are left out;
+  - drawn:  the chart as drawn (DRAWN, by DRAWN_OF), read from computed style and geometry rather than attributes:
+            every mark that draws inside the chart's box, in paint order, with its object, box on screen, colours,
+            opacities, stroke, clip, mask, filter and blend (its own and its ancestors'), for text its text and font;
+            the backgrounds of the container and its surfaces (the SVGs' own); HTML elements' text, borders, outlines
+            and ::before and ::after; what defs hold (drawing attributes only); the canvas's pixels when it is shown;
+            the focused element's outline. Marks that draw nothing (display none, opacity 0, no fill or stroke that
+            shows, no geometry) or lie wholly outside the chart are left out;
   - reach:  the pointer hit grid with each point's element replaced by the object it belongs to, where it has one:
             what the pointer reaches, whichever of the object's marks takes it;
-  - exportDrawn: on the steps marked so, the export reduced to what it draws (EXPORT_DRAWN).
+  - exportDrawn: on the steps marked so, what the exported file draws (EXPORT_DRAWN): the same record, read from the
+            file laid into an isolated, off-screen shadow root, where only its own styles, presentation attributes
+            and SVG's defaults apply.
 and the records split in two. Structure: dom, the export's text, and the hit grid's elements (hits). Behaviour:
 everything else, that is state, debugState(), tab order, reach, drawn, exportDrawn, page errors, and the probes a
-sequence reads to choose its next input. A step at which only the structure differs is counted as "structure differs" and the sequence goes on;
-the first difference in behaviour is "behaviour differs" and ends the sequence as without the option. "Drawn" stops at
-a mark's box: a path that takes another course inside the same box, or a change below a tenth of a pixel, is not
-seen by it (the pointer hits, at their 48 px grid, see some of the first). Each sequence's line and its report entry
-give the steps equal, the steps where only the structure differs (with the first such difference), and the first
-difference in behaviour, if any. The texts of a difference are then those the digests were made from, kept in the
-page (fetching them again could read a page that has moved on: exportSVG() reads every element's style).
+sequence reads to choose its next input. A step at which only the structure differs is counted as "structure
+differs" and the sequence goes on; the first difference in behaviour is "behaviour differs" and ends the sequence as
+without the option. Not seen by drawn and exportDrawn (see DRAWN_OF): a path that takes another course inside the
+same box (the pointer hits, at their 48 px grid, see some of it), a change below a tenth of a pixel, the cursor, the
+page outside the chart (its panels and site bar), and CSS animations (the steps wait until none runs). Each
+sequence's line and its report entry give the steps equal, the steps where only the structure differs (with the first
+such difference), and the first difference in behaviour, if any. The texts of a difference are then those the digests
+were made from, kept in the page (fetching them again could read a page that has moved on: exportSVG() reads every
+element's style).
 Exit status: 0 when every step of every sequence run is equal; 1 when any differs (with --past-structure: in
 behaviour), or the head's page throws errors the base's does not (or the base's throws errors the head's does not);
 5, with --past-structure only, when no behaviour differs but the structure does at some step; 2 on bad arguments (a site folder missing or
@@ -121,75 +127,94 @@ HITS = """(step) => { const box = TauExplorer.graph.container.getBoundingClientR
     out.push([Math.round(x) + ',' + Math.round(y), e ? e.localName + '.' + (e.getAttribute('class') || '') : '-', owner ? owner.getAttribute('data-node-id') : null]); }
   return out; }"""
 
-# The chart as drawn (--past-structure): what the browser renders, read from computed style and geometry, not from
-# attributes, so that it stays the same across a change of structure that draws the same, and changes with anything
-# seen. Every element of the chart (the map's SVG, the names-and-card SVG) in document order, which is paint order
-# where marks overlap, that draws something inside the chart's box: not display none (itself or an ancestor), not
-# visibility hidden (computed, so a visible child of a hidden group counts), its effective opacity (the product of
-# its own and its ancestors' opacity) above 0, and a shape or text with a fill or a stroke that shows (computed: from
-# CSS, classes, presentation attributes or inherited alike) and a geometry (computed d, r, width and height: a path
-# with no d draws nothing) whose box, widened by 24 px and its stroke width, meets the chart's. For each: its tag, the object it belongs to (data-node-id, data-label-for, else ''), its box on screen
-# relative to the chart (getBoundingClientRect, which leaves out the stroke; positions in tenths of a pixel), computed
-# fill, fill-opacity, stroke, stroke-opacity, stroke-width, stroke-dasharray, stroke-linecap, the effective opacity,
-# what it is clipped, masked or filtered by (url references, when not none), and for text its text, font size,
-# family, weight and style. The contents of defs, clipPath, mask, marker, pattern, symbol and gradients draw only
-# through what refers to them: they are taken as their markup (in defs). A shape's form within its box (a path's
-# course) is not recorded, only its box. HTML elements in the chart (none on today's pages) are taken by their box,
-# colour, background, font size and own text. The canvas (the live stars, drawn by script): the digest of its pixels
-# (toDataURL, which makes no context), with its size.
-DRAWN = """() => { const g = TauExplorer.graph, root = g.container, box = root.getBoundingClientRect(), r1 = v => Math.round(v * 10) / 10;
+# What a drawing shows (--past-structure), read from computed style and geometry, not from attributes, so that it
+# stays the same across a change of structure that draws the same, and changes with anything seen: DRAWN_OF(root, box)
+# walks root's elements in document order, which is paint order where marks overlap, and keeps:
+#   - items: every mark that draws inside box: not display none (itself or an ancestor), computed visibility not
+#     hidden (a visible child of a hidden group counts), effective opacity (the product of its own and its ancestors')
+#     above 0, and a shape or text with a fill or a stroke that shows (computed: CSS, classes, presentation
+#     attributes, inheritance and defaults alike, so SVG's default black fill counts) and a geometry (computed d, r,
+#     width and height: a path with no d draws nothing) whose box, widened by 24 px and its stroke width, meets box.
+#     For each: its tag, the object it belongs to (data-node-id, data-label-for, else ''), its box on screen relative to
+#     box (getBoundingClientRect, which leaves out the stroke; tenths of a pixel), computed fill, fill-opacity, stroke,
+#     stroke-opacity, stroke-width, stroke-dasharray, stroke-linecap, stroke-linejoin, the effective opacity, what it
+#     and its ancestors are clipped, masked, filtered and blended by (clip-path, mask, filter, mix-blend-mode, markers,
+#     when not the default), for text its text, font size, family, weight, style and variant, letter and word spacing,
+#     text transform and decoration, paint order, and for an image or a use what it refers to (href);
+#   - surfaces: every element of root, root itself, SVG roots and HTML alike, with a background colour or image that
+#     shows: its tag, object, box, background colour and image, effective opacity;
+#   - html: HTML elements (none in the chart on today's pages) with own text, a border or an outline, and their
+#     ::before and ::after content: box, colour, border, outline, font size and weight, text;
+#   - defs: what defs, clipPath, mask, marker, pattern, symbol, gradients and filters hold, which draws only through
+#     what refers to them: each element's tag, id and its drawing attributes (an allow-list: geometry, offsets, stop
+#     colours, units, transforms, references), so that inert attributes are left out;
+#   - canvases: a canvas's size and the digest of its pixels (toDataURL, which makes no context) when it is shown;
+#   - focus: the focused element's outline (style, width, colour, offset) when it is in root and has one.
+# Not covered: a shape's course inside an unchanged box (a path's d), changes below a tenth of a pixel, the cursor,
+# CSS on the page outside root (the panels, the site bar), and CSS animations (the steps wait for none to run).
+DRAWN_OF = """(root, box) => { const r1 = v => Math.round(v * 10) / 10;
   const none = v => !v || v === 'none' || v === 'transparent' || /rgba\\(.*,\\s*0\\)$/.test(v);
   const shapes = new Set(['path', 'circle', 'ellipse', 'line', 'rect', 'polygon', 'polyline', 'text', 'tspan', 'textPath', 'image', 'use']);
-  const indirect = new Set(['defs', 'clipPath', 'mask', 'marker', 'pattern', 'symbol', 'linearGradient', 'radialGradient', 'filter', 'style', 'title', 'desc', 'metadata', 'script']);
-  const items = [], defs = [], canvases = [];
+  const indirect = new Set(['defs', 'clipPath', 'mask', 'marker', 'pattern', 'symbol', 'linearGradient', 'radialGradient', 'filter']), inert = new Set(['style', 'title', 'desc', 'metadata', 'script']);
+  const drawing = ['x', 'y', 'x1', 'y1', 'x2', 'y2', 'cx', 'cy', 'r', 'rx', 'ry', 'fx', 'fy', 'width', 'height', 'd', 'points', 'transform', 'viewBox', 'preserveAspectRatio', 'offset', 'stop-color',
+    'stop-opacity', 'fill', 'fill-opacity', 'stroke', 'stroke-width', 'stroke-opacity', 'opacity', 'refX', 'refY', 'markerWidth', 'markerHeight', 'markerUnits', 'orient', 'gradientUnits', 'gradientTransform',
+    'patternUnits', 'patternContentUnits', 'patternTransform', 'clipPathUnits', 'maskUnits', 'maskContentUnits', 'spreadMethod', 'href', 'xlink:href', 'style', 'in', 'in2', 'result', 'stdDeviation', 'mode', 'values', 'type', 'operator'];
+  const items = [], surfaces = [], html = [], defs = [], canvases = [];
   const owner = e => { const o = e.closest('[data-node-id], [data-label-for]'); return o ? o.getAttribute('data-node-id') || o.getAttribute('data-label-for') : ''; };
   const meets = (b, m) => b.right + m >= box.left && b.left - m <= box.right && b.bottom + m >= box.top && b.top - m <= box.bottom;
   const at = b => [r1(b.left - box.left), r1(b.top - box.top), r1(b.width), r1(b.height)];
-  const walk = (e, opacity) => {
-    if (indirect.has(e.localName)) { if (['defs', 'clipPath', 'mask', 'marker', 'pattern', 'symbol', 'linearGradient', 'radialGradient', 'filter'].includes(e.localName)) defs.push(e.outerHTML); return; }
+  const keep = e => { defs.push([e.localName, e.id, ...drawing.filter(a => e.hasAttribute(a)).map(a => a + '=' + e.getAttribute(a))]); for (const c of e.children) keep(c); };
+  const walk = (e, opacity, context) => {
+    if (inert.has(e.localName)) return;
+    if (indirect.has(e.localName)) { keep(e); return; }
     const cs = getComputedStyle(e); if (cs.display === 'none') return;
     const o = opacity * +cs.opacity; if (o <= 0) return;
-    if (e.localName === 'canvas') { canvases.push([e.width, e.height, cs.visibility, r1(o), e.toDataURL()]); return; }
+    const own = [cs.clipPath, cs.mask, cs.filter].filter(v => v && v !== 'none').concat(cs.mixBlendMode !== 'normal' ? [cs.mixBlendMode] : []).join(' ');
+    const ctx = own ? (context ? context + ' | ' : '') + own : context;
+    if ((!none(cs.backgroundColor) || cs.backgroundImage !== 'none') && cs.visibility !== 'hidden') { const b = e.getBoundingClientRect();
+      if (b.width && b.height && meets(b, 0)) surfaces.push([e.localName, owner(e), ...at(b), cs.backgroundColor, cs.backgroundImage, r1(o * 1000) / 1000]); }
+    if (e.localName === 'canvas') { if (cs.visibility !== 'hidden') canvases.push([e.width, e.height, r1(o * 1000) / 1000, ctx, e.toDataURL()]); return; }
     if (e.namespaceURI === 'http://www.w3.org/1999/xhtml') {
-      const own = [...e.childNodes].filter(n => n.nodeType === 3).map(n => n.nodeValue.trim()).join(' ');
-      if (cs.visibility !== 'hidden' && (own || !none(cs.backgroundColor) || parseFloat(cs.borderTopWidth) > 0)) { const b = e.getBoundingClientRect();
-        if (b.width && b.height && meets(b, 0)) items.push(['html:' + e.localName, owner(e), ...at(b), cs.color, cs.backgroundColor, cs.borderTopWidth + ' ' + cs.borderTopColor, cs.fontSize, cs.fontWeight, r1(o), own]); }
+      const text = [...e.childNodes].filter(n => n.nodeType === 3).map(n => n.nodeValue.trim()).join(' '), pseudo = ['::before', '::after'].map(p => getComputedStyle(e, p).content).filter(c => c && c !== 'none' && c !== 'normal');
+      if (cs.visibility !== 'hidden' && (text || pseudo.length || parseFloat(cs.borderTopWidth) > 0 || cs.outlineStyle !== 'none')) { const b = e.getBoundingClientRect();
+        if (b.width && b.height && meets(b, 0)) html.push([e.localName, owner(e), ...at(b), cs.color, cs.borderTopWidth + ' ' + cs.borderTopStyle + ' ' + cs.borderTopColor, cs.outlineStyle + ' ' + cs.outlineWidth + ' ' + cs.outlineColor,
+          cs.fontSize, cs.fontWeight, r1(o * 1000) / 1000, ctx, text, pseudo]); }
     } else if (shapes.has(e.localName) && cs.visibility !== 'hidden') {
       const fill = !none(cs.fill) && +cs.fillOpacity > 0, sw = parseFloat(cs.strokeWidth) || 0, stroke = !none(cs.stroke) && +cs.strokeOpacity > 0 && sw > 0;
       // A shape without geometry (a path with no d, a circle of radius 0, a rect with no width or height) draws nothing.
       const empty = e.localName === 'path' ? !cs.d || cs.d === 'none' : e.localName === 'circle' ? !(parseFloat(cs.r) > 0)
         : e.localName === 'ellipse' ? !(parseFloat(cs.rx) > 0 || parseFloat(cs.ry) > 0) : e.localName === 'rect' ? !(parseFloat(cs.width) > 0 && parseFloat(cs.height) > 0) : false;
-      if (!empty && (fill || stroke || e.localName === 'image' || e.localName === 'use')) { const b = e.getBoundingClientRect();
+      const refers = e.localName === 'image' || e.localName === 'use';
+      if (!empty && (fill || stroke || refers)) { const b = e.getBoundingClientRect();
         if (meets(b, 24 + sw)) { const text = ['text', 'tspan', 'textPath'].includes(e.localName);
-          const refs = [cs.clipPath, cs.mask, cs.filter, cs.markerStart, cs.markerMid, cs.markerEnd].filter(v => v && v !== 'none').join(' ');
-          items.push([e.localName, owner(e), ...at(b), fill ? cs.fill : 'none', cs.fillOpacity, stroke ? cs.stroke : 'none', cs.strokeOpacity, cs.strokeWidth, cs.strokeDasharray, cs.strokeLinecap, r1(o * 1000) / 1000, refs,
-            text ? [e.localName === 'text' ? e.textContent : [...e.childNodes].filter(n => n.nodeType === 3).map(n => n.nodeValue).join(''), cs.fontSize, cs.fontFamily, cs.fontWeight, cs.fontStyle] : null]); } }
+          const markers = [cs.markerStart, cs.markerMid, cs.markerEnd].filter(v => v && v !== 'none').join(' ');
+          items.push([e.localName, owner(e), ...at(b), fill ? cs.fill : 'none', cs.fillOpacity, stroke ? cs.stroke : 'none', cs.strokeOpacity, cs.strokeWidth, cs.strokeDasharray, cs.strokeLinecap, cs.strokeLinejoin,
+            r1(o * 1000) / 1000, [ctx, markers].filter(Boolean).join(' | '),
+            text ? [e.localName === 'text' ? e.textContent : [...e.childNodes].filter(n => n.nodeType === 3).map(n => n.nodeValue).join(''), cs.fontSize, cs.fontFamily, cs.fontWeight, cs.fontStyle, cs.fontVariant,
+              cs.letterSpacing, cs.wordSpacing, cs.textTransform, cs.textDecorationLine, cs.paintOrder] : refers ? e.getAttribute('href') || e.getAttribute('xlink:href') : null]); } }
     }
-    for (const c of e.children) walk(c, o); };
-  walk(root, 1);
-  return { items, defs, canvases }; }"""
+    for (const c of e.children) walk(c, o, ctx); };
+  walk(root, 1, '');
+  const a = document.activeElement, fcs = a && root.contains(a) && a !== root ? getComputedStyle(a) : null;
+  const focus = fcs && fcs.outlineStyle !== 'none' && parseFloat(fcs.outlineWidth) > 0 ? [a.localName, owner(a), fcs.outlineStyle, fcs.outlineWidth, fcs.outlineColor, fcs.outlineOffset] : null;
+  return { items, surfaces, html, defs, canvases, focus }; }"""
 
-# An exported SVG reduced to what it draws, for --past-structure, so that marks that were there unseen and are now not
-# there leave the file the same. exportSVG() writes every element's computed presentation (fill, stroke, their
-# opacities, stroke width, opacity, visibility, display, ...) into its style attribute, so the style attribute is what
-# the file shows. Taken out: an element at display none or opacity 0 (with its subtree, which draws nothing either), a
-# shape or text at visibility hidden, with neither a fill nor a stroke that shows, or without geometry (a path with no
-# d, a circle of radius 0), not its subtree (a visible tspan in a hidden text still draws). The contents of defs, clipPath, mask, marker, pattern, symbol and gradients are kept
-# as they are: they draw through what refers to them.
-EXPORT_DRAWN = """(svg) => { if (svg == null) return null; const doc = new DOMParser().parseFromString(svg, 'image/svg+xml');
-  const style = e => { const out = {}; (e.getAttribute('style') || '').split(';').forEach(p => { const i = p.indexOf(':'); if (i > 0) out[p.slice(0, i).trim()] = p.slice(i + 1).replace('!important', '').trim(); }); return out; };
-  const none = v => !v || v === 'none' || v === 'transparent' || /rgba\\(.*,\\s*0\\)$/.test(v);
-  const shapes = new Set(['path', 'circle', 'ellipse', 'line', 'rect', 'polygon', 'polyline', 'text', 'tspan']);
-  const indirect = new Set(['defs', 'clipPath', 'mask', 'marker', 'pattern', 'symbol', 'linearGradient', 'radialGradient', 'filter']);
-  const drop = [];
-  const walk = e => { if (indirect.has(e.localName)) return; const s = style(e);
-    if (s.display === 'none' || s.opacity !== undefined && +s.opacity === 0) { drop.push(e); return; }
-    if (shapes.has(e.localName) && ![...e.children].length) { const fill = !none(s.fill) && +s['fill-opacity'] !== 0, stroke = !none(s.stroke) && +s['stroke-opacity'] !== 0 && parseFloat(s['stroke-width']) !== 0;
-      const empty = e.localName === 'path' ? !(e.getAttribute('d') || '').trim() : e.localName === 'circle' ? !(parseFloat(e.getAttribute('r')) > 0) : false;
-      if (s.visibility === 'hidden' || empty || !fill && !stroke) { drop.push(e); return; } }
-    for (const c of [...e.children]) walk(c); };
-  walk(doc.documentElement); drop.forEach(e => e.remove());
-  return new XMLSerializer().serializeToString(doc); }"""
+# The chart as drawn (--past-structure): DRAWN_OF over the chart's container (the map's SVG, the stars' canvas, the
+# names-and-card SVG), within the container's box.
+DRAWN = """() => { const root = TauExplorer.graph.container; return (""" + DRAWN_OF + """)(root, root.getBoundingClientRect()); }"""
+
+# What the exported file draws (--past-structure): the file is parsed and laid, as it is, into a shadow root off the
+# screen (all: initial on its host, so that neither the page's styles nor anything it inherits reach it: it is
+# styled by its own inline styles, presentation attributes and SVG's defaults, as a viewer would style it), read with
+# DRAWN_OF within the file's own box, and taken out again. So what the file draws is compared (a backdrop's fill
+# attribute, the SVG's background), and what it holds that draws nothing (marks that are unseen, inert attributes)
+# is left to the export's text, which is structure.
+EXPORT_DRAWN = """(svg) => { if (svg == null) return null;
+  const doc = new DOMParser().parseFromString(svg, 'image/svg+xml'), host = document.createElement('div');
+  host.style.cssText = 'all: initial; position: fixed; left: -40000px; top: 0; display: block; contain: strict; width: 20000px; height: 20000px;';
+  const shadow = host.attachShadow({ mode: 'open' }), node = document.importNode(doc.documentElement, true);
+  shadow.appendChild(node); document.documentElement.appendChild(host);
+  try { return (""" + DRAWN_OF + """)(node, node.getBoundingClientRect()); } finally { host.remove(); } }"""
 
 # Objects of one level drawn now whose own mark takes the pointer, nearest the chart's middle first (with links first
 # if asked): [{id, x, y, degree}].
@@ -353,31 +378,39 @@ def both_at(x, y, n=300, around=120):
             f'\n        head: {y[max(0, i - around):i + around]!r}')
 
 
-DRAWN_COLUMNS = ['tag', 'object', 'x', 'y', 'width', 'height', 'fill', 'fill-opacity', 'stroke', 'stroke-opacity', 'stroke-width',
-                 'stroke-dasharray', 'stroke-linecap', 'opacity', 'clip, mask, filter, markers', 'text']
+DRAWN_COLUMNS = {
+    'items': ['tag', 'object', 'x', 'y', 'width', 'height', 'fill', 'fill-opacity', 'stroke', 'stroke-opacity', 'stroke-width',
+              'stroke-dasharray', 'stroke-linecap', 'stroke-linejoin', 'opacity', 'clip, mask, filter, blend, markers', 'text and font, or href'],
+    'surfaces': ['tag', 'object', 'x', 'y', 'width', 'height', 'background-color', 'background-image', 'opacity'],
+    'html': ['tag', 'object', 'x', 'y', 'width', 'height', 'color', 'border', 'outline', 'font-size', 'font-weight', 'opacity', 'clip, mask, filter, blend', 'text', '::before and ::after'],
+    'canvases': ['width', 'height', 'opacity', 'clip, mask, filter, blend', 'pixels'],
+}
+DRAWN_PARTS = {'items': 'mark', 'surfaces': 'background', 'html': 'HTML element', 'defs': 'element of defs', 'canvases': 'canvas'}
 
 
-def drawn_diff(a, b):
-    """Where two records of the chart as drawn (DRAWN) first differ: the mark, which of its values, and both."""
+def drawn_diff(a, b, what='chart as drawn'):
+    """Where two records of what a drawing shows (DRAWN_OF) first differ, part by part: the mark (or background, ...),
+    which of its values, and both."""
     if not a or not b:
-        return [f'chart as drawn: base {clip(a)} / head {clip(b)}']
+        return [f'{what}: base {clip(a)} / head {clip(b)}']
     out = []
-    ia, ib = a['items'], b['items']
-    i = next((i for i, (x, y) in enumerate(zip(ia, ib)) if x != y), None)
-    if i is not None:
-        x, y = ia[i], ib[i]
-        cols = [DRAWN_COLUMNS[j] if j < len(DRAWN_COLUMNS) else str(j) for j, (p, q) in enumerate(zip(x, y)) if p != q] if len(x) == len(y) else ['the mark']
-        out.append(f'chart as drawn, mark {i + 1} of {len(ia)}/{len(ib)} ({x[0]} of {x[1] or "no object"} / {y[0]} of {y[1] or "no object"}), '
-                   f'{", ".join(cols)} differ: base {clip(x)} / head {clip(y)}')
-    elif len(ia) != len(ib):
-        k = min(len(ia), len(ib))
-        out.append(f'chart as drawn: {len(ia)}/{len(ib)} marks; the first beyond the shorter: base {clip(ia[k] if k < len(ia) else "(end)")} / head {clip(ib[k] if k < len(ib) else "(end)")}')
-    if a['defs'] != b['defs']:
-        out.append('chart as drawn, the contents of defs (clip paths, gradients, ...), ' + both_at('\n'.join(a['defs']), '\n'.join(b['defs']), n=0))
-    if a['canvases'] != b['canvases']:
-        out.append('chart as drawn, the canvas: ' + '; '.join(f'base {x[:4]} / head {y[:4]}' + (', pixels differ' if x[4] != y[4] else '') for x, y in zip(a['canvases'], b['canvases']))
-                   + (f' ({len(a["canvases"])}/{len(b["canvases"])} canvases)' if len(a['canvases']) != len(b['canvases']) else ''))
-    return out or ['chart as drawn: (same values, different text)']
+    for part, name in DRAWN_PARTS.items():
+        ia, ib = a[part], b[part]
+        i = next((i for i, (x, y) in enumerate(zip(ia, ib)) if x != y), None)
+        if i is not None:
+            x, y = ia[i], ib[i]
+            names = DRAWN_COLUMNS.get(part, [])
+            cols = [names[j] if j < len(names) else str(j) for j, (p, q) in enumerate(zip(x, y)) if p != q] if len(x) == len(y) else ['the ' + name]
+            # The pixels are a long data URL: said, not shown.
+            x, y = ([v if not (isinstance(v, str) and v.startswith('data:')) else f'(pixels {hash(v) & 0xffff:04x})' for v in r] for r in (x, y))
+            who = f' ({x[0]} of {x[1] or "no object"} / {y[0]} of {y[1] or "no object"})' if part != 'canvases' and part != 'defs' else ''
+            out.append(f'{what}, {name} {i + 1} of {len(ia)}/{len(ib)}{who}, {", ".join(cols)} differ: base {clip(x)} / head {clip(y)}')
+        elif len(ia) != len(ib):
+            k = min(len(ia), len(ib))
+            out.append(f'{what}: {len(ia)}/{len(ib)} {name}s; the first beyond the shorter: base {clip(ia[k] if k < len(ia) else "(end)")} / head {clip(ib[k] if k < len(ib) else "(end)")}')
+    if a['focus'] != b['focus']:
+        out.append(f'{what}, the focused element\'s outline: base {clip(a["focus"])} / head {clip(b["focus"])}')
+    return out or [f'{what}: (same values, different text)']
 
 
 def compare(a, b):
@@ -407,7 +440,7 @@ def compare(a, b):
     if a.get('drawn') != b.get('drawn'):
         out += drawn_diff(a['drawn'], b['drawn'])
     if a.get('exportDrawn') != b.get('exportDrawn'):
-        out.append('exportSVG() reduced to what it draws, ' + both_at(a['exportDrawn'] or '', b['exportDrawn'] or '', n=0))
+        out += drawn_diff(a['exportDrawn'], b['exportDrawn'], 'what the export draws')
     if a['export'] != b['export']:
         out.append('exportSVG(), ' + both_at(a['export'] or '', b['export'] or '', n=0))
     return out
@@ -417,7 +450,7 @@ def compare(a, b):
 
 # With --past-structure, the records that describe how the chart's DOM is built rather than what it draws or does: a
 # step at which only these differ does not end the sequence. The exported file's text is one (the marks it holds that
-# draw nothing are structure); what it draws (exportDrawn) is behaviour. So is the pointer hit grid's element (which
+# draw nothing, inert attributes); what it draws (exportDrawn) is behaviour. So is the pointer hit grid's element (which
 # of an object's marks takes the pointer, a clear hit path or a halo drawn at stroke-opacity 0); the object it reaches
 # (reach: the grid with each point's element replaced by its object, where it has one) is behaviour, with every other
 # record.
@@ -464,8 +497,8 @@ IDLE = """async () => { const frame = () => new Promise(r => requestAnimationFra
 # One record of a step: the state, and a SHA-256 digest of each long field (the texts stay in the page unless the two
 # pages' digests differ; FIELDS then fetches them).
 #   The export is made last: exportSVG() reads every element's computed style, after which what is read from the page
-#   may no longer show what the steps left in it. exportDrawn (--past-structure only) is the export reduced to what it
-#   draws (EXPORT_DRAWN), made from the same export.
+#   may no longer show what the steps left in it. exportDrawn (--past-structure only) is what that same export draws
+#   (EXPORT_DRAWN).
 FIELDS = """async ([grid, withExport, only]) => { const g = TauExplorer.graph; let svg, hit;
   const exported = () => svg === undefined ? (svg = withExport ? g.exportSVG() : null) : svg;
   const points = () => hit || (hit = (""" + HITS + """)(grid));

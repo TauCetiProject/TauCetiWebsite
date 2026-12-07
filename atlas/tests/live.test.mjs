@@ -89,6 +89,7 @@ function page(source, {github, snapshot = '', snapshotAt = () => T0, snapshotSta
       if (github.hold) await github.hold;    // a search that answers only when the test says so
       if (github.refuse) return json({message: 'rate limited'}, 403, {'x-ratelimit-reset': String(Math.ceil(clock.now / 1000) + 30)});
       const q = u.searchParams.get('q'), page = Number(u.searchParams.get('page')), per = Number(u.searchParams.get('per_page'));
+      if (github.blank && q.includes('updated:')) return json({total_count: 0, incomplete_results: true, items: []});   // timed out, nothing found
       let list = [...github.prs.values()].filter(pr => pr.created <= clock.now).map(pr => ({...pr, ...github.lag.get(pr.number)}));
       let partial = false;
       if (q.includes('is:open')) list = list.filter(pr => pr.state === 'open').sort((a, b) => a.created - b.created);
@@ -601,6 +602,81 @@ test('a snapshot applied long after a pull request closed removes it quietly, wi
   const after = p.changes.slice(before).flatMap(c => c.items);
   assert.ok(!after.some(i => i.number === 30), 'closed an hour ago: no fade');
   assert.ok(!after.some(i => i.number === 32), 'nor without its note');
+});
+
+test('a mending look through every open pull request is made once for each snapshot, across a reload too', async () => {
+  const github = new GitHub(1400, T0 - 2 * 60 * 60e3);
+  churn(github, T0 - 60e3, T0 + 4 * 60 * 60e3, 200);   // 200 changes a minute: catch-ups pass over again and again
+  const storage = new Map();
+  const p = page(SOURCE, {github, snapshot: SNAPSHOT, snapshotAt: () => T0 - 60e3, storage});
+  p.live.start();
+  await p.advance(3 * 60 * 60e3);              // the file is over an hour old after the first
+  const paging = p.kinds().filter(k => k === 'open').length;
+  assert.equal(paging, 10, `${paging / 10} paging looks in three hours`);
+  assert.equal(p.last().status.limited, true);
+  const q = page(SOURCE, {github, snapshot: SNAPSHOT, snapshotAt: () => T0 - 60e3, storage});
+  q.clock.now = p.clock.now;
+  q.live.start();
+  await q.advance(30 * 60e3);
+  assert.ok(!q.kinds().includes('open'), 'not again after a reload');
+  assert.equal(q.last().status.limited, true);
+});
+
+test('a passed-over catch-up that found nothing holds its hole on GitHub\'s clock, not a fast browser\'s', async () => {
+  const github = new GitHub(300, T0);
+  github.blank = true;
+  const p = page(SOURCE, {github, snapshot: SNAPSHOT, snapshotAt: server => server - 60e3, skew: 2 * 60 * 60e3, dateHeader: true});
+  p.live.start();
+  await p.advance(0);
+  assert.equal(p.last().status.limited, true, 'passed over');
+  github.blank = false;
+  await p.advance(3 * 90e3);
+  assert.equal(p.last().status.limited, false, 'a newer file fills it in');
+});
+
+test('a hole is filled only by a snapshot written after it', async () => {
+  const github = new GitHub(1500, T0);
+  for (let n = 1; n <= 900; n += 1) github.edit(n, T0 - 50e3 + n * 50, `Renamed ${n}`);   // the newest at 18:29:55
+  let written = T0 - 60e3;
+  const p = page(SOURCE, {github, snapshot: SNAPSHOT, snapshotAt: () => written});
+  p.live.start();
+  await p.advance(0);
+  assert.equal(p.last().status.limited, true);
+  written = T0 - 5e3;                          // at the newest change read
+  await p.advance(11 * 60e3);
+  assert.equal(p.last().status.limited, true);
+  written = T0 - 4e3;                          // a second after it
+  await p.advance(11 * 60e3);
+  assert.equal(p.last().status.limited, false);
+});
+
+test('a one-page answer search says is partial does not move on, and the snapshot is read again', async () => {
+  const github = new GitHub(300, T0);
+  const p = page(SOURCE, {github, snapshot: SNAPSHOT, snapshotAt: () => T0 - 60e3});
+  p.live.start();
+  await p.advance(0);
+  github.edit(5, T0 + 30e3, 'Renamed');
+  github.partial = true;                       // it counts only what it found, so it looks whole but for its flag
+  await p.advance(90e3);
+  github.partial = false;
+  await p.advance(90e3);
+  assert.deepEqual(p.kinds().slice(2, 4), ['changes', 'snapshot']);
+  assert.match(decodeURIComponent(p.requests[4].url), /updated:>=2026-12-06T18:27:00Z/, 'from the snapshot again');
+});
+
+test('the fifteen minutes for a fade are judged by the server\'s clock where the snapshot gives it', async () => {
+  const github = new GitHub(300, T0);
+  const p = page(SOURCE, {github, snapshot: SNAPSHOT, snapshotAt: server => server - 60e3, skew: 10 * 60e3, dateHeader: true});
+  p.live.start();
+  await p.advance(0);
+  await p.visibility('hidden');
+  await p.advance(20 * 60e3);
+  github.close(30, p.clock.now - 10 * 60e3 - 14 * 60e3);   // fourteen minutes ago by the server's clock
+  const before = p.changes.length;
+  await p.visibility('visible');
+  await p.advance(0);
+  assert.ok(!p.stars().has(30));
+  assert.ok(p.changes.slice(before).flatMap(c => c.items).some(i => i.number === 30 && i.state === 'closed'), 'fades');
 });
 
 test('a list kept by an older page (without what the snapshot was) is held as before', async () => {

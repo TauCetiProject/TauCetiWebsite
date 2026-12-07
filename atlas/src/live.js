@@ -97,7 +97,9 @@
     let completeAt = 0;                // when the list was last known whole (the browser's clock)
     let hole = 0;                      // changes before this (GitHub's clock) were passed over; a newer snapshot fills them
     let short = false;                 // the list is from search alone, which gave less than it holds
-    let repair = false;                // a passed-over catch-up may be mended by one look through every open pull request
+    let repair = false;                // a passed-over catch-up may be mended by one look through every open pull request,
+    let repaired = 0;                  // once for each snapshot: the one it was last tried for
+    let skew = 0;                      // the server's clock less the browser's, where the snapshot's Date header says
     let applied = 0;                   // the `generated` time of the snapshot last applied
     let whole = false;                 // the list holds all of that snapshot's, and what search has said since
     let appliedHere = false;           // a snapshot was applied on this page, not only recalled with the kept list
@@ -186,7 +188,7 @@
       try {
         const kept = { repo, at, prs: [...open.values()].map(pr => ({ ...pr, fresh: false })) };
         if (snapshotUrl) Object.assign(kept, { based: applied, whole, seen: [...seenAt].filter(([, t]) => t >= applied),
-                                               closed: [...closedAt], since, hole });
+                                               closed: [...closedAt], since, hole, repaired });
         localStorage.setItem(CACHE_KEY, JSON.stringify(kept));
       } catch (error) { /* nothing to do */ }
     }
@@ -213,8 +215,8 @@
             if (saved.whole === true && open.size) {
               whole = true; confirmed = saved.at; completeAt = applied;
               const sane = t => Number.isFinite(t) && t > 0 && t <= Date.now() + FUTURE;
-              if (sane(saved.since) && saved.since >= Date.now() - CACHE_AGE) since = Math.max(saved.since, applied - MARGIN);
-              if (sane(saved.hole)) repair = !!(hole = saved.hole);
+              if (sane(saved.since) && saved.since >= Date.now() - CACHE_AGE) since = saved.since;   // lifted to the snapshot's when used
+              if (sane(saved.hole)) { hole = saved.hole; repaired = saved.repaired === applied ? applied : 0; repair = repaired !== applied; }
             }
           }
         }
@@ -283,6 +285,7 @@
         });
         first = false;
         if (snapshotUrl) {
+          if (whole) repaired = applied;
           repair = false;
           if (!current.truncated && !current.partial) { completeAt = now; hole = 0; short = false; }
           else if (!whole) short = true;
@@ -319,7 +322,9 @@
         if (raw.length > SNAPSHOT_BYTES) return null;
         const body = JSON.parse(raw);
         const generated = Date.parse(body && body.generated);
-        const serverNow = Date.parse(response.headers.get('Date')) || Date.now();
+        const header = Date.parse(response.headers.get('Date'));
+        if (header) skew = header - Date.now();
+        const serverNow = header || Date.now();
         if (!body || body.repo !== repo || !Array.isArray(body.prs) || body.prs.length > SNAPSHOT_MAX || !generated
             || serverNow - generated > maxAge || generated - serverNow > FUTURE) return null;
         const counting = n => Number.isSafeInteger(n) && n > 0;
@@ -350,8 +355,8 @@
       const listed = new Map(snapshot.prs.map(p => [p.number, p]));
       const states = new Map(snapshot.recent.map(r => [r.number, r.state]));
       const noted = new Map(snapshot.recent.map(r => [r.number, r.closed || snapshot.generated]));
-      const late = snapshot.generated - applied > RECENT || now - Math.max(applied, confirmed) > RECENT;
-      const shows = number => noted.has(number) ? now - noted.get(number) <= RECENT : !late;
+      const late = snapshot.generated - applied > RECENT || Math.min(now + skew - applied, now - confirmed) > RECENT;
+      const shows = number => noted.has(number) ? now + skew - noted.get(number) <= RECENT : !late;
       const newer = number => (seenAt.get(number) || 0) >= snapshot.generated;
       const going = [...open.keys()].filter(number => !listed.has(number) && open.get(number).created < snapshot.generated && !newer(number));
       if (open.size >= 100 && going.length > open.size / 2) {
@@ -437,7 +442,7 @@
         if (!pr) return;
         open.delete(number);
         // One that closed more than RECENT minutes ago (a tab long hidden) leaves quietly: it may have landed long ago.
-        if (!quiet && now - (Date.parse(item.closed_at) || updated) <= RECENT) {
+        if (!quiet && now + skew - (Date.parse(item.closed_at) || updated) <= RECENT) {
           leaving.set(number, { pr, state: (item.pull_request && item.pull_request.merged_at) || landed.has(number) ? 'merged' : 'closed', at: now });
         }
       });
@@ -516,8 +521,8 @@
             if (passOver) {
               const newest = Math.max(0, ...found.items.map(item => Date.parse(item.updated_at) || 0));
               since = Math.max(since, newest);
-              hole = Math.max(hole, newest || now);
-              repair = true;
+              hole = Math.max(hole, newest || since);
+              repair = repaired !== applied;
             }
             if (!found.complete) { needSnapshot = true; if (!passOver) resync = true; }
             catchUp = false;

@@ -245,6 +245,74 @@ test('a snapshot is shown and kept when search refuses, and a reload shows it as
   assert.equal(q.changes[0].status.updated, iso(T0 - 60e3).replace('Z', '.000Z'));
 });
 
+test('a reload with an older snapshot, while search refuses, keeps the newer kept list and does not overwrite it', async () => {
+  const github = new GitHub(1500, T0);
+  github.close(20, T0 - 30e3);                 // after the snapshot was written
+  const storage = new Map();
+  const p = page(SOURCE, {github, snapshot: SNAPSHOT, snapshotAt: () => T0 - 60e3, storage});
+  p.live.start();
+  await p.advance(0);
+  assert.equal(p.stars().size, 1499);
+  const kept = storage.get('tauceti-live-v1');
+  assert.equal(JSON.parse(kept).at, T0);
+  github.refuse = true;
+  // Reloaded with the same snapshot: the kept list stands, and so does the storage.
+  const q = page(SOURCE, {github, snapshot: SNAPSHOT, snapshotAt: () => T0 - 60e3, storage});
+  q.live.start();
+  await q.advance(0);
+  assert.deepEqual(q.kinds(), ['snapshot', 'changes']);
+  assert.equal(q.stars().size, 1499);
+  assert.ok(!q.stars().has(20));
+  assert.equal(storage.get('tauceti-live-v1'), kept, 'not overwritten until search answers');
+  assert.match(q.last().status.error, /^Showing the pull requests open at .*; GitHub asked us to wait$/);
+  assert.equal(q.last().status.updated, iso(T0).replace('Z', '.000Z'));
+  // Reloaded with a snapshot newer than the kept one's but older than the close: what search said stands.
+  const r = page(SOURCE, {github, snapshot: SNAPSHOT, snapshotAt: () => T0 - 45e3, storage});
+  r.live.start();
+  await r.advance(0);
+  assert.equal(r.stars().size, 1499);
+  assert.ok(!r.stars().has(20));
+  assert.ok(!JSON.parse(storage.get('tauceti-live-v1')).prs.some(pr => pr.number === 20));
+  // Search answers again: caught up, and kept as of then.
+  github.refuse = false;
+  await r.advance(10 * 60e3);
+  assert.equal(r.stars().size, 1499);
+  assert.ok(JSON.parse(storage.get('tauceti-live-v1')).at > T0);
+});
+
+test('a kept list from a fallback look may lack open pull requests: a reload applies the snapshot over it', async () => {
+  const github = new GitHub(1500, T0);
+  let reads = 0;
+  const storage = new Map();
+  const p = page(SOURCE, {github, snapshot: SNAPSHOT, snapshotAt: () => T0 - 60e3, storage, snapshotStatus: () => (reads++ ? 404 : 200)});
+  p.live.start();
+  await p.advance(11 * 60e3);                  // the snapshot, then not found: paging, which sees 1,000
+  assert.equal(p.stars().size, 1000);
+  assert.equal(JSON.parse(storage.get('tauceti-live-v1')).prs.length, 1000);
+  github.refuse = true;
+  const q = page(SOURCE, {github, snapshot: SNAPSHOT, snapshotAt: () => T0 - 60e3, storage});
+  q.live.start();
+  await q.advance(0);
+  assert.equal(q.stars().size, 1500, 'the same snapshot, older than the kept list, fills in what it lacked');
+});
+
+test('a list kept by an older page (without what the snapshot was) is held as before', async () => {
+  const github = new GitHub(1500, T0);
+  github.close(20, T0 - 30e3);
+  const prs = [...github.prs.values()].filter(pr => pr.state === 'open').map(pr => ({number: pr.number, title: pr.title,
+    url: `https://github.com/${REPO}/pull/${pr.number}`, user: pr.user, created: pr.created, roadmaps: [`R${pr.number % 3}`], fresh: false}));
+  const storage = new Map([['tauceti-live-v1', JSON.stringify({repo: REPO, at: T0, prs})]]);
+  github.refuse = true;
+  const q = page(SOURCE, {github, snapshot: SNAPSHOT, snapshotAt: () => T0 - 60e3, storage});
+  q.live.start();
+  assert.equal(q.changes[0].items.length, 1499, 'the kept list is shown');
+  await q.advance(0);
+  assert.equal(q.stars().size, 1500, 'then the snapshot, as before');
+  const kept = JSON.parse(storage.get('tauceti-live-v1'));
+  assert.equal(kept.at, T0 - 60e3);
+  assert.equal(kept.prs.length, 1500);
+});
+
 test('search lagging behind the snapshot does not undo it; a change after the snapshot, or a newer answer, does apply', async () => {
   const github = new GitHub(10, T0);
   // The snapshot is written at 18:29:00 and the first look, at 18:30:00, asks for what changed from 18:27:00.

@@ -71,6 +71,7 @@
     const maxAge = (Number(options.snapshotMaxAge) || 60) * 60 * 1000;
     let applied = 0;                   // the `generated` time of the snapshot last applied
     let whole = false;                 // the list still holds all of that snapshot's (a fallback look replaces it)
+    let appliedHere = false;           // a snapshot was applied on this page, not only recalled with the kept list
     let since = 0;                     // changes are asked for from here (GitHub's clock, not the browser's)
     let needSnapshot = true, resync = true, catchUp = false, snapshotDue = 0, snapshotRetry = 0, lastSearch = 0, hiddenAt = 0;
     let unreachable = 0;               // the snapshot whose catch-up held more changes than CATCH_UP pages
@@ -144,10 +145,15 @@
 
     // The browser keeps the last list seen, with the time it held (`at`: now, or a snapshot's time when search has
     // not confirmed it since). Storage can be blocked or full; the page works without it.
+    // With a snapshot address it also keeps what a reload needs to hold on to it against an older snapshot: the
+    // snapshot it is based on (`based`), whether it still holds all of that snapshot's (`whole`; not after a fallback
+    // look), and what search has said since that snapshot (`seen`, `closed`: only the pull requests it changed).
     function remember(at = Date.now()) {
       try {
-        localStorage.setItem(CACHE_KEY, JSON.stringify({ repo, at,
-          prs: [...open.values()].map(pr => ({ ...pr, fresh: false })) }));
+        const kept = { repo, at, prs: [...open.values()].map(pr => ({ ...pr, fresh: false })) };
+        if (snapshotUrl) Object.assign(kept, { based: applied, whole, seen: [...seenAt].filter(([, t]) => t >= applied),
+                                               closed: [...closedAt] });
+        localStorage.setItem(CACHE_KEY, JSON.stringify(kept));
       } catch (error) { /* nothing to do */ }
     }
 
@@ -157,6 +163,16 @@
         if (!saved || saved.repo !== repo || !Array.isArray(saved.prs) || !(Date.now() - saved.at < CACHE_AGE)) return false;
         saved.prs.forEach(pr => open.set(pr.number, { ...pr, fresh: false,
                                                       roadmaps: (pr.roadmaps || []).filter(id => known.has(id)) }));
+        // A whole list is held as of its snapshot, so the same or an older one changes nothing and search catches up
+        // from it; one from a fallback look may lack pull requests that are open, so any snapshot is applied over it.
+        // Either way what search said since stands. A list kept without these (an older page) is held as before.
+        if (snapshotUrl) {
+          const pairs = list => (Array.isArray(list) ? list : []).filter(e => Array.isArray(e) && Number.isSafeInteger(e[0])
+                                                                            && Number.isFinite(e[1]));
+          pairs(saved.seen).forEach(([number, t]) => seenAt.set(number, t));
+          pairs(saved.closed).forEach(([number, t]) => closedAt.set(number, t));
+          if (saved.whole === true && Number.isFinite(saved.based) && saved.based > 0) { applied = saved.based; whole = true; }
+        }
         const at = new Date(saved.at);
         rememberedNote = `Showing the pull requests open at ${at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
         status = { ...status, updated: at, error: rememberedNote };
@@ -298,7 +314,7 @@
         else open.set(number, pull(item, open.get(number).fresh));
       });
       applied = snapshot.generated;
-      whole = true;
+      whole = appliedHere = true;
       return true;
     }
 
@@ -386,12 +402,12 @@
           if (snapshot && !newer && unreachable === applied) snapshot = null;
           if (newer === 'doubt') {
             needSnapshot = true;          // read it again next look; meanwhile keep the stars, and search as usual
-            if (!applied) fallBack = true;
+            if (!appliedHere) fallBack = true;
           } else if (snapshot) {
             if (resync) { since = applied - MARGIN; catchUp = true; }
             needSnapshot = resync = false;
             snapshotDue = now + SNAPSHOT_REFRESH;
-            status = { ...status, updated: new Date(applied), error: null };
+            status = { ...status, updated: appliedHere ? new Date(applied) : status.updated, error: null };
             // A newer snapshot is shown and kept at once, before search is asked for what changed since: that answer
             // may be slow, or refused. It is kept as of its own time, so a reload while search has not confirmed it
             // says how old it is; a search that answers keeps the list again as of then.
@@ -429,7 +445,7 @@
         const wait = error.reset && error.reset > Date.now() ? error.reset - Date.now() + 5000 : 3 * INTERVAL;
         const why = error.status === 403 || error.status === 429 ? 'GitHub asked us to wait' : 'GitHub could not be reached';
         // Once a snapshot is shown the stars are its, not the remembered list's.
-        status = { ...status, error: remembered && first && !applied ? `${rememberedNote}; ${why}` : why };
+        status = { ...status, error: remembered && first && !appliedHere ? `${rememberedNote}; ${why}` : why };
         next = Math.max(wait, MIN_GAP);
       } finally {
         running = false;

@@ -426,6 +426,9 @@ LARGEST="""() => { const u=TauExplorer.getUniverse();
  const wanted=[...u.fields.filter(f=>f.labelVisible),...u.galaxies.filter(g=>g.headingVisible&&!g.fieldId)].sort((a,b)=>b.count-a.count||(a.id<b.id?-1:1)).map(n=>n.id);
  const drawn=Array.from(document.querySelectorAll('.tau-label-field, .tau-label-galaxy')).map(e=>e.getAttribute('data-label-for'));
  return {wanted,drawn}; }"""
+# The names drawn, each with the box of its text on the chart and whether it lies over points as a fallback.
+NAMES_AT_REST="""() => { const out={}; document.querySelectorAll('.tau-layer-label .tau-label').forEach(e=>{const b=e.querySelector('text').getBoundingClientRect();
+ out[e.getAttribute('data-label-for')+'|'+e.getAttribute('class').split(' ')[1]]={box:[b.left,b.top,b.width,b.height],fallback:e.classList.contains('is-fallback')};}); return out; }"""
 def pan_jumps(page,steps=20,step=6):
  # Drag the map from the middle of the chart in small steps, a frame apart, and count the names that moved more than
  # 60 px on the chart between two samples beyond the drag itself (a name's place is in map units, so the drag leaves it
@@ -533,9 +536,18 @@ def check_overview(page,scope,touch=False):
    # While the reader drags the map a fallback name keeps its spot: it moves with the map, as the other names do, rather
    # than hop to another spot (more than 60 px from where the map took it) between two frames.
    jumps=pan_jumps(page)
-   # A jump is as rare for a fallback name as for the others, give or take twice as often and one in fifty samples.
+   # A jump is as rare for a fallback name as for the others, give or take twice as often and one in fifty samples,
+   # and one jump is always allowed: a spot can be lost once, at the chart's edge, with few fallback names to count.
    record(scope+' fallback names keep their places while the map is dragged',jumps['fallbackFrames']>0
-          and jumps['fallback']/jumps['fallbackFrames']<=2*jumps['other']/max(1,jumps['otherFrames'])+.02)
+          and jumps['fallback']<=max(1,(2*jumps['other']/max(1,jumps['otherFrames'])+.02)*jumps['fallbackFrames']))
+   # The drag's release places the names afresh: the names at rest are those a fresh choice gives at the same camera
+   # (setting the camera where it is, which is no drag, chooses afresh).
+   page.mouse.move(5,5);page.wait_for_timeout(300);released=page.evaluate(NAMES_AT_REST)
+   page.evaluate("() => { const g=TauExplorer.graph; g.svg.call(g.zoom.transform,g.transform); }");page.wait_for_timeout(400)
+   fresh=page.evaluate(NAMES_AT_REST)
+   same=sorted(released)==sorted(fresh) and all(released[i]['fallback']==fresh[i]['fallback'] and all(abs(a-b)<=.5 for a,b in zip(released[i]['box'],fresh[i]['box'])) for i in released)
+   if not same:print('names at rest after the drag',json.dumps({'released':released,'fresh':fresh}),flush=True)
+   record(scope+' after a drag the names at rest are those a fresh choice gives',same and len(released)>0)
    page.mouse.move(5,5);fit_all(page)
  else:
   # A heading waits for room rather than overlap. A large chart holds every

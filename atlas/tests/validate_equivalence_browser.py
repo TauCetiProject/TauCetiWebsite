@@ -23,11 +23,13 @@ every step it records, on both pages:
 The head's record must equal the base's at every step. Each page hashes its record (SHA-256) and only the digests
 are compared; where they differ, the texts are fetched from both pages and the first difference is printed with the
 step, what differs and where. The sequence stops there (what follows would follow from it).
-Exit status: 0 when every step of every sequence run is equal; 1 when any differs, or the head's page throws an error
-(or throws different errors from the base's); 2 on bad arguments; 3 when the check itself could not run as it should:
-the base page did not load or did not settle, a sequence did not find on the base what it needs (a disk item in
-reach, two layers with progress records, a roadmap to tap, ...) or took fewer steps than it should, or the browser
-failed. A check that cannot do its work never passes.
+Exit status: 0 when every step of every sequence run is equal; 1 when any differs, or the head's page throws errors
+the base's does not (or the base's throws errors the head's does not); 2 on bad arguments (a site folder missing or
+without atlas/index.html, an unknown sequence); 3 when the check itself could not run as it should: the base page did
+not load or did not settle, a sequence did not find on the base what it needs (a disk item in reach, two layers with
+progress records, a roadmap to tap, ...) or took fewer steps than it should, the browser failed, or the base's page
+already throws errors (the head's the same ones): the check cannot vouch for a page that fails, though the pull
+request did not make it fail. A check that cannot do its work never passes.
 
 --quick runs the short subset marked below (the overview and the three cases a review of the highlight paint asked
 to keep covered: coarse-focus-selected, disk-active-items, same-frame). --report FILE writes the
@@ -231,19 +233,32 @@ def clip(value, n=300):
     return s if len(s) <= n else s[:n] + f'... ({len(s)} chars)'
 
 
+def both_at(x, y, n=300, around=120):
+    """Two differing values, as 'base ... / head ...'. Where either is long text (a DOM line, an exported SVG), the
+    character at which they first differ and the text around it on both sides, so that the difference is shown, not an
+    identical-looking start."""
+    x, y = (v if isinstance(v, str) else json.dumps(v) for v in (x, y))
+    if len(x) <= n and len(y) <= n:
+        return f'base {x} / head {y}'
+    i = next((i for i, (p, q) in enumerate(zip(x, y)) if p != q), min(len(x), len(y)))
+    return (f'first different at character {i} (lengths {len(x)}/{len(y)}):\n        base: {x[max(0, i - around):i + around]!r}'
+            f'\n        head: {y[max(0, i - around):i + around]!r}')
+
+
 def compare(a, b):
     """What differs between two records of the same step, most telling first: [text]."""
     out = []
     if a['state'] != b['state']:
         p, x, y = json_diff(a['state'], b['state'])
-        out.append(f'state{p}: base {clip(x)} / head {clip(y)}')
+        out.append(f'state{p}: {both_at(x, y)}')
     if a['debug'] != b['debug']:
         p, x, y = json_diff(json.loads(a['debug']), json.loads(b['debug'])) or ('', '(same values, different text)', '')
-        out.append(f'debugState(){p}: base {clip(x)} / head {clip(y)}')
+        out.append(f'debugState(){p}: {both_at(x, y)}')
     if a['dom'] != b['dom']:
         i, x, y, where = first_line_diff(a['dom'], b['dom'])
         attrs = attr_diff(x, y)
-        detail = f'attributes {json.dumps(attrs)}' if attrs else f'\n        base: {clip(x)}\n        head: {clip(y)}'
+        long = attrs and any(len(v or '') > 300 for pair in attrs.values() for v in pair)
+        detail = f'attributes {json.dumps(attrs)}' if attrs and not long else ('\n        ' + both_at(x, y, n=0))
         out.append(f'dom line {i + 1} (in {where or "#graph"}, {short(x) if x.strip().startswith("<") else "text"}): {detail}')
     if a['tabs'] != b['tabs']:
         i = next((i for i, (x, y) in enumerate(zip(a['tabs'], b['tabs'])) if x != y), min(len(a['tabs']), len(b['tabs'])))
@@ -252,9 +267,7 @@ def compare(a, b):
         diffs = [(x, y) for x, y in zip(a['hits'], b['hits']) if x != y]
         out.append(f'pointer hit grid: {len(diffs) or "length"} points differ; first: base {clip(diffs[0][0]) if diffs else len(a["hits"])} / head {clip(diffs[0][1]) if diffs else len(b["hits"])}')
     if a['export'] != b['export']:
-        x, y = a['export'] or '', b['export'] or ''
-        i = next((i for i, (p, q) in enumerate(zip(x, y)) if p != q), min(len(x), len(y)))
-        out.append(f'exportSVG() at character {i} (lengths {len(x)}/{len(y)}):\n        base: {x[max(0, i - 120):i + 120]!r}\n        head: {y[max(0, i - 120):i + 120]!r}')
+        out.append('exportSVG(), ' + both_at(a['export'] or '', b['export'] or '', n=0))
     return out
 
 
@@ -400,6 +413,7 @@ class Run:
     def __init__(self, base, head, still):
         self.base, self.head, self.still = base, head, still
         self.page, self.count, self.where = Proxy(self), 0, 'at the start'
+        self.notes = []  # parts of a sequence the page did not offer, said in the output (see seq_phone)
 
     def both(self, fn, timeout=600):
         boxes = [self.base.submit(fn), self.head.submit(fn)]
@@ -539,8 +553,17 @@ def seq_tauceti(r):
     r.off()
 
 
+def click_name(r, kind, what, wait):
+    """Click the first name of a kind (field, galaxy) that takes the pointer."""
+    names = r.ev(NAMES, kind)
+    need(names, f'no {kind} name that takes the pointer')
+    n = names[0]
+    r.move(n['x'], n['y']); r.page.mouse.click(n['x'], n['y']); r.snap(f'click {kind} name {n["id"]} ({what})', wait)
+
+
 def seq_names(r):
-    """Area and field names hovered, at the overview and inside the largest area."""
+    """Area and field names hovered, at the overview and inside the largest area; a field's name clicked (the camera
+    goes to the field) and an area's name clicked (the area is selected)."""
     r.off('loaded')
     for kind in ['galaxy', 'field']:
         names = r.ev(NAMES, kind)
@@ -552,6 +575,12 @@ def seq_names(r):
     picks = r.hover_objects('constellation', 3, 'inside the area', linked=True)
     need(picks, 'no roadmap in the area whose mark takes the pointer')
     r.onto_link(picks[0], 'inside the area', click=True)
+    r.off()
+    r.ev("() => TauExplorer.graph.fitAll(false)"); r.snap('camera back to the overview', 400)
+    click_name(r, 'field', 'the camera goes to the field', 600)
+    r.ev("() => TauExplorer.graph.fitAll(false)"); r.snap('camera back to the overview', 400)
+    click_name(r, 'galaxy', 'the area is selected', 1800)
+    r.key('Escape', 'Escape clears the selection', 1500)
     r.off()
 
 
@@ -652,17 +681,23 @@ def seq_disk(r):
 
 
 def seq_phone(r):
-    """A phone: a roadmap tapped (selected), its links tapped, another roadmap tapped."""
+    """A phone: a roadmap tapped (selected), its link tapped twice, another roadmap tapped. The link taps are required
+    (the minimum of 4 steps counts them: without them the sequence takes at most 3). The tap on another roadmap runs
+    only where one is left in the finger's reach beside the open panel (on today's pages none is): when it does not
+    run, the output says "tap on another roadmap skipped", so that it is seen."""
     r.snap('loaded (phone)')
     picks = r.ev(PICK, ['constellation', 3, True])
     need(picks, 'no roadmap whose mark takes the pointer')
     o = picks[0]
     r.page.touchscreen.tap(o['x'], o['y']); r.snap(f'tap roadmap {o["id"]} (selected)', 1800, export=True)
     link = r.ev(LINK, [o['id'], [.5, .4, .3, .2, .12, .08, .6], 0])
-    if link:
-        r.page.touchscreen.tap(*link['points'][0]); r.snap(f'tap its link {link["source"]} -> {link["target"]} (card)', 600, export=True)
-        r.page.touchscreen.tap(*link['points'][0]); r.snap('tap the link again', 600)
-    for p in r.ev(PICK, ['constellation', 2, True])[1:]: r.page.touchscreen.tap(p['x'], p['y']); r.snap(f'tap another roadmap {p["id"]}', 1800)
+    need(link, f'no link of {o["id"]} in reach after the tap')
+    r.page.touchscreen.tap(*link['points'][0]); r.snap(f'tap its link {link["source"]} -> {link["target"]} (card)', 600, export=True)
+    r.page.touchscreen.tap(*link['points'][0]); r.snap('tap the link again', 600)
+    others = r.ev(PICK, ['constellation', 2, True])[1:]
+    for p in others: r.page.touchscreen.tap(p['x'], p['y']); r.snap(f'tap another roadmap {p["id"]}', 1800)
+    if not others:
+        r.notes.append('tap on another roadmap skipped: none in reach beside the panel')
 
 
 def seq_coarse_focus_selected(r):
@@ -686,8 +721,11 @@ def seq_coarse_focus_selected(r):
 
 def seq_disk_active_items(r):
     """Mathlib disk items that exist only while highlighted: a header item (tier 2), drawn far out only while it is
-    the one highlighted, appears and disappears as the pointer and the focus move away and back, the camera still."""
+    the one highlighted, appears and disappears as the pointer and the focus move away and back, the camera still.
+    (First, a field's name clicked: the one name click of --quick, here because this sequence runs with reduced motion
+    and the click makes the camera travel.)"""
     r.off('loaded')
+    click_name(r, 'field', 'the camera goes to the field', 600)
     need(r.ev(INTO_DISK, [2.6, -2.2]), 'no Mathlib disk on this page')
     r.snap('disk open, camera in close (header items drawn)', 600)
     items = r.ev(DISK_PICK, [6, 2])
@@ -752,15 +790,15 @@ def seq_same_frame(r):
 SEQUENCES = [
     ('overview', '/atlas/', DESKTOP, False, False, True, 15, seq_overview),
     ('coarse-focus-selected', '/atlas/', PHONE, True, True, True, 13, seq_coarse_focus_selected),
-    ('disk-active-items', '/atlas/', DESKTOP, False, True, True, 15, seq_disk_active_items),
+    ('disk-active-items', '/atlas/', DESKTOP, False, True, True, 16, seq_disk_active_items),
     ('same-frame', '/atlas/', DESKTOP, False, False, True, 7, seq_same_frame),
-    ('names', '/atlas/', DESKTOP, False, False, False, 12, seq_names),
+    ('names', '/atlas/', DESKTOP, False, True, False, 18, seq_names),
     ('stars', '/atlas/', DESKTOP, False, False, False, 9, seq_stars),
     ('focus', '/atlas/', DESKTOP, False, False, False, 12, seq_focus),
     ('selected', '/atlas/', DESKTOP, False, True, False, 14, seq_selected),
     ('camera', '/atlas/', DESKTOP, False, False, False, 8, seq_camera),
     ('disk', '/atlas/', DESKTOP, False, True, False, 12, seq_disk),
-    ('phone', '/atlas/', PHONE, True, True, False, 3, seq_phone),
+    ('phone', '/atlas/', PHONE, True, True, False, 4, seq_phone),
     ('tauceti', '/atlas/tauceti/', DESKTOP, False, False, False, 8, seq_tauceti),
 ]
 
@@ -782,16 +820,18 @@ def run(sides, origins, path, viewport, coarse, still, fn):
     r = Run(base, head, still)
     try:
         boxes = [side.submit(lambda s, o=origin: s.open(o, path, viewport, coarse, still)) for side, origin in zip(sides, origins)]
-        for box in boxes: box['done'].wait(600)
+        for box in boxes:
+            if not box['done'].wait(600):
+                raise CheckError('a page did not finish loading within 600 s')
         if 'error' in boxes[0]:
             e = boxes[0]['error']
             raise e if isinstance(e, (Precondition, CheckError)) else CheckError(f'base page did not load: {type(e).__name__}: {str(e)[:600]}')
         if 'error' in boxes[1]:
-            return 0, 'at the start', [f'head page did not load: {type(boxes[1]["error"]).__name__}: {str(boxes[1]["error"])[:600]}']
+            return 0, 'at the start', [f'head page did not load: {type(boxes[1]["error"]).__name__}: {str(boxes[1]["error"])[:600]}'], []
         fn(r)
-        return r.count, None, None
+        return r.count, None, None, r.notes
     except Differs as d:
-        return r.count, r.where, d.problems
+        return r.count, r.where, d.problems, r.notes
     finally:
         for side in sides:
             side.submit(lambda s: s.close())['done'].wait(120)
@@ -833,7 +873,7 @@ def main():
         for name, path, viewport, coarse, still, quick, least, fn in chosen:
             t = time.time()
             try:
-                steps, where, problems = run(sides, [o for _, o in servers], path, viewport, coarse, still, fn)
+                steps, where, problems, notes = run(sides, [o for _, o in servers], path, viewport, coarse, still, fn)
                 if not problems and steps < least:
                     raise CheckError(f'it took {steps} steps, fewer than the {least} it takes when it does all it is for')
             except (CheckError, Precondition) as e:
@@ -843,18 +883,26 @@ def main():
                 break
             errors = {side.label: list(side.errors) for side in sides}
             problems = list(problems or [])
-            # An error the head's page throws is a difference even where everything compared agrees; so is one the
-            # base throws that the head does not, or throws differently.
-            if errors['head'] or errors['base'] != errors['head']:
+            # An error the head's page throws and the base's does not is a difference even where everything compared
+            # agrees; so is one the base throws that the head does not, or throws differently.
+            if errors['base'] != errors['head']:
                 problems.append(f'page errors: base {errors["base"][:3]} / head {errors["head"][:3]}')
-            entry = {'sequence': name, 'steps': steps, 'where': where, 'seconds': round(time.time() - t, 1), 'ok': not problems, 'problems': problems, 'page_errors': errors}
+            entry = {'sequence': name, 'steps': steps, 'where': where, 'seconds': round(time.time() - t, 1), 'ok': not problems, 'problems': problems, 'page_errors': errors, 'notes': notes}
             report.append(entry)
+            # The same errors on both: the base's page already fails, so the check cannot vouch for the head's (exit
+            # status 3), though the change did not cause them.
+            if errors['base'] and errors['base'] == errors['head']:
+                entry['ok'] = False
+                error = f'{name}: the base page already throws errors, the head the same ones, so the check cannot vouch for the head: {errors["base"][:3]}'
+                for problem in problems: print('      ' + problem, flush=True)
+                print(f'ERROR {error}', flush=True)
+                break
             if problems:
                 failed += 1
                 print(f'FAIL {name}: {where or f"after its {steps} steps"}:', flush=True)
                 for problem in problems: print('      ' + problem, flush=True)
             else:
-                print(f'ok   {name}: {steps} steps equal ({entry["seconds"]} s)', flush=True)
+                print(f'ok   {name}: {steps} steps equal ({entry["seconds"]} s)' + ''.join(f'; {n}' for n in notes), flush=True)
             if failed and args.fail_fast: break
     except CheckError as e:
         error = error or str(e)

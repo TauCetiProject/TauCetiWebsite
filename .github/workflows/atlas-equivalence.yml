@@ -5,12 +5,18 @@ name: Atlas checks
 # 1. Equivalence. The Atlas is built from a base and from the head, on the same data and the same Tau Ceti snapshots,
 #    and atlas/tests/validate_equivalence_browser.py drives both pages through the same input in Chromium: after every
 #    step the chart's DOM, debugState(), tab order, pointer hit grid and, where marked, exported SVG must be the same.
-#    The base is built in full (atlas/tests/build_equivalence_site.sh). The head is made from it by replacing the
-#    page's own scripts and styles that changed (atlas/tests/rebundle_equivalence_site.py), when nothing else the
-#    build reads changed; otherwise it is built in full too.
-#    - On a pull request: the merge base against the head, the short set of sequences (--quick).
+#    A site is re-bundled from another (atlas/tests/rebundle_equivalence_site.py) by replacing the page's own scripts
+#    and styles that changed, when nothing else the build reads changed; otherwise it is built in full
+#    (atlas/tests/build_equivalence_site.sh: the data checkout, the Tau Ceti snapshots, build.py twice).
+#    - On a pull request: the merge base against the head, the short set of sequences (--quick). The site the
+#      nightly run kept (main's head, built from commit C) is restored from the cache, and both the merge base's site
+#      and the head's are re-bundled from it: no build, no data fetched. When there is no such site, C cannot be
+#      fetched, or either side needs a full build, the base is built in full and the head re-bundled from it (or
+#      built too). The step's first line says which was done and why. Pull requests only restore that cache, never
+#      save it.
 #    - Nightly, and when started by hand: main as it was a day earlier against main now, every sequence (the base
-#      can be given when started by hand).
+#      can be given when started by hand). The base is built in full, never taken from the cache; on main, the head's
+#      site and data checkout are then saved to the cache under a new key for the pull requests.
 #    A pull request meant to change what the Atlas shows says so with the text [atlas-visible-change] in its
 #    description: the check still runs and uploads its report (artifact atlas-equivalence-report), but pages that
 #    differ (exit status 1) do not fail it, and the comparison does not stop at the first sequence that differs; a
@@ -98,44 +104,100 @@ jobs:
         run: |
           python -m pip install -q playwright==1.57.0
           python -m playwright install --with-deps chromium
-      # The Atlas's data, as scripts/build_atlas.sh checks it out; both builds use this one checkout.
-      - name: Check out the Atlas's data
-        run: |
-          git clone --quiet --depth 1 --filter=blob:none --sparse https://github.com/cbirkbeck/tauceti-explorer.git "$RUNNER_TEMP/atlas-data"
-          git -C "$RUNNER_TEMP/atlas-data" sparse-checkout set data research/blueprint/papers research/blueprint/keydefs
-      # When only the page's own scripts and styles changed, the head's site is the base's with them replaced, and
-      # the head's build is the base's build with the same done to it (--work): one build. Otherwise the head is built
-      # too; the base's site then serves only the comparison, which on a pull request (--quick) does not open the Tau
-      # Ceti page, so the base's Tau Ceti page is not built. The base's build fetches the Tau Ceti snapshots into
-      # snapshots/; the head's reuses them. The last build is left in the data checkout (ATLAS_KEEP_BUILD), for the
-      # suites below.
-      - name: Build the base, and the head
+      # The site the last nightly run on main kept (see below). Restored only, on a pull request: the newest entry.
+      - name: Restore main's site, built nightly
+        id: cache
+        if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: ${{ runner.temp }}/site-cache
+          key: atlas-site-v1-none  # never saved: the newest entry under the prefix below is restored
+          restore-keys: atlas-site-v1-
+      # Three ways to the two sites, cheapest first:
+      # - A pull request, with main's site restored from the cache (built from commit C): when the base and the head
+      #   can each be made from C (rebundle --check, which reads only the checkouts), both sites are re-bundled from
+      #   it, the head's with the data checkout kept beside it (--work), for the suites below.
+      # - Otherwise, when only the page's own scripts and styles changed, the base is built in full and the head's
+      #   site is the base's with them replaced, the head's build the base's build with the same done to it (--work).
+      # - Otherwise the head is built in full too; the base's site then serves only the comparison, which on a pull
+      #   request (--quick) does not open the Tau Ceti page, so the base's Tau Ceti page is not built.
+      # The data checkout is made as scripts/build_atlas.sh makes it, and one serves both builds. The base's build
+      # fetches the Tau Ceti snapshots into snapshots/; the head's reuses them. The last build is left in the data
+      # checkout (ATLAS_KEEP_BUILD), for the suites below. A re-bundle can still refuse once it reads the pages (a
+      # changed file's text found other than once): exit status 4, and the next way is taken. Any other failure fails
+      # the step.
+      - name: Make the base's and the head's sites
         if: steps.base.outputs.same != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           ATLAS_KEEP_BUILD: '1'
         run: |
           tests=head/atlas/tests data="$RUNNER_TEMP/atlas-data" snapshots="$RUNNER_TEMP/snapshots" sites="$RUNNER_TEMP/sites"
-          status=0
-          python $tests/rebundle_equivalence_site.py --check "$RUNNER_TEMP/base" head || status=$?
+          cache="$RUNNER_TEMP/site-cache" cached="$RUNNER_TEMP/cached"
+          rebundle() { python $tests/rebundle_equivalence_site.py "$@"; }
+          # Runs a check or re-bundle; its exit status in $status, its last line in $said. 0 and 4 go on, others stop.
+          try() { status=0; said=$(rebundle "$@") || status=$?; echo "$said"; said=$(tail -n 1 <<< "$said")
+                  [ "$status" -eq 0 ] || [ "$status" -eq 4 ] || exit "$status"; }
+          why=
+          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+            why='not a pull request: the base is built in full'
+          elif [ ! -s "$cache/commit" ]; then
+            why='no site of main in the cache'
+          else
+            c=$(sed -n 's/^commit=//p' "$cache/commit")
+            if ! { [ -n "$c" ] && { git -C head cat-file -e "$c^{commit}" 2>/dev/null || git -C head fetch --quiet --no-tags origin "$c"; }; }; then
+              why="the cached site's commit ($c) cannot be fetched"
+            else
+              git -C head worktree add --quiet --detach "$cached" "$c"
+              try --check "$cached" "$RUNNER_TEMP/base"
+              if [ "$status" -ne 0 ]; then why="the base cannot be made from the cached site of $c: $said"; else
+                try --check "$cached" head
+                if [ "$status" -ne 0 ]; then why="the head cannot be made from the cached site of $c: $said"; else
+                  mv "$cache/work" "$data"
+                  try "$cached" "$RUNNER_TEMP/base" "$cache/site" "$sites/base"
+                  [ "$status" -ne 0 ] || try "$cached" head "$cache/site" "$sites/head" --work "$data"
+                  if [ "$status" -eq 0 ]; then
+                    echo "::notice::Atlas sites: both re-bundled from main's site built at $c (cached); nothing built, no data fetched."
+                    exit 0
+                  fi
+                  why="re-bundling the cached site of $c was refused: $said"
+                  rm -rf "$data" "$sites"
+                fi
+              fi
+            fi
+          fi
+          echo "::notice::Atlas sites: the base is built in full ($why)."
+          rm -rf "$cache"
+          try --check "$RUNNER_TEMP/base" head
+          git clone --quiet --depth 1 --filter=blob:none --sparse https://github.com/cbirkbeck/tauceti-explorer.git "$data"
+          git -C "$data" sparse-checkout set data research/blueprint/papers research/blueprint/keydefs
           if [ "$status" -eq 0 ]; then
             $tests/build_equivalence_site.sh "$RUNNER_TEMP/base" "$data" "$snapshots" "$sites/base"
-            # The check reads only the checkouts; the pages themselves can still refuse (a changed file's text found
-            # other than once): then the head is built in full. Any other failure fails the step.
-            made=0
-            python $tests/rebundle_equivalence_site.py "$RUNNER_TEMP/base" head "$sites/base" "$sites/head" --work "$data" || made=$?
-            if [ "$made" -eq 4 ]; then
-              $tests/build_equivalence_site.sh head "$data" "$snapshots" "$sites/head"
-            elif [ "$made" -ne 0 ]; then
-              exit "$made"
-            fi
-          elif [ "$status" -eq 4 ]; then
+            try "$RUNNER_TEMP/base" head "$sites/base" "$sites/head" --work "$data"
+            [ "$status" -eq 0 ] || $tests/build_equivalence_site.sh head "$data" "$snapshots" "$sites/head"
+          else
             pages=; [ -n "$QUICK" ] && pages=atlas
             ATLAS_PAGES=$pages $tests/build_equivalence_site.sh "$RUNNER_TEMP/base" "$data" "$snapshots" "$sites/base"
             $tests/build_equivalence_site.sh head "$data" "$snapshots" "$sites/head"
-          else
-            exit "$status"
           fi
+      # Nightly (or by hand) on main: the head's site and its data checkout (all but its .git: the suites build pages
+      # from the data), and the commit they were built from, under a new key; pull requests restore the newest. The
+      # base is always built in full here, so a cached site is at most one re-bundle away from a full build.
+      - name: Keep main's site for pull requests
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.base.outputs.same != 'true'
+        run: |
+          cache="$RUNNER_TEMP/site-cache"
+          rm -rf "$cache" && mkdir -p "$cache/work"
+          cp -R "$RUNNER_TEMP/sites/head" "$cache/site"
+          tar -C "$RUNNER_TEMP/atlas-data" --exclude=./.git -cf - . | tar -C "$cache/work" -xf -
+          printf 'commit=%s\ndata=%s\n' "$HEAD_SHA" "$(git -C "$RUNNER_TEMP/atlas-data" rev-parse HEAD)" > "$cache/commit"
+          du -sh "$cache/site" "$cache/work"
+      - name: Save main's site
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.base.outputs.same != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: ${{ runner.temp }}/site-cache
+          key: atlas-site-v1-${{ github.run_id }}-${{ github.run_attempt }}
       # On a pull request the comparison stops at the first sequence that differs, unless the description says
       # [atlas-visible-change]: the full report is wanted then. The description is read now, not from the event, and
       # reaches the matcher only through a pipe: the marker counts on a line of its own (spaces around it allowed),

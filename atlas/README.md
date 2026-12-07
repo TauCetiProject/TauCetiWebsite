@@ -155,7 +155,7 @@ It checks navigation, status persistence/import, mathematics rendering, companio
 
 `tests/validate_equivalence_browser.py` checks that a change to the code leaves the map drawing and behaving exactly as before. It drives the same mouse, keyboard and touch input on two builds, side by side, and after every step compares the chart's DOM, `debugState()`, tab order, what the pointer reaches on a grid and, on some steps, the exported SVG. Exit status 0 means every step is equal, 1 that the pages differ (the first difference of each sequence is printed), 2 bad arguments, 3 that the check could not do its work (a page that did not load or settle, an object a sequence needs that is not there, a base page that already throws errors).
 
-The website's `.github/workflows/atlas-equivalence.yml` runs it on a pull request that changes `atlas/` (merge base against head, `--quick`, stopping at the first sequence that differs) and nightly (main a day earlier against main, every sequence), then runs the suites above on the head's build. It is advisory. It builds the Atlas once when only the page's own scripts and styles changed (`tests/rebundle_equivalence_site.py` puts the head's into the base's pages), twice otherwise. A pull request meant to change what the Atlas shows puts `[atlas-visible-change]` on a line of its own in its description (not in an HTML comment) and re-runs the check: the comparison then does not stop at the first sequence that differs, and differences are reported (artifact `atlas-equivalence-report`) without failing it.
+The website's `.github/workflows/atlas-equivalence.yml` runs it on a pull request that changes `atlas/` (merge base against head, `--quick`, stopping at the first sequence that differs) and nightly (main a day earlier against main, every sequence), then runs the suites above on the head's build. It is advisory. A pull request whose change, and whose merge base's, is only in the page's own scripts and styles builds nothing: the nightly run keeps main's site in the workflow cache, and `tests/rebundle_equivalence_site.py` puts the merge base's and the head's scripts and styles into copies of it. Otherwise the base is built (`tests/build_equivalence_site.sh`), and the head re-bundled from it or built too; the step's first line says which happened and why. A pull request meant to change what the Atlas shows puts `[atlas-visible-change]` on a line of its own in its description (not in an HTML comment) and re-runs the check: the comparison then does not stop at the first sequence that differs, and differences are reported (artifact `atlas-equivalence-report`) without failing it.
 
 To run it locally, from the website's root, with an authenticated `gh` (the base's build fetches the Tau Ceti snapshots, which the head's reuses):
 
@@ -165,12 +165,13 @@ git clone --depth 1 --filter=blob:none --sparse https://github.com/cbirkbeck/tau
 git -C ../atlas-data sparse-checkout set data research/blueprint/papers research/blueprint/keydefs
 atlas/tests/build_equivalence_site.sh ../base ../atlas-data ../snapshots ../sites/base
 # The head: the base's site with the changed scripts and styles put in; exit status 4 when a full build is needed.
+# (A site built from any commit C serves the same way: re-bundle it C -> base and C -> head, as the workflow does.)
 python3 atlas/tests/rebundle_equivalence_site.py ../base . ../sites/base ../sites/head \
   || atlas/tests/build_equivalence_site.sh . ../atlas-data ../snapshots ../sites/head
 python3 atlas/tests/validate_equivalence_browser.py --base ../sites/base --head ../sites/head   # --quick, --only NAME, --list
 ```
 
-The data checkout takes about 1 GB of disk. A build took 11 to 27 minutes on a 16-core machine with no GPU that was busy with other work; putting the head's code into the base's site takes seconds. On the same machine the comparison took 1.5 minutes with `--quick` (4 sequences) and 5 with every sequence (12, about 150 steps).
+The data checkout takes about 1 GB of disk. A build took 11 to 27 minutes on a 16-core machine with no GPU that was busy with other work (one of 27 minutes: the data checkout 1, the two snapshot fetches 7, `build.py` 10, `build.py --tauceti` 9); putting the head's code into the base's site takes seconds. The site the workflow keeps, with its data checkout, is about 280 MB compressed. On the same machine the comparison took 1.5 minutes with `--quick` (4 sequences) and 5 with every sequence (12, about 150 steps).
 
 ## Licence and acknowledgements
 

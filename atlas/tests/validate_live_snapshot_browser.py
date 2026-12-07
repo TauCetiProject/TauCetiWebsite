@@ -2,7 +2,7 @@
 """Browser check of the live stars read from a snapshot (src/live.js, scripts/live_stars.mjs): the Tau Ceti build
 (tauceti/index.html) is served with its live settings given a snapshot address; the snapshot and GitHub's search are
 stand-ins (Playwright routes), and the page's clock is moved on by hand. The stars show within 2 s of the snapshot's
-arrival, and then there is one search a look, for what changed.
+arrival, while the first search is held unanswered, and then there is one search a look, for what changed.
 
   python3 validate_live_snapshot_browser.py [PATH/TO/tauceti/index.html]"""
 import json
@@ -80,6 +80,7 @@ with sync_playwright() as p:
             page = browser.new_page(viewport={'width': 1440, 'height': 900})
             page.on('pageerror', lambda error: errors.append(str(error)))
             asked = {'snapshot': 0, 'search': [], 'other': []}
+            held = []                     # search answers kept back until the stars have shown
             page_text = patched(mode)
             start = datetime.now(timezone.utc).replace(microsecond=0)
             page.clock.install(time=start)
@@ -91,11 +92,17 @@ with sync_playwright() as p:
                 route.fulfill(status=200, content_type='application/json', headers={'Access-Control-Allow-Origin': '*'},
                               body=json.dumps(snapshot(start)))
 
+            def answer_search(route):
+                route.fulfill(status=200, content_type='application/json', headers={'Access-Control-Allow-Origin': '*'},
+                              body=json.dumps({'total_count': 0, 'incomplete_results': False, 'items': []}))
+
             def answer_github(route):
                 if '/search/issues' in route.request.url:
                     asked['search'].append(route.request.url)
-                    route.fulfill(status=200, content_type='application/json', headers={'Access-Control-Allow-Origin': '*'},
-                                  body=json.dumps({'total_count': 0, 'incomplete_results': False, 'items': []}))
+                    if held is not None:
+                        held.append(route)
+                    else:
+                        answer_search(route)
                 else:
                     asked['other'].append(route.request.url)
                     route.abort()
@@ -115,6 +122,12 @@ with sync_playwright() as p:
             record(f'{mode}: the stars are drawn', page.evaluate("""() => { const c = document.querySelector('canvas.tau-live-canvas');
               if (!c || !c.width) return false; const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
               for (let i = 3; i < d.length; i += 4) if (d[i]) return true; return false; }"""))
+            record(f'{mode}: the stars show while the first search is still unanswered', len(held) == 1 and len(asked['search']) == 1,
+                   asked['search'])
+            for route in held:
+                answer_search(route)
+            held = None
+            page.wait_for_timeout(300)
             searches_at_start = len(asked['search'])
             for _ in range(4):
                 page.clock.fast_forward(91000)

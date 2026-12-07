@@ -81,6 +81,7 @@ function page(source, {github, snapshot = '', snapshotAt = () => T0, snapshotSta
     }
     const u = new URL(url);
     if (u.pathname === '/search/issues') {
+      if (github.hold) await github.hold;    // a search that answers only when the test says so
       if (github.refuse) return json({message: 'rate limited'}, 403, {'x-ratelimit-reset': String(Math.ceil(clock.now / 1000) + 30)});
       const q = u.searchParams.get('q'), page = Number(u.searchParams.get('page')), per = Number(u.searchParams.get('per_page'));
       let list = [...github.prs.values()].filter(pr => pr.created <= clock.now);
@@ -175,7 +176,9 @@ test("the snapshot, then one search a look for what changed", async () => {
   await p.advance(0);
   assert.deepEqual(p.kinds(), ['snapshot', 'changes']);
   assert.match(decodeURIComponent(p.requests[1].url), /q=repo:TauCetiProject\/TauCeti is:pr updated:>=2026-12-06T18:22:00Z&sort=updated&order=desc&per_page=100&page=1$/);
-  assert.equal(p.changes.length, 1, 'shown once both are in');
+  assert.equal(p.changes.length, 2, 'the snapshot at once, then with what search found since');
+  const first = new Set(p.changes[0].items.map(i => i.number));
+  assert.ok(first.has(20) && !first.has(1600), 'the snapshot as it was written');
   assert.equal(p.stars().size, 1500, '1,500 less one closed plus one opened');
   assert.ok(p.stars().has(1600) && !p.stars().has(20));
   assert.ok(!p.last().items.some(i => i.fresh || i.state !== 'open'), 'quietly: nothing flares at the start');
@@ -195,6 +198,50 @@ test("the snapshot, then one search a look for what changed", async () => {
   await p.advance(4 * 90e3);
   assert.ok(p.kinds().slice(7).includes('snapshot'));
   assert.ok(p.stars().has(1601) && !p.stars().has(21));
+});
+
+test('the snapshot is shown and kept at once, however long search takes to answer', async () => {
+  const github = new GitHub(1500, T0);
+  github.close(20, T0 - 30e3);                 // after the snapshot was written: search will say so
+  let answer;
+  github.hold = new Promise(resolve => { answer = resolve; });
+  const storage = new Map();
+  const p = page(SOURCE, {github, snapshot: SNAPSHOT, snapshotAt: now => now - 60e3, storage});
+  p.live.start();
+  await p.advance(30e3);
+  assert.deepEqual(p.kinds(), ['snapshot', 'changes'], 'search asked, and not answered in thirty seconds');
+  assert.ok(p.changes.length >= 1 && p.changes[0].at === T0, 'shown when the snapshot arrived');
+  assert.equal(p.stars().size, 1500);
+  assert.ok(p.stars().has(20), 'as the snapshot has it, until search says otherwise');
+  const kept = JSON.parse(storage.get('tauceti-live-v1'));
+  assert.equal(kept.prs.length, 1500);
+  assert.equal(kept.at, T0 - 60e3, 'kept as of the snapshot\'s time');
+  answer();
+  github.hold = null;
+  await p.advance(0);
+  assert.equal(p.stars().size, 1499);
+  assert.ok(!p.stars().has(20));
+  assert.equal(JSON.parse(storage.get('tauceti-live-v1')).at, T0 + 30e3, 'and kept again as of search\'s answer');
+});
+
+test('a snapshot is shown and kept when search refuses, and a reload shows it as of its time', async () => {
+  const github = new GitHub(1500, T0);
+  github.refuse = true;
+  const storage = new Map();
+  const p = page(SOURCE, {github, snapshot: SNAPSHOT, snapshotAt: now => now - 60e3, storage});
+  p.live.start();
+  await p.advance(0);
+  assert.deepEqual(p.kinds(), ['snapshot', 'changes']);
+  assert.equal(p.stars().size, 1500);
+  assert.equal(p.last().status.error, 'GitHub asked us to wait');
+  assert.equal(p.last().status.updated, iso(T0 - 60e3).replace('Z', '.000Z'));
+  assert.equal(JSON.parse(storage.get('tauceti-live-v1')).at, T0 - 60e3);
+  // Reloaded while the snapshot cannot be read: the kept list, saying when it was written.
+  const q = page(SOURCE, {github, snapshot: SNAPSHOT, snapshotStatus: () => 404, storage});
+  q.live.start();
+  assert.equal(q.changes[0].items.filter(i => i.state === 'open').length, p.last().items.length);
+  assert.match(q.changes[0].status.error, /^Showing the pull requests open at /);
+  assert.equal(q.changes[0].status.updated, iso(T0 - 60e3).replace('Z', '.000Z'));
 });
 
 test("more than a hundred changes read the snapshot again instead of paging", async () => {

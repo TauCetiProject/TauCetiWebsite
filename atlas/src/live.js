@@ -140,10 +140,11 @@
       return landed;
     }
 
-    // The browser keeps the last list seen. Storage can be blocked or full; the page works without it.
-    function remember() {
+    // The browser keeps the last list seen, with the time it held (`at`: now, or a snapshot's time when search has
+    // not confirmed it since). Storage can be blocked or full; the page works without it.
+    function remember(at = Date.now()) {
       try {
-        localStorage.setItem(CACHE_KEY, JSON.stringify({ repo, at: Date.now(),
+        localStorage.setItem(CACHE_KEY, JSON.stringify({ repo, at,
           prs: [...open.values()].map(pr => ({ ...pr, fresh: false })) }));
       } catch (error) { /* nothing to do */ }
     }
@@ -373,6 +374,14 @@
             needSnapshot = resync = false;
             snapshotDue = now + SNAPSHOT_REFRESH;
             status = { ...status, updated: new Date(applied), error: null };
+            // A newer snapshot is shown and kept at once, before search is asked for what changed since: that answer
+            // may be slow, or refused. It is kept as of its own time, so a reload while search has not confirmed it
+            // says how old it is; a search that answers keeps the list again as of then.
+            if (newer) {
+              remember(Math.min(applied, Date.now()));
+              publish();
+              setTimeout(() => { prune(); publish(); }, LINGER + 500);
+            }
           } else {
             if (now >= snapshotRetry) snapshotRetry = now + SNAPSHOT_RETRY;
             needSnapshot = resync = true;
@@ -401,7 +410,8 @@
       } catch (error) {
         const wait = error.reset && error.reset > Date.now() ? error.reset - Date.now() + 5000 : 3 * INTERVAL;
         const why = error.status === 403 || error.status === 429 ? 'GitHub asked us to wait' : 'GitHub could not be reached';
-        status = { ...status, error: remembered && first ? `${rememberedNote}; ${why}` : why };
+        // Once a snapshot is shown the stars are its, not the remembered list's.
+        status = { ...status, error: remembered && first && !applied ? `${rememberedNote}; ${why}` : why };
         next = Math.max(wait, MIN_GAP);
       } finally {
         running = false;

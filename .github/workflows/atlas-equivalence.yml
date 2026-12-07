@@ -30,10 +30,10 @@ name: Atlas checks
 #    reports but does not fail the job; the other suites must pass.
 #
 # Advisory by design, not meant to be a required status: the description marker can be set by the pull request's
-# author. It runs only for pull requests that change atlas/ (paths below); others never get it.
+# author. It runs only for pull requests that change atlas/ or this file (paths below); others never get it.
 on:
   pull_request:
-    paths: ['atlas/**']
+    paths: ['atlas/**', '.github/workflows/atlas-equivalence.yml']
   schedule:
     - cron: "17 4 * * *"
   workflow_dispatch:
@@ -65,6 +65,13 @@ jobs:
           ref: ${{ env.HEAD_SHA }}
           fetch-depth: 0
           path: head
+      # The check's own scripts (the build helper, the re-bundler, the comparison) come from the commit the workflow
+      # itself runs at: on a pull request, its merge with the target branch. A branch made before these scripts
+      # existed, or behind a fix to them, is then still built and compared; head/ and the base stay what is compared.
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5  # v4.3.1
+        with:
+          path: tools
+          sparse-checkout: atlas/tests
       # The base commit is fetched first: a pull request's branch may be behind it, and then it is not in the
       # history checked out above.
       - name: Check out the base
@@ -132,7 +139,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ATLAS_KEEP_BUILD: '1'
         run: |
-          tests=head/atlas/tests data="$RUNNER_TEMP/atlas-data" snapshots="$RUNNER_TEMP/snapshots" sites="$RUNNER_TEMP/sites"
+          tests=tools/atlas/tests data="$RUNNER_TEMP/atlas-data" snapshots="$RUNNER_TEMP/snapshots" sites="$RUNNER_TEMP/sites"
           cache="$RUNNER_TEMP/site-cache" cached="$RUNNER_TEMP/cached"
           rebundle() { python $tests/rebundle_equivalence_site.py "$@"; }
           # Runs a check or re-bundle; its exit status in $status, its last line in $said. 0 and 4 go on, others stop.
@@ -216,7 +223,7 @@ jobs:
           sys.exit(not re.search(r"^[ \t]*\[atlas-visible-change\][ \t]*$", body, re.M))'; then visible=true; fi
           failfast=; [ -n "$PR" ] && [ "$visible" = false ] && failfast=--fail-fast
           status=0
-          python head/atlas/tests/validate_equivalence_browser.py --base "$RUNNER_TEMP/sites/base" --head "$RUNNER_TEMP/sites/head" $QUICK $failfast \
+          python tools/atlas/tests/validate_equivalence_browser.py --base "$RUNNER_TEMP/sites/base" --head "$RUNNER_TEMP/sites/head" $QUICK $failfast \
             --report "$RUNNER_TEMP/report/equivalence.json" > "$RUNNER_TEMP/report/equivalence.log" 2>&1 || status=$?
           cat "$RUNNER_TEMP/report/equivalence.log"
           if [ "$status" -eq 1 ] && [ "$visible" = true ]; then

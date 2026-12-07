@@ -97,7 +97,7 @@
     let completeAt = 0;                // when the list was last known whole (the browser's clock)
     let hole = 0;                      // changes before this (GitHub's clock) were passed over; a newer snapshot fills them
     let short = false;                 // the list is from search alone, which gave less than it holds
-    let lastPaged = 0;                 // when a look through every open pull request last answered (with a snapshot address)
+    const pagedOpen = new Map();       // number -> when a look through every open pull request last gave it (snapshot address)
     let skew = 0;                      // the server's clock less the browser's, where the snapshot's Date header says
     let applied = 0;                   // the `generated` time of the snapshot last applied
     let whole = false;                 // the list holds all of that snapshot's, and what search has said since
@@ -269,16 +269,18 @@
         const openNow = new Map(current.map(item => [item.number, item]));
         // The first look after a remembered list was shown drops what has gone since without a display;
         // after that, a pull request that leaves the open list flares if it landed and fades if it was closed.
-        // With a snapshot address, which gives no time for a pull request that left, the page looked last more than
-        // RECENT minutes ago (after a long time hidden) does the same.
-        const quiet = first && remembered || !!snapshotUrl && now - lastPaged > RECENT;
+        // With a snapshot address, which gives no time for a pull request that left, one not given open by such a look
+        // within RECENT minutes (a tab long hidden, or answers that did not reach it) leaves quietly too.
+        const quiet = first && remembered;
+        const fades = number => !quiet && (!snapshotUrl || now - (pagedOpen.get(number) || 0) <= RECENT);
         // With a snapshot address, an answer cut short or partial shows gone only what goneFrom says.
         const gone = snapshotUrl ? goneFrom(open, current) : [...open.keys()].filter(number => !openNow.has(number));
         const landed = gone.length && !quiet ? await landedOnMain() : new Set();
         gone.forEach(number => {
           const pr = open.get(number);
           open.delete(number);
-          if (!quiet) leaving.set(number, { pr, state: landed.has(number) ? 'merged' : 'closed', at: now });
+          if (fades(number)) leaving.set(number, { pr, state: landed.has(number) ? 'merged' : 'closed', at: now });
+          pagedOpen.delete(number);
         });
         openNow.forEach((item, number) => {
           if (!open.has(number)) open.set(number, pull(item, !first && Date.parse(item.created_at) > started - OVERLAP));
@@ -286,7 +288,7 @@
         });
         first = false;
         if (snapshotUrl) {
-          lastPaged = now;
+          openNow.forEach((item, number) => pagedOpen.set(number, now));
           if (!current.truncated && !current.partial) { completeAt = now; hole = 0; short = false; }
           else if (!whole) short = true;
         }

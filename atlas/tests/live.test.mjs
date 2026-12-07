@@ -758,6 +758,28 @@ test('paging without a snapshot: a pull request gone while the tab was long hidd
   assert.ok(!p.changes.slice(before).some(c => c.items.some(i => i.number === 30)), 'gone while hidden: no fade');
 });
 
+test('paging without a snapshot: a partial answer after a long time hidden is no look at what it lacks', async () => {
+  const github = new GitHub(250, T0);
+  const p = page(SOURCE, {github, snapshot: SNAPSHOT, snapshotStatus: () => 404});
+  p.live.start();
+  await p.advance(0);
+  await p.visibility('hidden');
+  github.later.push({at: T0 + 60 * 60e3, fn: () => github.close(30, T0 + 60 * 60e3, {bors: true})});
+  await p.advance(12 * 60 * 60e3);
+  github.partial = true;                       // the first answer back lacks every tenth, 30 among them
+  await p.visibility('visible');
+  await p.advance(0);
+  assert.ok(p.stars().has(30), 'a partial answer shows nothing gone');
+  github.partial = false;
+  const before = p.changes.length;
+  await p.advance(90e3);
+  assert.ok(!p.stars().has(30));
+  assert.ok(!p.changes.slice(before).some(c => c.items.some(i => i.number === 30 && i.state !== 'open')), 'landed eleven hours ago: no fade');
+  github.close(31, p.clock.now + 10e3);
+  await p.advance(90e3);
+  assert.ok(p.changes.some(c => c.items.some(i => i.number === 31 && i.state === 'closed')), 'gone between two whole looks: fades');
+});
+
 test('a list kept by an older page (without what the snapshot was) is held as before', async () => {
   const github = new GitHub(1500, T0);
   github.close(20, T0 - 30e3);

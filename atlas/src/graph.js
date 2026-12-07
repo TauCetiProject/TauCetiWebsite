@@ -36,6 +36,8 @@
   // 1 to 256 pixels in radius (paintStar).
   // The sliding pan's overscan (setOverscan): each SVG's raster at most this many times the chart's box, and no side over this.
   const OVERSCAN_BUDGET = 2.5, OVERSCAN_SIDE = 8192;
+  // How long the map stays as a drag left it (wide, settleIdle) before the scene is drawn again for the view and 15% of it.
+  const PAN_IDLE_MS = 500;
   const LIVE_CANVAS_AREA = 4096 * 4096, LIVE_CANVAS_SIDE = 8192, LIVE_SPRITE_STEPS = 4, LIVE_SPRITE_TOP = 32;
   const TWINKLE = [[0, .55, .86], [.09, 1, 1.08], [.14, .64, .9], [.23, .92, 1], [.35, .46, .82], [.48, .86, 1.02], [.57, .6, .9], [.66, 1, 1.1], [.78, .5, .85], [.89, .82, .97], [1, .55, .86]];
   // The curve's x(t) = 3(.42)t(1-t)² + 3(.58)t²(1-t) + t³ is increasing: Newton's method from t = x, bisection if it stalls.
@@ -298,7 +300,8 @@
       this.overlay = this.above.append('g').attr('class', 'tau-overlay').style('pointer-events', 'auto');
       this.selectedLinkId = null; this.hoveredLinkId = null;
       this.slide = null; this.slid = false; this.layer = false; this.wide = false; this.written = null; this.highlightDeferred = false;  // sliding pan (slideTo)
-      this.panStats = { slides: 0, rebases: 0, maxOffset: 0, wide: 0 };
+      this.released = false; this.cover = null; this.idleTimer = 0; this.releaseDue = false;  // a released drag's wide scene (releasePan)
+      this.panStats = { slides: 0, rebases: 0, maxOffset: 0, wide: 0, released: 0, idle: 0 };
       // The universe spans thousands of times in scale, so a wheel or trackpad
       // step must move the camera a long way; a pinch keeps a gentler gain.
       this.zoom = d3.zoom().scaleExtent([.015, 900]).clickDistance(6)
@@ -306,7 +309,9 @@
         .filter(() => !this.busy && !d3.event.button && (!d3.event.ctrlKey || d3.event.type === 'wheel'))
         // A pan at an unchanged scale, by a gesture, slides the two SVGs by a CSS translate within their overscan
         // (slideTo): nothing is written into them and nothing is drawn. Anything else rebases first, in the same event.
-        .on('end.pan', () => this.settlePan(false))
+        // A press (or a wheel) keeps a released drag's wide scene from being drawn narrow while it lasts (releasePan).
+        .on('start.pan', () => { clearTimeout(this.idleTimer); this.idleTimer = 0; })
+        .on('end.pan', () => this.releasePan())
         .on('zoom', () => { this.transform = d3.event.transform; const source = d3.event.sourceEvent; if (!source) this.fallbackSpots = null; else if (source.type === 'mousemove' || source.type === 'touchmove') this.holding = true; this.mirrorZoom();
           if (this.slideTo(this.transform, source)) { this.scheduleFocus(); this.queueStars(); return; }
           this.rebase(source); this.scheduleRender(); this.scheduleFocus();
@@ -411,6 +416,10 @@
       // A tab hidden or a window left in the middle of a drag may never see its release: the slide ends there (settlePan).
       this.panLost = () => { if (this.slide || this.wide || this.layer) this.settlePan(false); };
       window.addEventListener('blur', this.panLost); document.addEventListener('visibilitychange', this.panLost);
+      // Tab, anywhere on the page, moves the focus through the map's marks in the order of the settled scene: a released
+      // drag's wide scene (which has the margins' marks too) is drawn narrow first, before the browser picks the next one.
+      this.tabKey = event => { if (event.key === 'Tab' && this.wide && this.released) this.settlePan(true); };
+      document.addEventListener('keydown', this.tabKey, true);
       // A range round the present ratio: an exact one can fail to match a fractional ratio, and then never changes.
       const watchRatio = () => {
         if (this.destroyed || !window.matchMedia) return;
@@ -422,7 +431,7 @@
       };
       watchRatio();
       this.unlisten = () => { window.removeEventListener('beforeprint', this.beforePrint); listen(this.reducedMotion, this.starsChanged, false); listen(this.plainStars, this.plainChanged, false); document.removeEventListener('visibilitychange', this.starsChanged);
-        window.removeEventListener('blur', this.panLost); document.removeEventListener('visibilitychange', this.panLost); if (this.unwatchRatio) this.unwatchRatio(); };
+        window.removeEventListener('blur', this.panLost); document.removeEventListener('visibilitychange', this.panLost); document.removeEventListener('keydown', this.tabKey, true); if (this.unwatchRatio) this.unwatchRatio(); };
     }
 
     // ----- data -----------------------------------------------------------
@@ -1097,8 +1106,9 @@
       return this.extent;
     }
     // The part of the map the marks are culled with (cullRect): the view and 15% of it on every side; while a drag slides
-    // (wide), the whole surface where its margins reach farther (sceneRect).
-    cullRect() { return this.wide ? this.sceneRect() : this.visibleRect(.15); }
+    // (wide), the whole surface where its margins reach farther (sceneRect), kept as the scene's cover at each render; once
+    // the drag is released and until the map is idle (releasePan), that same cover, so the marks drawn stay as they are.
+    cullRect() { return !this.wide ? this.visibleRect(.15) : this.released && this.cover ? this.cover : this.sceneRect(); }
     sceneRect() {
       const r = this.visibleRect(.15), m = this.overscan;
       if (!m) return r;
@@ -1128,24 +1138,37 @@
     // its end. A wheel zoom never gets them: a layer is rastered whole, overscan and all, where the page without one is
     // rastered only where the box shows it.
     // The margins hold the map only while a drag slides (wide): its first pan at an unchanged scale draws the scene once
-    // with the whole surface, at once, and slides from there; its rebases draw the whole surface too; its end (settlePan)
-    // draws the scene once more as it was before, for the view and 15% of it. Settled, and in a wheel zoom, a travel, a
-    // key or a pinch, the scene is what it was without the overscan. A press with no move draws nothing more.
+    // with the whole surface, at once, and slides from there; its rebases draw the whole surface too. Released
+    // (releasePan), its scene stays wide until the map has been idle for PAN_IDLE_MS (no press, no wheel, no travel): only
+    // the names are placed again at the release; a drag begun meanwhile slides on from there, without a wide render, as
+    // far as the marks drawn reach (the cover). Then (settlePan) the scene is drawn once more as it was before, for the
+    // view and 15% of it. Settled, and in a wheel zoom, a travel, a key or a pinch, the scene is what it was without the
+    // overscan. A press with no move draws nothing more.
     sliding() { return !!(this.slide && (this.slide.dx || this.slide.dy)); }
     slideTo(t, sourceEvent) {
       const base = this.slide, m = this.overscan, written = this.written;
-      if (!sourceEvent || sourceEvent.type === 'wheel' || !this.overscanOn || this.selectedLinkId != null || (sourceEvent.touches && sourceEvent.touches.length > 1)) { this.wide = false; return false; }
+      if (!sourceEvent || sourceEvent.type === 'wheel' || !this.overscanOn || this.selectedLinkId != null || (sourceEvent.touches && sourceEvent.touches.length > 1)) { this.endWide(); return false; }
       if (!this.wide) {
         if (!written || t.k !== written.k || (t.x === written.x && t.y === written.y)) return false;
         this.wide = true; this.panStats.wide++;
         this.rebase(sourceEvent); this.renderDue = false; this.render();
         return true;
       }
-      if (!base || !m || t.k !== base.k) { this.wide = false; return false; }
+      this.released = false;
+      if (!base || !m || t.k !== base.k) { this.endWide(); return false; }
       const dx = t.x - base.x, dy = t.y - base.y, stepX = Math.abs(dx - base.dx), stepY = Math.abs(dy - base.dy);
       // A slide to the right shows the left margin, and so on; a margin that reaches past the map has no limit.
       const fits = (d, step, low, high, lowWhole, highWhole) => { if (!d) return true; const margin = d > 0 ? low : high; return (d > 0 ? lowWhole : highWhole) || Math.abs(d) <= margin - Math.min(margin / 2, 2 * step + 8); };
       if (!fits(dx, stepX, m.left, m.right, m.whole[0], m.whole[1]) || !fits(dy, stepY, m.top, m.bottom, m.whole[2], m.whole[3])) return false;
+      // From a release's camera (loose: the marks were drawn for an earlier one), the marks drawn must reach as far too:
+      // the cover's edges, in pixels beyond the box at the base camera, are the margins; one past the map has no limit.
+      if (base.loose) {
+        const c = this.cover, e = this.mapExtent(), k = base.k, pad = 64 / k;
+        if (!c) return false;
+        const L = -(c.x * k + base.x), R = (c.x + c.w) * k + base.x - this.width, T = -(c.y * k + base.y), B = (c.y + c.h) * k + base.y - this.height;
+        const past = e ? [c.x <= e.x0 - pad, c.x + c.w >= e.x1 + pad, c.y <= e.y0 - pad, c.y + c.h >= e.y1 + pad] : [false, false, false, false];
+        if (!fits(dx, stepX, L, R, past[0], past[1]) || !fits(dy, stepY, T, B, past[2], past[3])) return false;
+      }
       // Whole device pixels: no blur while sliding; the error (under half a pixel) goes at the rebase.
       const ratio = window.devicePixelRatio || 1, ox = Math.round(dx * ratio) / ratio, oy = Math.round(dy * ratio) / ratio, css = `translate3d(${ox}px, ${oy}px, 0)`;
       this.layered(true);
@@ -1174,13 +1197,32 @@
     // after it would), so that debugState() in the middle of a drag reads what it reads once the drag has ended.
     settlePan(now) {
       this.layered(false);
-      const wide = this.wide; this.wide = false;
+      const wide = this.wide, released = this.released; this.endWide();
       if (!this.slide && !wide) return;
       const moved = this.sliding(), deferred = this.rebase(false);
       if (!moved && !deferred && !wide && !this.renderDue) return;
-      if (wide) this.settleNames = true;  // the release's render measures the names left out on estimates (renderLabels)
+      if (wide && !released) this.settleNames = true;  // the release's render measures the names left out on estimates (renderLabels)
+      if (released) this.panStats.idle++;
       if (!now) { this.scheduleRender(); return; }
       this.renderDue = false; this.render(); if (this.labelsDue) this.render();
+    }
+    endWide() { this.wide = false; this.released = false; this.cover = null; this.releaseDue = false; clearTimeout(this.idleTimer); this.idleTimer = 0; }
+    // A gesture's end (d3's end event, also after a press without a move). A drag that slid wide is released: rebased at
+    // its camera, no longer a layer, the scene still wide (the marks drawn, culled with the cover, stay as they are), and
+    // drawn in the next frame for the names, which are placed for this camera, the ones left out on an estimated width
+    // measured (renderLabels), and for any highlight deferred. Inside the box this is what a settled render shows; only
+    // the margins, unseen, still hold marks. The map's scene is drawn narrow (settlePan) once it has been idle for
+    // PAN_IDLE_MS; sooner by Tab (tabKey), debugState(), exportSVG(), print, a resize, a lost release (panLost), and by any
+    // other full render (render): a wheel, a travel, a pinch, a selection, setUniverse.
+    releasePan() {
+      if (!this.wide || this.destroyed) { this.settlePan(false); return; }
+      this.layered(false);
+      const moved = this.sliding(), deferred = this.rebase({ type: 'release' }), fresh = !this.released;
+      if (this.slide) this.slide.loose = true;
+      this.released = true; this.panStats.released++;
+      if (fresh || moved || deferred || this.renderDue) { this.settleNames = true; this.releaseDue = true; this.scheduleRender(); }
+      clearTimeout(this.idleTimer);
+      this.idleTimer = setTimeout(() => { this.idleTimer = 0; if (this.wide && this.released && !this.destroyed) this.settlePan(false); }, PAN_IDLE_MS);
     }
 
     // What is highlighted: the object pointed at or focused (or, on a touch screen, the one selected), whose name comes
@@ -1204,7 +1246,11 @@
 
     render() {
       if (!this.universe || this.destroyed) return;
+      // Released, a drag's wide scene is drawn again only by the release itself: any other render is a settled one.
+      const releasing = this.releaseDue; this.releaseDue = false;
+      if (this.wide && this.released && !releasing) { this.panStats.idle++; this.endWide(); this.rebase(false); }
       this.fitOverscan();
+      if (this.wide && !this.released) this.cover = this.sceneRect();
       const k = this.transform.k, universe = this.universe;
       this.labelsDue = false;
       // What the frames before drew, layer by layer (this.drawn): a layer whose inputs are what they were is not written
@@ -2363,7 +2409,7 @@
     }
 
     destroy() {
-      this.destroyed = true; clearTimeout(this.focusTimer); this.slide = null; this.slid = false; this.highlightDeferred = false;
+      this.destroyed = true; clearTimeout(this.focusTimer); this.endWide(); this.slide = null; this.slid = false; this.highlightDeferred = false;
       if (this.observer) this.observer.disconnect(); else window.removeEventListener('resize', this.resize);
       if (this.overlayWatch) this.overlayWatch.disconnect();
       window.removeEventListener('scroll', this.chartMoved, { capture: true }); window.removeEventListener('resize', this.chartMoved); window.removeEventListener('blur', this.letGo);

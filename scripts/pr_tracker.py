@@ -38,7 +38,7 @@ FIELDS = """
   author { login }
   labels(first: 20) { nodes { name } }
   commits(last: 1) { nodes { commit { committedDate statusCheckRollup { contexts(first: 60) { nodes {
-    __typename ... on CheckRun { name conclusion status startedAt } ... on StatusContext { context state createdAt } } } } } } }
+    __typename ... on CheckRun { name conclusion status startedAt } ... on StatusContext { context state createdAt description } } } } } } }
   comments(last: 25) { nodes { author { login } createdAt body url } }
   reviews(last: 30) { nodes { author { login } state submittedAt body url commit { oid } } }
   latestOpinionatedReviews(first: 50) { nodes { author { login } state submittedAt commit { oid } } }
@@ -210,14 +210,17 @@ def checks(pr: dict, cfg: dict, repo: str | None = None) -> dict:
     cancelled or went stale is `incomplete`: it has not shown that the code passes, so the state is
     not green. A check config lists as flaky counts for neither, and is named in "flaky".
 
-    Two kinds of check say nothing about the code, and config names them per repository:
-    `approval_checks` are red until a maintainer approves the pull request (TauCeti's `scope`, on
-    every pull request that touches a human-owned path): one that has not passed is named in
-    "approval" and is not a failure. `ignored_checks` are the repository's housekeeping (labelling,
-    cleanup), whose cancelled runs mean nothing."""
+    Two kinds of check say nothing about the code, and config names them per repository.
+    `approval_checks` maps a check to the description it carries when all it wants is a maintainer's
+    approval (TauCeti's `scope`: "no valid current bors scope approval", on every pull request that
+    touches a human-owned path). One that has not passed with such a description is named in
+    "approval" and is not a failure. The same check fails for other reasons too (a forbidden file, a
+    diff too large), which no approval waives: with any other description, or none, it is judged
+    like every other check. `ignored_checks` are the repository's housekeeping (labelling, cleanup),
+    whose cancelled runs mean nothing."""
     commit = (pr["commits"]["nodes"] or [{}])[0].get("commit") or {}
     nodes = ((commit.get("statusCheckRollup") or {}).get("contexts") or {}).get("nodes") or []
-    approvals, ignored = set(cfg.get("approval_checks", {}).get(repo, [])), set(cfg.get("ignored_checks", {}).get(repo, []))
+    approvals, ignored = cfg.get("approval_checks", {}).get(repo, {}), set(cfg.get("ignored_checks", {}).get(repo, []))
     failing, incomplete, flaky, approval, running, tests = [], [], [], [], False, 0
     for c in nodes:
         if c["__typename"] == "CheckRun":
@@ -226,9 +229,8 @@ def checks(pr: dict, cfg: dict, repo: str | None = None) -> dict:
             name, busy, verdict = c["context"], c.get("state") in ("PENDING", "EXPECTED"), c.get("state")
         if name in ignored:
             continue
-        if name in approvals:
-            if busy or verdict not in PASSED:
-                approval.append(name)
+        if name in approvals and not busy and verdict not in PASSED and re.search(approvals[name], c.get("description") or "", re.I):
+            approval.append(name)
             continue
         tests += 1
         if busy:
@@ -353,12 +355,16 @@ def whose_turn(pr: dict, cfg: dict, repo: str | None = None) -> dict:
     settled = {w: _later(r["submittedAt"], 60) for w, r in approvals.items() if r["state"] == "APPROVED"}
     # So is what they said before their own later review that found nothing: the reviewer (or the AI
     # review run from the author's account) has looked again and has no more to ask.
+    clean_at = {}
     for c in pr.get("_clean", []):
         if approvals.get(c["by"], {}).get("state") != "CHANGES_REQUESTED":
-            settled[c["by"]] = max(settled.get(c["by"], ""), c["at"])
+            clean_at[c["by"]] = max(clean_at.get(c["by"], ""), c["at"])
     # What still asks for something: an approval asks for nothing, and one reviewer's approval does
     # not settle what another asked.
-    asked = [e for e in others if e["kind"] != "approval" and e["at"] > settled.get(e["by"], "")]
+    # A clean second look settles the reviewer's earlier comments and plain reviews, and never an
+    # open review thread: that is a specific request, and it stays one until it is resolved.
+    asked = [e for e in others if e["kind"] != "approval" and e["at"] > settled.get(e["by"], "")
+             and not (e["kind"] in ("comment", "review") and e["at"] <= clean_at.get(e["by"], ""))]
     last = asked[-1] if asked else None
     reviewed = {}
     for r in sorted(((pr.get("latestOpinionatedReviews") or {}).get("nodes") or []) + pr["reviews"]["nodes"], key=lambda r: r.get("submittedAt") or ""):
@@ -371,12 +377,12 @@ def whose_turn(pr: dict, cfg: dict, repo: str | None = None) -> dict:
 
     if last and last["at"] > max(pushed, replied):
         return {**base, "who": "author", "on": [login(pr)], "reason": said(last), "since": last["at"], "event": last}
-    if pr["isDraft"]:
-        # A draft is its author's, unless the author has answered in writing what someone last asked:
-        # then the conversation, not the draft flag, says whose move it is. A push alone does not
-        # hand a draft over; drafts are pushed to all the time.
-        if last and replied > last["at"]:
-            return {**base, "who": "reviewer", "on": [last["by"]], "reason": f"answered {last['kind']} (draft)", "since": replied, "event": last}
+    # A draft is its author's, unless the author has answered in writing what someone last asked:
+    # then the conversation, not the draft flag, says whose move it is. A push alone does not hand a
+    # draft over; drafts are pushed to all the time. A conflict or a failing check keeps even an
+    # answered draft with its author, as it would any other pull request (the checks just below).
+    answered_draft = pr["isDraft"] and last and replied > last["at"]
+    if pr["isDraft"] and not answered_draft:
         return {**base, "who": "author", "on": [login(pr)], "reason": "draft", "since": pr["createdAt"]}
     if pr["mergeable"] == "CONFLICTING":
         return {**base, "who": "author", "on": [login(pr)], "reason": "merge conflict", "since": pushed}
@@ -384,6 +390,8 @@ def whose_turn(pr: dict, cfg: dict, repo: str | None = None) -> dict:
         return {**base, "who": "author", "on": [login(pr)], "reason": "failing check: " + ", ".join(ci["failing"]), "since": pushed}
     if ci["state"] == "incomplete":
         return {**base, "who": "author", "on": [login(pr)], "reason": "check cancelled or stale: " + ", ".join(ci["incomplete"]), "since": pushed}
+    if answered_draft:
+        return {**base, "who": "reviewer", "on": [last["by"]], "reason": f"answered {last['kind']} (draft)", "since": replied, "event": last}
     if pr.get("reviewDecision") == "CHANGES_REQUESTED" and not blocking and not asked:
         # GitHub says changes are requested and what was read does not say by whom.
         return {**base, "who": "reviewer", "on": [], "reason": "changes requested (reviewer not found)", "since": max(pushed, replied)}
@@ -485,8 +493,11 @@ def action(pr: dict, who: str | None = None) -> dict:
         do = {"draft": "finish_draft", "merge conflict": "fix_conflict"}.get(
             t["reason"], "fix_checks" if t["reason"].startswith(("failing check", "check cancelled")) else "answer")
     elif t["who"] == "reviewer":
-        do = "re_approve" if t["stale_approval"] and not t["changes_requested_by"] else "re_review"
-        seen = [t["reviewed"][w] for w in ([who] if who else t["on"]) if t["reviewed"].get(w)]
+        awaited = [who] if who else t["on"]
+        # Re-approving is for a reviewer whose own approval is on an earlier commit; anyone else
+        # awaited was asked a question and looks again.
+        do = "re_approve" if not t["changes_requested_by"] and any(w in t["stale_approval"] for w in awaited) else "re_review"
+        seen = [t["reviewed"][w] for w in awaited if t["reviewed"].get(w)]
         if seen:
             links["compare"] = compare(pr, seen[0])
     elif t["reason"].startswith("needs a maintainer's approval"):

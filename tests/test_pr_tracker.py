@@ -61,6 +61,25 @@ class WhoseTurn(unittest.TestCase):
         t = self.turn(isDraft=True, comments={"nodes": [comment("kim", "2026-12-01T12:00:00Z")]})
         self.assertEqual((t["who"], t["reason"]), ("author", "draft"))
 
+    def test_an_answered_draft_with_a_failing_check_or_a_conflict_stays_with_its_author(self):
+        talk = {"nodes": [comment("kim", "2026-12-03T00:00:00Z"), comment("alice", "2026-12-03T05:00:00Z", "Done, please take another look.")]}
+        for draft in (True, False):
+            s = tracker.summarize("TauCetiWorker", pr(isDraft=draft, comments=talk, commits=checks(("test", "FAILURE"))), CFG)
+            self.assertEqual((s["turn"]["who"], tracker.action(s)["do"]), ("author", "fix_checks"), draft)
+            s = tracker.summarize("TauCetiWorker", pr(isDraft=draft, comments=talk, mergeable="CONFLICTING"), CFG)
+            self.assertEqual((s["turn"]["who"], tracker.action(s)["do"]), ("author", "fix_conflict"), draft)
+
+    def test_someone_asked_a_question_is_not_told_to_re_approve(self):
+        # Bob approved an earlier commit; Kim then asked something on the draft and the author answered Kim.
+        s = tracker.summarize("TauCetiWorker", pr(isDraft=True, reviews={"nodes": [review("bob", "2026-12-01T00:00:00Z", "APPROVED", "a" * 40)]},
+                                                  comments={"nodes": [comment("kim", "2026-12-03T00:00:00Z"), comment("alice", "2026-12-03T05:00:00Z", "Yes, go ahead.")]}), CFG)
+        s["group"] = None
+        s["action"] = tracker.action(s)
+        self.assertEqual((s["turn"]["on"], s["turn"]["stale_approval"], s["action"]["do"]), (["kim"], ["bob"], "re_review"))
+        # while a reviewer whose own approval is stale is asked to approve again
+        s = tracker.summarize("TauCetiWorker", pr(reviews={"nodes": [review("bob", "2026-12-01T00:00:00Z", "APPROVED", "a" * 40)]}), CFG)
+        self.assertEqual((s["turn"]["on"], tracker.action(s)["do"], tracker.action(s, "bob")["do"]), (["bob"], "re_approve", "re_approve"))
+
     def test_a_comment_after_the_last_push_is_the_authors_to_answer(self):
         t = self.turn(comments={"nodes": [comment("bob", "2026-12-03T00:00:00Z")]})
         self.assertEqual((t["who"], t["on"], t["reason"]), ("author", ["alice"], "comment by bob"))
@@ -122,6 +141,9 @@ class WhoseTurn(unittest.TestCase):
         "## Review: CHANGES NEEDED\nThe core filter looks sound. Three issues remain.",
         "Reviewed `abc`. No blocking findings in the Fleet half, but I found one issue in the Worker half.",
         "Could this be split so the production parts land first?",
+        "Re-reviewed the latest commit. No new issues found. The previous issue is still unresolved; please fix it before merging.",
+        "No blocking issues; a few changes requested inline.",
+        "No new findings. The lock-order problem is not yet addressed.",
     ]
 
     def test_which_reviews_say_they_found_nothing(self):
@@ -158,6 +180,26 @@ class WhoseTurn(unittest.TestCase):
                    comment("alice", "2026-12-03T01:00:00Z", "Addressed in abc."), comment("bob", "2026-12-03T02:00:00Z", self.CLEAN[1])]
         t = self.turn(comments={"nodes": history})
         self.assertEqual((t["who"], t["on"]), ("reviewer", ["carol"]))
+
+    def test_no_new_issues_does_not_drop_a_request_that_still_stands(self):
+        # Bob asks, Carol approves the head, Bob comes back: nothing new, but his issue is still open.
+        history = dict(comments={"nodes": [comment("bob", "2026-12-03T00:00:00Z", "Please fix the lock order."),
+                                           comment("bob", "2026-12-03T02:00:00Z", self.ASKING[-3])]},
+                       reviews={"nodes": [review("carol", "2026-12-03T01:00:00Z", "APPROVED")]})
+        s = tracker.summarize("TauCetiWorker", pr(**history), CFG)
+        s["action"] = tracker.action(s)
+        self.assertEqual((s["turn"]["who"], s["ready"], s["action"]["do"]), ("author", False, "answer"))
+
+    def test_a_clean_summary_does_not_settle_an_open_review_thread(self):
+        # a plain review whose summary reads clean, submitted with an inline request that is still open
+        thread = {"isResolved": False, "isOutdated": False, "opening": {"nodes": [dict(comment("bob", "2026-12-03T00:00:00Z", "Rename this."), url="t1")]},
+                  "comments": {"nodes": [dict(comment("bob", "2026-12-03T00:00:00Z", "Rename this."), url="t1")]}}
+        for summary in ("No blocking issues; a few changes requested inline.", "No blocking findings."):
+            s = tracker.summarize("TauCetiWorker", pr(reviews={"nodes": [review("bob", "2026-12-03T00:00:05Z", "COMMENTED", body=summary)]},
+                                                      reviewThreads={"nodes": [thread]}), CFG)
+            s["action"] = tracker.action(s)
+            self.assertEqual((s["turn"]["who"], s["ready"], s["action"]["do"]), ("author", False, "answer"), summary)
+        self.assertEqual(s["turn"]["reason"], "review thread by bob", "with a clean summary it is the thread that still asks")
 
     def test_a_changes_requested_review_is_never_read_as_clean(self):
         t = self.turn(reviewDecision="CHANGES_REQUESTED", reviews={"nodes": [review("bob", "2026-12-03T00:00:00Z", "CHANGES_REQUESTED", body="No blocking findings in the first half.")]})
@@ -216,25 +258,49 @@ class WhoseTurn(unittest.TestCase):
         self.assertEqual((s["ready"], s["turn"]["who"]), (False, "reviewer"))
         self.assertNotEqual(s["action"]["do"], "merge")
 
+    SCOPE = dict(CFG, approval_checks={"TauCeti": {"scope": r"scope approval|restricted paths (?:require|need)"}},
+                 ignored_checks={"TauCeti": ["cleanup", "reconcile"]})
+
+    @staticmethod
+    def statuses(scope, description, *runs):
+        """Check runs as `checks()` gives them, plus a `scope` commit status with this state and description."""
+        c = checks(*runs)
+        c["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]["nodes"].append(
+            {"__typename": "StatusContext", "context": "scope", "state": scope, "description": description, "createdAt": "2026-12-02T00:02:00Z"})
+        return c
+
     def test_an_approval_check_is_not_a_failing_test(self):
-        cfg = dict(CFG, approval_checks={"TauCeti": ["scope"]}, ignored_checks={"TauCeti": ["cleanup", "reconcile"]})
-        p = pr(commits=checks(("build", "SUCCESS"), ("scope", "FAILURE"), ("cleanup", "CANCELLED"), ("reconcile", "CANCELLED")))
-        s = tracker.summarize("TauCeti", p, cfg)
+        cfg = self.SCOPE
+        waiting = self.statuses("FAILURE", "no valid current bors scope approval", ("build", "SUCCESS"), ("cleanup", "CANCELLED"), ("reconcile", "CANCELLED"))
+        s = tracker.summarize("TauCeti", pr(commits=waiting), cfg)
         s["action"] = tracker.action(s)
         self.assertEqual(s["ci"], {"state": "green", "failing": [], "incomplete": [], "flaky": [], "approval": ["scope"]})
         self.assertEqual((s["turn"]["who"], s["turn"]["on"], s["turn"]["reason"], s["ready"], s["action"]["do"]),
                          ("review", [], "needs a maintainer's approval (scope)", False, "maintainer_approval"))
+        for words in ("restricted paths require fresh native administrator approval; legacy bors approval is not source authority",
+                      "restricted paths need an administrator's admin merge; ordinary automation cannot merge this PR"):
+            self.assertEqual(tracker.checks(pr(commits=self.statuses("FAILURE", words, ("build", "SUCCESS"))), cfg, "TauCeti")["approval"], ["scope"], words)
         # once a maintainer has approved, scope passes and it is an ordinary pull request again
-        s = tracker.summarize("TauCeti", pr(commits=checks(("build", "SUCCESS"), ("scope", "SUCCESS"))), cfg)
+        ok = self.statuses("SUCCESS", "restricted paths approved by a repository admin through bors; other scope guards passed", ("build", "SUCCESS"))
+        s = tracker.summarize("TauCeti", pr(commits=ok), cfg)
         self.assertEqual((s["ci"]["approval"], s["ready"], tracker.action(s)["do"]), ([], True, "first_review"))
         # a real failure still comes first, and so does a question to the author
-        s = tracker.summarize("TauCeti", pr(commits=checks(("build", "FAILURE"), ("scope", "FAILURE"))), cfg)
+        s = tracker.summarize("TauCeti", pr(commits=self.statuses("FAILURE", "no valid current bors scope approval", ("build", "FAILURE"))), cfg)
         self.assertEqual(s["turn"]["reason"], "failing check: build")
-        s = tracker.summarize("TauCeti", pr(commits=checks(("scope", "FAILURE")), comments={"nodes": [comment("bob", "2026-12-03T00:00:00Z")]}), cfg)
+        s = tracker.summarize("TauCeti", pr(commits=waiting, comments={"nodes": [comment("bob", "2026-12-03T00:00:00Z")]}), cfg)
         self.assertEqual(s["turn"]["reason"], "comment by bob")
         # the same names mean nothing special in another repository
-        s = tracker.summarize("TauCetiWorker", p, cfg)
+        s = tracker.summarize("TauCetiWorker", pr(commits=waiting), cfg)
         self.assertEqual((s["ci"]["state"], s["ci"]["failing"]), ("failing", ["scope"]))
+
+    def test_a_scope_failure_that_no_approval_waives_is_a_failing_check(self):
+        for words in ("adds binary or non-UTF-8 content, an executable .lean file, an LFS pointer, a submodule or a diff-hiding .gitattributes; see the run",
+                      "a newly added .lean file exceeds 1250 lines — split it (existing files may grow to 1500)",
+                      "trusted scope guard did not complete — re-run pr-build", "", None):
+            s = tracker.summarize("TauCeti", pr(commits=self.statuses("FAILURE", words, ("build", "SUCCESS"))), self.SCOPE)
+            s["action"] = tracker.action(s)
+            self.assertEqual((s["ci"]["state"], s["ci"]["failing"], s["ci"]["approval"], s["turn"]["who"], s["action"]["do"]),
+                             ("failing", ["scope"], [], "author", "fix_checks"), words)
 
     def test_only_success_skipped_and_neutral_pass(self):
         for verdict in ("CANCELLED", "STALE"):

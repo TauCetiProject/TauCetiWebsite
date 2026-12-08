@@ -107,7 +107,7 @@ document.addEventListener("DOMContentLoaded", function () {
       if (s.role === "waiting" ? !awaited : s.role === "author" ? !wrote : !(awaited || wrote)) return false;
     }
     if (s.show === "unreviewed") return t.who === "review" && pr.action.do === "first_review";
-    if (s.show === "approved") return t.who === "review" && pr.action.do !== "first_review";
+    if (s.show === "approved") return t.who === "review" && t.approved_by.length > 0;
     if (s.show === "ready") return pr.ready;
     if (s.show === "conflict") return pr.conflict;
     if (s.show === "failing") return pr.ci.state === "failing" || pr.ci.state === "incomplete";

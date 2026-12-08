@@ -403,6 +403,37 @@ class RewrittenRoadmaps(unittest.TestCase):
         data, _ = self.refreshed(board=board, readmes={**self.readmes(), "TauCetiRoadmap/Curves": retitled})
         self.assertEqual([(s["key"], s["title"]) for s in self.owned(data, self.CURVES)], [("Layer 0", "Weierstrass equations"), ("Layer 1", "isogenies")])
 
+    def test_the_same_headings_under_other_keys_make_the_roadmap_stale(self):
+        # The README swapped two layers' topics and kept the keys: each state belongs to the topic its key has now.
+        from tauceti_progress import stale_roadmaps
+        swapped = "# Roadmap: curves\n\n## Layer 0: the group law\n\nLaw.\n\n## Layer 1: Weierstrass equations\n\nModels.\n"
+        board = self.board(self.sha(swapped))
+        board["rows"][2].update(layers=json.dumps(["Layer 0: the group law", "Layer 1: Weierstrass equations"]), states=json.dumps(["done", "untouched"]))
+        readmes = {**self.readmes(), "TauCetiRoadmap/Curves": swapped}
+        self.assertEqual(stale_roadmaps(self.atlas(), board, readmes)[self.CURVES], "its README has changed the headings of its layers")
+        data, _ = self.refreshed(board=board, readmes=readmes)
+        self.assertEqual([(s["key"], s["title"], data["progress"]["stages"][s["id"]]["status"]) for s in self.owned(data, self.CURVES)],
+                         [("Layer 0", "the group law", "complete"), ("Layer 1", "Weierstrass equations", "planned")])
+
+    def test_a_rewritten_roadmap_since_moved_to_completed_is_cited_where_the_board_says(self):
+        # Its id stays the snapshot's, under TauCetiRoadmap/; its README is now under Completed/, as its row says.
+        import build
+        blob = "https://github.com/TauCetiProject/TauCetiRoadmap/blob/"
+        data, board = self.atlas(), self.board()
+        data["roadmaps"][0].update(repositoryPath="TauCetiRoadmap/PDE/README.md", statusSnapshot={"head": "0123abc"})
+        board["rows"][0].update(id="Completed/PDE", readme="Completed/PDE/README.md", completed=True)
+        from tauceti_progress import matches
+        row = matches(data, board)[self.PDE]
+        # Before the layers are read again, the snapshot's copy is cited at the snapshot's commit.
+        self.assertEqual(build.readme_address(data["roadmaps"][0], row), blob + "0123abc/TauCetiRoadmap/PDE/README.md")
+        data, _ = self.refreshed(data, board, {"Completed/PDE": self.PDE_README})
+        roadmap = data["roadmaps"][0]
+        self.assertEqual((roadmap["id"], roadmap["readme"], len(self.owned(data, self.PDE))), (self.PDE, self.PDE_README, 9))
+        self.assertEqual(build.readme_address(roadmap, row), blob + "main/Completed/PDE/README.md")
+        # A roadmap still in its folder, and one with no row at all, are cited as before.
+        self.assertEqual(build.readme_address(data["roadmaps"][3], matches(data, board)[self.OTHER]), blob + "main/TauCetiRoadmap/Other/README.md")
+        self.assertEqual(build.readme_address(data["roadmaps"][3], None), blob + "main/TauCetiRoadmap/Other/README.md")
+
     def test_nothing_in_the_atlas_refers_to_a_replaced_layer(self):
         from tauceti_progress import tauceti_only
         data, gone = self.refreshed()

@@ -399,8 +399,8 @@ def stale_roadmaps(atlas: dict, progress: dict, readmes: dict) -> dict:
 
     A roadmap is stale when the board lists a layer the snapshot lacks, or no longer lists one the snapshot has
     (compared by key, as apply() matches them); or when its README has changed since the snapshot (the board's
-    readme_sha) and either the board's layer headings are no longer the snapshot's, or (with its current README in
-    `readmes`) a sub-layer of the snapshot's no longer appears in it. A roadmap the board lists without layers is
+    readme_sha) and either the board's layer headings are no longer the snapshot's, each under the key it had, or (with
+    its current README in `readmes`) a sub-layer of the snapshot's no longer appears in it. A roadmap the board lists without layers is
     never stale: there is nothing to compare."""
     by_id = {roadmap["id"]: roadmap for roadmap in atlas["roadmaps"]}
     owned = defaultdict(list)
@@ -424,8 +424,9 @@ def stale_roadmaps(atlas: dict, progress: dict, readmes: dict) -> dict:
         if readme_sha(by_id[roadmap_id]) == row.get("readme_sha"):
             continue
         headings = field(row, "layers", [])
-        listed = sorted(layer_title(headings[index] if index < len(headings) else key, key) for index, key in enumerate(ids))
-        if listed != sorted(layer_title(stage.get("title") or "", stage.get("key") or "") for stage in top):
+        # Each heading with its key, as apply() matches the states: the same headings under other keys are a change too.
+        listed = sorted((key, layer_title(headings[index] if index < len(headings) else key, key)) for index, key in enumerate(ids))
+        if listed != sorted((stage.get("key") or "", layer_title(stage.get("title") or "", stage.get("key") or "")) for stage in top):
             found[roadmap_id] = "its README has changed the headings of its layers"
             continue
         text = readmes.get(row["id"])

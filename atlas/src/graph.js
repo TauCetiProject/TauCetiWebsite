@@ -314,7 +314,7 @@
         // Where the gesture began (pressAt): a drag goes wide only once it has moved past the click distance (slideTo).
         .on('start.pan', () => { clearTimeout(this.idleTimer); this.idleTimer = 0; const t = d3.event.transform; this.pressAt = { x: t.x, y: t.y, k: t.k }; })
         .on('end.pan', () => this.releasePan())
-        .on('zoom', () => { this.transform = d3.event.transform; const source = d3.event.sourceEvent; if (!source) this.fallbackSpots = null; else if (source.type === 'mousemove' || source.type === 'touchmove') this.holding = true; this.mirrorZoom();
+        .on('zoom', () => { if (this.destroyed) return; this.transform = d3.event.transform; const source = d3.event.sourceEvent; if (!source) this.fallbackSpots = null; else if (source.type === 'mousemove' || source.type === 'touchmove') this.holding = true; this.mirrorZoom();
           if (this.slideTo(this.transform, source)) { this.scheduleFocus(); this.queueStars(); return; }
           this.rebase(source); this.scheduleRender(); this.scheduleFocus();
           // The stars move with the map in the same frame: a gesture's event comes before the frame's callbacks, and a travel's step is one of them.
@@ -2426,7 +2426,17 @@
       clearTimeout(this.starTimer); if (this.starFrame) cancelAnimationFrame(this.starFrame); this.starTimer = this.starFrame = 0; if (this.unlisten) this.unlisten();
       this.releaseStars(); this.liveContext = this.scratchContext = this.starScratch = null; Object.entries(this.boxListeners).forEach(([type, listener]) => this.container.removeEventListener(type, listener, true));
       ['pointerup', 'pointercancel'].forEach(type => window.removeEventListener(type, this.pressEnded, true));
-      this.zoomHost.interrupt().on('.zoom', null); delete this.container.__zoom;
+      // The zoom behaviour's state is on the chart's box, which outlives the graph: a gesture under way (d3 keeps it in
+      // __zooming, a mouse's with listeners on the window and text selection turned off, a wheel's with a timer) is
+      // dropped without its end, and the camera (__zoom) goes too, so that a graph made later on the same box starts
+      // afresh.
+      const gesture = this.container.__zooming;
+      if (gesture) {
+        clearTimeout(gesture.wheel);
+        const view = d3.select(window);
+        if (view.on('mouseup.zoom')) { view.on('mousemove.zoom mouseup.zoom', null); d3.dragEnable(window); }
+      }
+      this.zoomHost.interrupt().on('.zoom', null); delete this.container.__zooming; delete this.container.__zoom;
       this.hostStyles.forEach(([name, value, priority]) => value ? this.container.style.setProperty(name, value, priority) : this.container.style.removeProperty(name));
       this.svg.remove(); this.liveCanvas.remove(); this.above.remove();
       if (this.containerPosition !== undefined) this.container.style.position = this.containerPosition;

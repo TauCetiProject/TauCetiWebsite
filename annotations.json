@@ -1,0 +1,573 @@
+{
+  "groups": [
+    {
+      "id": "merge-gate",
+      "title": "Merge gate counts only signers' scoreboards",
+      "scope": "The change that makes the merge gate count only scoreboards posted by the reviewers team, in each repository that reads the gate."
+    },
+    {
+      "id": "repair",
+      "title": "Wasted repair rounds, stuck PRs and disk",
+      "scope": "Worker rounds spent on pull requests that cannot land, pull requests left open after their budget is spent, and what those rounds leave on disk."
+    },
+    {
+      "id": "hosts",
+      "title": "Hosts and macOS",
+      "scope": "Setting up and running worker hosts: where their data lives, what doctor checks, and macOS as a host."
+    },
+    {
+      "id": "bubble-incus",
+      "title": "Bubble on Linux Incus hosts: containers cannot start or reach GitHub",
+      "scope": "Rounds run in Bubble that fail on a Linux host with native or restricted Incus."
+    },
+    {
+      "id": "speed",
+      "title": "Speed and scale",
+      "scope": "Things that are slow or do not scale: long passes, repeated reads, prompts and reports that grow with the project."
+    },
+    {
+      "id": "quota",
+      "title": "Quota",
+      "scope": "Pacing agents under provider quotas, and recovering when a quota or usage read fails."
+    },
+    {
+      "id": "targets",
+      "title": "Target lists",
+      "scope": "Target lists: how a worker is given items to formalise and falls back when a list has none."
+    },
+    {
+      "id": "goals",
+      "title": "Goals: public section-level work lists, with checked completion",
+      "scope": "The goals work of TauCetiRoadmap#3727: section-level work lists computed across roadmaps, workers pointed at them, and completion recorded and checked."
+    },
+    {
+      "id": "fleet-config",
+      "title": "Fleet configuration",
+      "scope": "What a fleet profile can say about its workers: billing, agents, slot groups, forges, and what status reports."
+    },
+    {
+      "id": "review-quality",
+      "title": "Review quality and reviewers",
+      "scope": "What AI reviewers are asked and which reviewers exist: rubrics, models, review inputs."
+    },
+    {
+      "id": "reviewsite-bulk",
+      "title": "Review site: bulk AI review runs outgrow the intake rules",
+      "scope": "Tau Ceti Review's intake rules and instructions after bulk AI review runs."
+    },
+    {
+      "id": "roadmap-process",
+      "title": "Roadmap process",
+      "scope": "How roadmaps are proposed, claimed, checked and reported on, apart from the goals work."
+    },
+    {
+      "id": "unlabelled",
+      "title": "PRs merged without a roadmap label are in no progress report",
+      "scope": "Pull requests that merged with no roadmap label after the labeller outage of 2-3 Dec."
+    },
+    {
+      "id": "docs",
+      "title": "Website and docs",
+      "scope": "The website's own pages and data, and documentation of how to build and contribute."
+    }
+  ],
+  "prs": {
+    "TauCeti#16682": {
+      "group": "docs",
+      "rank": 5
+    },
+    "TauCeti#42837": {
+      "group": "docs",
+      "rank": 4
+    },
+    "TauCeti#45521": {
+      "group": "docs",
+      "rank": 3
+    },
+    "TauCeti#50273": {
+      "group": "merge-gate",
+      "rank": 5
+    },
+    "TauCeti#52558": {
+      "group": "docs",
+      "rank": 1
+    },
+    "TauCeti#54718": {
+      "group": "docs"
+    },
+    "TauCeti#55017": {
+      "group": "goals",
+      "note": "A section audit otherwise has to scrape declaration signatures out of the docs HTML"
+    },
+    "TauCeti#55156": {
+      "group": "unlabelled",
+      "note": "Labeller was down about 21 h on 2-3 Dec; 505 of 948 PRs opened then closed with no roadmap/ label",
+      "rank": 1
+    },
+    "TauCetiFleet#164": {
+      "group": "repair",
+      "rank": 8
+    },
+    "TauCetiFleet#166": {
+      "group": "fleet-config",
+      "rank": 1
+    },
+    "TauCetiFleet#168": {
+      "group": "fleet-config",
+      "rank": 9
+    },
+    "TauCetiFleet#169": {
+      "group": "fleet-config",
+      "rank": 2
+    },
+    "TauCetiFleet#170": {
+      "group": "hosts",
+      "rank": 3
+    },
+    "TauCetiFleet#171": {
+      "group": "hosts",
+      "rank": 5
+    },
+    "TauCetiFleet#172": {
+      "group": "repair",
+      "rank": 6
+    },
+    "TauCetiFleet#173": {
+      "group": "fleet-config",
+      "rank": 3
+    },
+    "TauCetiFleet#174": {
+      "group": "fleet-config",
+      "rank": 7
+    },
+    "TauCetiFleet#309": {
+      "group": "repair",
+      "rank": 9
+    },
+    "TauCetiFleet#310": {
+      "group": "hosts",
+      "rank": 1
+    },
+    "TauCetiFleet#311": {
+      "group": "hosts",
+      "rank": 2
+    },
+    "TauCetiFleet#312": {
+      "group": "fleet-config",
+      "note": "Shrinking slot groups left 14 work loops for 12 slots; follows TauCetiFleet#169"
+    },
+    "TauCetiFleet#313": {
+      "group": "goals",
+      "note": "tauceti-fleet goal HOST NAME points every authoring worker on a host at a goal's items file",
+      "rank": 24
+    },
+    "TauCetiFleet#315": {
+      "group": "repair",
+      "note": "A full root filesystem left workers starting rounds that died mid-write, then waiting out 8 h retries"
+    },
+    "TauCetiFleet#316": {
+      "group": "fleet-config",
+      "note": "Per-host ci_busy_max_workers: admission was open for only 5 of 32 samples during a nightly on tauchonki"
+    },
+    "TauCetiFleet#317": {
+      "group": "fleet-config",
+      "note": "With both-forge slots, a worker env such as TAUCETI_PR=12 was accepted and every Forgejo-routed slot then exited at startup"
+    },
+    "TauCetiProgress#75": {
+      "group": "goals",
+      "note": "An append-only <Area>/ASSESSMENTS.md of verdicts on whether a section's evidence covers it"
+    },
+    "TauCetiProgress#77": {
+      "group": "unlabelled",
+      "note": "Attributes an unlabelled merged PR by its commit, so it is not left out of every progress report",
+      "rank": 2
+    },
+    "TauCetiProgress#78": {
+      "group": "goals",
+      "note": "tauceti-progress audit: check one section against revision R from its evidence and append the verdict to ASSESSMENTS.md"
+    },
+    "TauCetiReview#147": {
+      "group": "review-quality",
+      "rank": 6
+    },
+    "TauCetiReview#163": {
+      "group": "review-quality",
+      "rank": 1
+    },
+    "TauCetiReview#164": {
+      "group": "review-quality",
+      "rank": 2
+    },
+    "TauCetiReview#208": {
+      "group": "review-quality",
+      "rank": 5
+    },
+    "TauCetiReview#213": {
+      "group": "review-quality",
+      "rank": 4
+    },
+    "TauCetiReview#272": {
+      "group": "merge-gate",
+      "rank": 2
+    },
+    "TauCetiReview#275": {
+      "group": "roadmap-process",
+      "rank": 1
+    },
+    "TauCetiReview#277": {
+      "group": "speed",
+      "note": "Each sync's checkout refreshed about 255k files per worker clone on tauchonki",
+      "rank": 7
+    },
+    "TauCetiReview#278": {
+      "group": "review-quality",
+      "note": "proof-quality was non-green on 27.5% of 200 surveyed PRs and the sole blocker on 14"
+    },
+    "TauCetiReview#279": {
+      "group": "review-quality",
+      "note": "jetski_state.pbtxt holds no credentials; on macOS the agy reviewer then failed slowly at login"
+    },
+    "TauCetiReview#281": {
+      "group": "goals",
+      "note": "No review checks that a PR with a full target marker lands all its roadmap section asks for"
+    },
+    "TauCetiReview#282": {
+      "group": "goals",
+      "note": "Without it Actions reviews record every full target marker as not-compared"
+    },
+    "TauCetiReview#283": {
+      "group": "review-quality",
+      "note": "Findings behind a stale approval come out with the blockers', not one fix round later"
+    },
+    "TauCetiReviewSite#1246": {
+      "group": "reviewsite-bulk",
+      "note": "A bulk run of about 1,200 actions exposed intake gaps: reviews of one's own declarations, link-only edits",
+      "rank": 1
+    },
+    "TauCetiReviewSite#1265": {
+      "group": "speed",
+      "note": "A dataset run took 3 h 28 min, 134 min of it in one extract step"
+    },
+    "TauCetiReviewSite#1273": {
+      "group": "reviewsite-bulk",
+      "note": "An AI pass made about 720 edits, most growing the text without fixing anything",
+      "rank": 2
+    },
+    "TauCetiRoadmap#3513": {
+      "group": "docs",
+      "rank": 2
+    },
+    "TauCetiRoadmap#3514": {
+      "group": "speed",
+      "rank": 6
+    },
+    "TauCetiRoadmap#3522": {
+      "group": "roadmap-process",
+      "rank": 2
+    },
+    "TauCetiRoadmap#3540": {
+      "group": "roadmap-process",
+      "rank": 5
+    },
+    "TauCetiRoadmap#4174": {
+      "group": "goals",
+      "note": "Ids from metadata.toml that stay the same when a roadmap moves to Completed/",
+      "rank": 1
+    },
+    "TauCetiRoadmap#4175": {
+      "group": "goals",
+      "note": "goals/NAME.toml names root sections; gen_goals.py writes everything they need as an items file",
+      "rank": 2
+    },
+    "TauCetiRoadmap#4178": {
+      "group": "goals",
+      "rank": 3
+    },
+    "TauCetiRoadmap#4180": {
+      "group": "goals",
+      "note": "A done or partial mark recorded in one published list is copied to every list holding the section",
+      "rank": 4
+    },
+    "TauCetiRoadmap#4182": {
+      "group": "goals",
+      "note": "Each list item carries fp:, 12 hex digits of a SHA-256 over the section's text and what it inherits",
+      "rank": 5
+    },
+    "TauCetiRoadmap#4184": {
+      "group": "goals",
+      "note": "assignable = true gives a goal's items file the target-list marker, so workers can take items",
+      "rank": 6
+    },
+    "TauCetiRoadmap#4186": {
+      "group": "goals",
+      "note": "The 26 ShortGRH roadmaps restated in the goal format",
+      "rank": 7
+    },
+    "TauCetiRoadmap#4189": {
+      "group": "goals",
+      "note": "303 root sections of 27 roadmaps, 920 items with their needs; not assignable",
+      "rank": 8
+    },
+    "TauCetiRoadmap#4192": {
+      "group": "goals",
+      "rank": 14
+    },
+    "TauCetiRoadmap#4349": {
+      "group": "goals",
+      "note": "Lists on main lag READMEs by a median 9 h (90th percentile 31 h); a branch is regenerated on every push",
+      "rank": 9
+    },
+    "TauCetiRoadmap#4392": {
+      "group": "goals",
+      "note": "145 cyclic groups and 5,209 unresolved references on the tree; a PR job fails on those a change adds",
+      "rank": 10
+    },
+    "TauCetiRoadmap#4394": {
+      "group": "goals",
+      "note": "Rules for authors: 3,200 citations name a label no heading carries, 101 long layers have no sections",
+      "rank": 15
+    },
+    "TauCetiRoadmap#4618": {
+      "group": "goals",
+      "note": "Six forms of stated need were read as nothing or misread, e.g. 35 labelled Needs paragraphs in 8 READMEs",
+      "rank": 11
+    },
+    "TauCetiRoadmap#4619": {
+      "group": "goals",
+      "note": "Says whether completion recorded against the earlier text of a section carries forward",
+      "rank": 12
+    },
+    "TauCetiRoadmap#4723": {
+      "group": "goals",
+      "rank": 13
+    },
+    "TauCetiRoadmapWorker#143": {
+      "group": "roadmap-process",
+      "rank": 6
+    },
+    "TauCetiRoadmapWorker#151": {
+      "group": "roadmap-process",
+      "rank": 7
+    },
+    "TauCetiRoadmapWorker#160": {
+      "group": "goals",
+      "note": "Runs TauCetiRoadmap's check_sections.py in the roadmap worker's gates: cycles, unresolved citations, missing needs"
+    },
+    "TauCetiTools#428": {
+      "group": "merge-gate",
+      "rank": 3
+    },
+    "TauCetiTools#433": {
+      "group": "merge-gate",
+      "rank": 1
+    },
+    "TauCetiTools#447": {
+      "group": "review-quality",
+      "rank": 3
+    },
+    "TauCetiTools#455": {
+      "group": "speed",
+      "rank": 4
+    },
+    "TauCetiTools#465": {
+      "group": "goals",
+      "note": "Shared workflow step that runs the consumer's statements exporter (TauCeti#55017)"
+    },
+    "TauCetiTools#467": {
+      "group": "repair",
+      "note": "Survey side: a focused worker misses the prerequisite PR it opened in a supplier roadmap",
+      "rank": 10
+    },
+    "TauCetiTools#468": {
+      "group": "goals",
+      "note": "One function turning markers, credits, assessments and fingerprint changes into open, in-flight, provisional, done or held"
+    },
+    "TauCetiWebsite#49": {
+      "group": "docs",
+      "note": "Scope approvals, clean AI reviews and answered drafts were shown as the author's turn; nine PRs move off it"
+    },
+    "TauCetiWebsite#7": {
+      "group": "docs"
+    },
+    "TauCetiWorker#1071": {
+      "group": "hosts",
+      "rank": 6
+    },
+    "TauCetiWorker#1097": {
+      "group": "quota",
+      "rank": 1
+    },
+    "TauCetiWorker#1117": {
+      "group": "review-quality",
+      "rank": 7
+    },
+    "TauCetiWorker#1150": {
+      "group": "merge-gate",
+      "rank": 4
+    },
+    "TauCetiWorker#1187": {
+      "group": "speed",
+      "rank": 3
+    },
+    "TauCetiWorker#1206": {
+      "group": "speed",
+      "rank": 5
+    },
+    "TauCetiWorker#1207": {
+      "group": "repair",
+      "rank": 2
+    },
+    "TauCetiWorker#1208": {
+      "group": "speed",
+      "rank": 2
+    },
+    "TauCetiWorker#1209": {
+      "group": "repair",
+      "note": "114 roadmap snapshots of 276 MB (31 GB) piled up in 12 hours; the state disk went from 53% to 84%"
+    },
+    "TauCetiWorker#1210": {
+      "group": "repair",
+      "note": "Environment variables for the 12 h private-store reclaim cooldown and the 24 h snapshot prune age"
+    },
+    "TauCetiWorker#1211": {
+      "group": "repair",
+      "note": "The cache pool collector judged an entry's age before taking its lock, so it could delete an entry a round had just reused"
+    },
+    "TauCetiWorker#1218": {
+      "group": "speed",
+      "note": "Worker side of TauCetiReview#277: workers run without a TauCetiData working tree",
+      "rank": 8
+    },
+    "TauCetiWorker#1222": {
+      "group": "goals",
+      "note": "Lets a caller tell a list that has run out from a failed read; the base of the --goal stack",
+      "rank": 16
+    },
+    "TauCetiWorker#1223": {
+      "group": "goals",
+      "note": "Authors from goals/NAME-items.md of the roadmap repository",
+      "rank": 17
+    },
+    "TauCetiWorker#1224": {
+      "group": "goals",
+      "note": "Markers gain the section fingerprint, its rule and the roadmap commit",
+      "rank": 18
+    },
+    "TauCetiWorker#1225": {
+      "group": "goals",
+      "rank": 19
+    },
+    "TauCetiWorker#1226": {
+      "group": "goals",
+      "note": "A credit records that a goal section is already in the library, with evidence and an expiry",
+      "rank": 20
+    },
+    "TauCetiWorker#1227": {
+      "group": "goals",
+      "note": "A live credit keeps an item from being handed out; a confirmed one marks it done",
+      "rank": 21
+    },
+    "TauCetiWorker#1228": {
+      "group": "goals",
+      "note": "The agent writes a finding with per-requirement coverage instead of opening a pull request",
+      "rank": 22
+    },
+    "TauCetiWorker#1232": {
+      "group": "goals",
+      "note": "Worker side of TauCetiRoadmap#4349: READMEs and lists are read from one commit",
+      "rank": 23
+    },
+    "TauCetiWorker#1236": {
+      "group": "repair",
+      "note": "Worker side of TauCetiTools#467: fix, rebase and backpressure count consumer-roadmap matches",
+      "rank": 11
+    },
+    "TauCetiWorker#1238": {
+      "group": "repair",
+      "note": "An identity cut-off was recorded as a source failure; the repair worker found nothing to fix and released the task on every claim"
+    },
+    "TauCetiWorker#1239": {
+      "group": "targets",
+      "note": "For a Forgejo landing 2,256 commits behind main the comparison timed out at 30 s and the whole target list was unavailable"
+    },
+    "TauCetiWorker#1240": {
+      "group": "goals",
+      "note": "tauceti audits queue: the goal sections due for audit, ordered by reason then oldest evidence, built from local inputs only",
+      "rank": 25
+    },
+    "TauCetiWorker#1241": {
+      "group": "goals",
+      "note": "Opt-in rounds, about one a day, that run the Progress audit steps on the queue's first section and open its assessment PR",
+      "rank": 26
+    },
+    "TauCetiWorker#670": {
+      "group": "fleet-config",
+      "rank": 5
+    },
+    "TauCetiWorker#671": {
+      "group": "repair",
+      "rank": 7
+    },
+    "TauCetiWorker#672": {
+      "group": "fleet-config",
+      "rank": 6
+    },
+    "TauCetiWorker#673": {
+      "group": "repair",
+      "rank": 1
+    },
+    "TauCetiWorker#677": {
+      "group": "repair",
+      "rank": 5
+    },
+    "TauCetiWorker#679": {
+      "group": "fleet-config",
+      "rank": 4
+    },
+    "TauCetiWorker#682": {
+      "group": "hosts",
+      "rank": 4
+    },
+    "TauCetiWorker#871": {
+      "group": "targets",
+      "rank": 1
+    },
+    "TauCetiWorker#873": {
+      "group": "repair",
+      "rank": 3
+    },
+    "TauCetiWorker#877": {
+      "group": "repair",
+      "rank": 4
+    },
+    "TauCetiWorker#994": {
+      "group": "speed",
+      "rank": 1
+    },
+    "kim-em/bubble#341": {
+      "group": "bubble-incus",
+      "note": "Mounts and credential files arrive owned by another uid: PermissionError and dubious-ownership failures",
+      "rank": 1
+    },
+    "kim-em/bubble#342": {
+      "group": "bubble-incus",
+      "note": "Each connection leaks a semaphore slot on Linux; the daemon stops answering while status says running",
+      "rank": 5
+    },
+    "kim-em/bubble#344": {
+      "group": "bubble-incus",
+      "note": "An incusd restart left the proxy dead but reported healthy; every round failed at git clone for six hours",
+      "rank": 4
+    },
+    "kim-em/bubble#345": {
+      "group": "bubble-incus",
+      "note": "For a user in the restricted incus group, containers cannot reach the auth proxy or artifact cache",
+      "rank": 2
+    },
+    "kim-em/bubble#348": {
+      "group": "bubble-incus",
+      "note": "Every bubble open exits for a restricted user: 'Certificate is restricted'",
+      "rank": 3
+    }
+  }
+}

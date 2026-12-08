@@ -1206,7 +1206,8 @@
       if (!now) { this.scheduleRender(); return; }
       this.renderDue = false; this.render(); if (this.labelsDue) this.render();
     }
-    endWide() { this.wide = false; this.released = false; this.cover = null; this.releaseDue = false; clearTimeout(this.idleTimer); this.idleTimer = 0; }
+    // Also drops the layers: a wheel or a second finger in the middle of a slide ends it there, before the gesture's end.
+    endWide() { this.layered(false); this.wide = false; this.released = false; this.cover = null; this.releaseDue = false; clearTimeout(this.idleTimer); this.idleTimer = 0; }
     // A gesture's end (d3's end event, also after a press without a move). A drag that slid wide is released: rebased at
     // its camera, no longer a layer, the scene still wide (the marks drawn, culled with the cover, stay as they are), and
     // drawn in the next frame for the names, which are placed for this camera, the ones left out on an estimated width

@@ -58,7 +58,7 @@ class FromTheSnapshot(unittest.TestCase):
                     prs=[row("TauCetiWorker#1", group="repair", note="n", rank=1), row("TauCetiWorker#2", group=None, note=None, rank=None)])
         notes = annotate.notes_from_data(data)
         self.assertEqual(notes, {"groups": [{"id": "repair", "title": "Wasted repair rounds", "scope": "s"}],
-                                 "prs": {"TauCetiWorker#1": {"group": "repair", "note": "n", "rank": 1}}})
+                                 "prs": {"TauCetiWorker#1": {"group": "repair", "note": "n", "rank": 1}}, "chores": {}})
         work = annotate.prepare(data, notes, describe=lambda prs, owner: {})
         self.assertEqual([p["id"] for p in work["to_place"]], ["TauCetiWorker#2"])
 
@@ -224,11 +224,40 @@ class Check(unittest.TestCase):
             "holds no pull request": {"groups": [{"id": "empty", "title": "Nothing in it"}], "prs": {}},
             "which is not a group": {"groups": [{"id": "disk", "title": "Disk", "after": "nowhere"}], "prs": {"TauCetiFleet#3": {"group": "disk"}}},
             "at most 200": {"groups": [{"id": "disk", "title": "Disk", "scope": "x" * 201}], "prs": {"TauCetiFleet#3": {"group": "disk"}}},
-            "only `groups` and `prs`": {"config": {}},
+            "only `groups`, `prs` and `chores`": {"config": {}},
+            "a chore is {text": {"chores": {"pins": {"text": "Move the pin", "when": "soon"}}},
+            "`text` is one line": {"chores": {"pins": {"text": "Move the pin\nthen the other"}}},
+            "each like TauCetiProgress#77": {"chores": {"pins": {"text": "Move the pin", "after": ["Progress 77"]}}},
+            "`owner` is a GitHub login": {"chores": {"pins": {"text": "Move the pin", "owner": "David Roe"}}},
+            "there is none to remove": {"chores": {"pins": None}},
+            "chore id 'Pins!'": {"chores": {"Pins!": {"text": "Move the pin"}}},
         }
         for needle, proposal in cases.items():
             errors, _ = self.check(proposal)
             self.assertTrue(any(needle in e for e in errors), (needle, errors))
+
+    def test_chores_are_declared_changed_and_removed(self):
+        # The handoff of 2026-12-08: "After Progress#77 merges: move the TauCetiRoadmap gate pin first, then the fleets' Progress pin."
+        pins = {"text": " Move the roadmap gate's TauCetiProgress pin, then the worker's ", "after": ["TauCetiProgress#77"], "owner": "roed-math"}
+        errors, result = annotate.check({"chores": {"progress-pins": pins}}, DATA, NOTES)
+        self.assertEqual(errors, [])
+        self.assertEqual(result["chores"], {"progress-pins": {"text": "Move the roadmap gate's TauCetiProgress pin, then the worker's",
+                                                              "after": ["TauCetiProgress#77"], "owner": "roed-math"}})
+        self.assertEqual(result["prs"], NOTES["prs"], "the placements are untouched")
+        # a later proposal that says nothing of chores keeps them; null removes one
+        notes = dict(NOTES, chores=result["chores"])
+        self.assertEqual(annotate.check({"prs": {"TauCetiFleet#3": {"group": "docs"}}}, DATA, notes)[1]["chores"], result["chores"])
+        self.assertEqual(annotate.check({"chores": {"progress-pins": None}}, DATA, notes), ([], dict(annotate.check({}, DATA, notes)[1], chores={})))
+
+    def test_a_chore_the_tracker_shows_done_is_dropped(self):
+        result = {"groups": [], "prs": {}, "chores": {"a": {"text": "x"}, "b": {"text": "y"}}}
+        data = dict(DATA, chores={"declared": [{"id": "a", "text": "x", "state": "done", "after": [], "done_when": []},
+                                               {"id": "b", "text": "y", "state": "due", "after": [], "done_when": []}], "pins": []})
+        self.assertEqual(annotate.prune(result, data), ["chore a"])
+        self.assertEqual(result["chores"], {"b": {"text": "y"}})
+        # and the snapshot alone gives back what was declared
+        data["chores"]["declared"][1].update(owner="alice", after=[{"id": "TauCetiWorker#1", "state": "open"}])
+        self.assertEqual(annotate.notes_from_data(data)["chores"]["b"], {"text": "y", "owner": "alice", "after": ["TauCetiWorker#1"]})
 
     def test_a_rank_too_large_to_be_a_number_is_refused(self):
         # 1e309 is valid JSON and overflows to infinity, which would be written as `Infinity`: not JSON.

@@ -28,6 +28,7 @@ branch cannot be read at all (404: it has not been started; a network error), us
 | `LIVE/infra/LOGIN.md`, `SITE/infra/LOGIN.md` | What waits on that person, and their own pull requests that wait on someone else, as a list. Start here. |
 | `LIVE/infra/LOGIN.json`, `SITE/infra/LOGIN.json` | The same, structured: `waiting_on_you` and `yours_waiting_on_others`. |
 | `LIVE/infra/unreviewed.md` (`.json`), `SITE/infra/unreviewed.md` | Pull requests with no review yet that nothing blocks, oldest first; ones reviewed without findings and not approved; approved ones that still need another review; ones waiting for a maintainer's approval; approved ones from a fork whose checks a maintainer has to let run; and approved ones not yet merged. |
+| `LIVE/infra/chores.md` (`.json`), `SITE/infra/chores.md` | Work that is nobody's pull request: declared follow-ups that are due or waiting for a pull request to merge, and the pins between repositories that are behind. See "Chores" below. |
 | `LIVE/infra/index.json`, `SITE/infra/index.json` | The logins that have a file. |
 | `LIVE/infra-prs.json`, `SITE/infra-prs.json` | Everything: every open pull request with its checks, reviews, threads, stack and `turn`, and what was merged or closed in the last days. |
 
@@ -91,6 +92,32 @@ In `infra-prs.json` each pull request also has:
   author's answer to a review, and a review of the commit before it still counts as a review of the latest
   work. `force_pushed` (`at`, `by`, `after_review`) is the last time the head was replaced and not added to.
 - `head`: the commit the entry describes. If the pull request's head on GitHub differs, the entry is out of date.
+
+## Chores
+
+`chores.json` (and `chores` in `infra-prs.json`) has two lists. `LOGIN.md` ends with the declared chores that
+name that login as `owner` and are due.
+
+`declared` are follow-ups someone wrote down, each with `text`, `owner` (may be absent), `after` (the pull
+requests it waits for, each with its `state`) and a `state`:
+
+| `state` | Meaning |
+|---|---|
+| `blocked` | A pull request in `after` is still open. Nothing to do yet. |
+| `due` | Every pull request in `after` has merged, `since` when. It can be done now. |
+| `check` | A pull request in `after` was closed without merging, or was not found: the chore may no longer make sense. Tell your person. |
+| `done` | Its `done_when` pull requests have merged. It disappears at the next annotation pass. |
+
+Nothing verifies that a `due` chore has not already been done, unless it has `done_when`. Before doing one,
+look for the evidence that someone did (a later pull request, the pin's current value), and when you finish
+one, remove it or give it a `done_when` (how: https://taucetiproject.org/infra-annotate.md).
+
+`pins` are the places config lists where one repository holds another's commit. `state` is `current`,
+`behind` (the pinned branch has moved, and the pin is younger than its `due_days`), `due` (behind, and
+older than that), `differs` (files that must hold the same commit do not: fix this first) or `unread` (the
+file or the rule has changed: the tracker's configuration needs mending, not the pin). `commits` counts the
+branch's commits dated after the pinned one. A pin's `why` says what depends on it and in what order to
+move several. A bump is a pull request in the pinning repository, like any other change.
 
 ## Before you act
 

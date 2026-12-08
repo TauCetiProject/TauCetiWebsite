@@ -815,6 +815,33 @@ def markdown(title: str, sections: list[tuple[str, list[dict]]], result: dict, s
     return "\n".join(lines).rstrip() + "\n"
 
 
+def chore_line(c: dict) -> str:
+    after = ", ".join(f"[{a['id']}]({a['url']}) {a['state']}" if a.get("url") else f"{a['id']} {a['state']}" for a in c["after"])
+    return (f"- `{c['state']}` {c['text']}" + (f" (for {c['owner']})" if c.get("owner") else "")
+            + (f": after {after}" if after else "") + (f"; due since {c['since'][:16]}Z" if c.get("since") else "") + "\n")
+
+
+def pin_line(p: dict) -> str:
+    where = "; ".join(f"{x['repo']}/{x['path']} has {', '.join(v[:12] for v in x['values']) or 'nothing the rule matches'}" for x in p["places"])
+    moved = f"{p['pinned']} {p['branch']} is at {p['head'][:12]}" + (f", {p['commits']} commits later" if p.get("commits") else "") if p.get("head") else f"{p['pinned']} was not read"
+    return f"- `{p['state']}` {p['name']}: {moved}. {where}\n"
+
+
+def chores_markdown(title: str, work: dict, result: dict, site: str) -> str:
+    """data/infra/chores.md: what is due, what waits for a pull request, and the pins."""
+    declared, pinned = work.get("declared"), work.get("pins") or []
+    lines = [f"# {title}", "", NOTE.format(at=result["generated_at"], every=every(result), fresher="", guide=site + "infra.md"), ""]
+    if declared is None:
+        lines += ["The declared chores could not be worked out this time.", ""]
+    for head, keep in (("Due", ("due", "check")), ("Waiting for a pull request to merge", ("blocked",))):
+        rows = [c for c in declared or [] if c["state"] in keep]
+        lines += [f"## {head} ({len(rows)})", "", "".join(chore_line(c) for c in rows) or "Nothing.\n"]
+    for head, keep in (("Pins to move", ("due", "differs", "unread")), ("Pins behind, not yet due", ("behind",)), ("Pins up to date", ("current",))):
+        rows = [p for p in pinned if p["state"] in keep]
+        lines += [f"## {head} ({len(rows)})", "", "".join(pin_line(p) for p in rows) or "Nothing.\n"]
+    return "\n".join(lines).rstrip() + "\n"
+
+
 def write_queues(out: Path, result: dict, site: str) -> None:
     """data/infra/: one JSON and one Markdown file per person, and the pull requests nobody has reviewed."""
     d = out / "infra"
@@ -827,9 +854,13 @@ def write_queues(out: Path, result: dict, site: str) -> None:
     for who, q in qs.items():
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]*", who):
             continue
-        (d / f"{who}.json").write_text(json.dumps({**head, "login": who, **q}, separators=(",", ":")))
-        (d / f"{who}.md").write_text(markdown(f"Tau Ceti infrastructure pull requests: {who}", [
-            ("Waiting on you", q["waiting_on_you"]), ("Yours, waiting on someone else", q["yours_waiting_on_others"])], result, site))
+        mine = [c for c in ((result.get("chores") or {}).get("declared") or []) if c.get("owner") == who and c["state"] in ("due", "check")]
+        (d / f"{who}.json").write_text(json.dumps({**head, "login": who, **q, "chores": mine}, separators=(",", ":")))
+        text = markdown(f"Tau Ceti infrastructure pull requests: {who}", [
+            ("Waiting on you", q["waiting_on_you"]), ("Yours, waiting on someone else", q["yours_waiting_on_others"])], result, site)
+        if mine:
+            text += f"\n## Chores of yours that are due ({len(mine)})\n\n" + "".join(chore_line(c) for c in mine)
+        (d / f"{who}.md").write_text(text)
     item = entry
     first = sorted((item(p) for p in result["prs"] if p["action"]["do"] == "first_review"), key=lambda i: i["since"])
     merge = sorted((item(p) for p in result["prs"] if p["action"]["do"] == "merge"), key=lambda i: i["since"])
@@ -845,6 +876,9 @@ def write_queues(out: Path, result: dict, site: str) -> None:
         ("Waiting for a maintainer's approval", maintainer),
         ("Approved, from a fork: a maintainer has to let the workflows run", run),
         ("Approved and ready, not merged", merge)], result, site))
+    work = result.get("chores") or {}
+    (d / "chores.json").write_text(json.dumps({**head, **work}, separators=(",", ":")))
+    (d / "chores.md").write_text(chores_markdown("Tau Ceti infrastructure chores", work, result, site))
     # A login with no file has nothing waiting only if the snapshot is complete: index.json says which.
     (d / "index.json").write_text(json.dumps({**head, "people": sorted(w for w in qs if (d / f"{w}.json").exists())}, separators=(",", ":")))
 
@@ -864,6 +898,140 @@ def resolution(repo: str, pr: dict, cfg: dict) -> dict:
     if last and not merged:
         out["last_comment"] = {"by": login(last), "at": last["createdAt"], "url": last["url"],
                                "excerpt": re.sub(r"\s+", " ", last["body"] or "").strip()[:400]}
+    return out
+
+
+# ---------- chores: work that falls due when something lands, and is nobody's pull request ----------
+
+ID = re.compile(r"((?:[\w.-]+/)?[\w.-]+)#(\d+)")
+
+
+def states(ids: list[str], cfg: dict) -> dict[str, dict]:
+    """{id: {"state": open | merged | closed, "at", "url", "title"}} for pull requests that are not
+    among the open rows or the recently closed ones: one request for a repository. One that does not
+    exist is left out."""
+    by_repo: dict[str, list[int]] = {}
+    for i in ids:
+        m = ID.fullmatch(i)
+        if m:
+            by_repo.setdefault(m[1], []).append(int(m[2]))
+    out = {}
+    for repo, numbers in by_repo.items():
+        owner, name = repo.split("/") if "/" in repo else (cfg["owner"], repo)
+        parts = " ".join(f"p{n}: pullRequest(number: {n}) {{ number state title url mergedAt closedAt }}" for n in numbers)
+        try:
+            data = graphql(FILES_QUERY % parts, owner=owner, name=name)["repository"]
+        except Exception as e:  # GitHub answers a missing number with an error for the whole request
+            log(f"::warning::chores: could not read {repo} {numbers}: {e}")
+            continue
+        for v in data.values():
+            if v:
+                merged = bool(v["mergedAt"]) or (v["state"] == "CLOSED" and v["title"].startswith(BORS_PREFIX))
+                out[f"{repo}#{v['number']}"] = {"state": "open" if v["state"] == "OPEN" else "merged" if merged else "closed",
+                                               "at": v["mergedAt"] or v["closedAt"], "url": v["url"]}
+    return out
+
+
+def chores(notes: dict, prs: list[dict], resolved: list[dict], cfg: dict, memo: dict, lookup=states) -> list[dict]:
+    """The declared chores (the annotations' `chores`), each with where it stands:
+
+      blocked   a pull request it comes `after` is still open
+      due       every one of them has merged: the chore can be done now, `since` the last merge
+      check     one of them was closed without merging, or cannot be found: someone has to look
+      done      every pull request of its `done_when` has merged; the next annotation pass drops it
+
+    A chore with no `after` is due from the start. `memo` (kept in the cache) remembers pull requests
+    found merged or closed, which do not change, so each is asked after once."""
+    known = {p["id"]: {"state": "open", "url": p["url"], "at": None} for p in prs}
+    known.update({r["id"]: {"state": r["outcome"], "url": r["url"], "at": r["at"]} for r in resolved})
+    declared = notes.get("chores") or {}
+    wanted = sorted({i for c in declared.values() for i in (c.get("after") or []) + (c.get("done_when") or [])} - set(known) - set(memo))
+    asked = lookup(wanted, cfg) if wanted else {}
+    # Open ones are not remembered: they are asked after again next time, when not among the rows.
+    memo.update({i: s for i, s in asked.items() if s["state"] != "open"})
+    found = {**asked, **memo, **known}
+    out = []
+    for ident, c in declared.items():
+        def of(ids):
+            return [{"id": i, **(found.get(i) or {"state": "unknown", "url": None, "at": None})} for i in ids or []]
+        after, done = of(c.get("after")), of(c.get("done_when"))
+        if done and all(d["state"] == "merged" for d in done):
+            state = "done"
+        elif any(a["state"] == "open" for a in after):
+            state = "blocked"
+        elif any(a["state"] != "merged" for a in after):
+            state = "check"
+        else:
+            state = "due"
+        out.append({"id": ident, "text": c["text"], "owner": c.get("owner"), "state": state, "after": after, "done_when": done,
+                    "since": max((a["at"] or "" for a in after), default="") or None if state == "due" else None})
+    order = {"due": 0, "check": 1, "blocked": 2, "done": 3}
+    return sorted(out, key=lambda c: (order[c["state"]], c["since"] or "", c["id"]))
+
+
+BLOBS_QUERY = """
+query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { %s } }"""
+
+
+def pins(cfg: dict, now: str, read=None) -> list[dict]:
+    """Where one repository pins another by commit (config `pins`), and whether the pin is behind.
+
+    Each pin names the repository pinned, its branch, and the `places` that hold the commit: a file
+    and a pattern whose first group is the 40-character commit. For each pin:
+
+      current   every place holds the branch's head
+      behind    the branch has moved past the pin, which is younger than the pin's `due_days`
+      due       behind, and the pinned commit is older than `due_days` (0: due as soon as the branch moves)
+      differs   the places do not hold the same commit, where they must
+      unread    a file could not be read or its pattern no longer matches: the rule needs mending
+
+    `commits` counts the branch's commits dated after the pinned one. How far behind a pin may fall
+    before anyone should care differs from pin to pin, which is what `due_days` says; the count
+    alone is noise for a repository that lands hundreds of commits a day."""
+    read = read or graphql
+    out = []
+    for pin in cfg.get("pins", []):
+        row = {"id": pin["id"], "name": pin["name"], "pinned": pin["pinned"], "branch": pin.get("branch", "main"), "why": pin.get("why"),
+               "due_days": pin.get("due_days", 0), "places": [], "state": "unread", "head": None, "head_at": None, "commits": None}
+        try:
+            values = set()
+            by_repo: dict[str, list[dict]] = {}
+            for place in pin["places"]:
+                by_repo.setdefault(place["repo"], []).append(place)
+            for repo, places in by_repo.items():
+                paths = list(dict.fromkeys(p["path"] for p in places))
+                parts = " ".join(f'f{i}: object(expression: "HEAD:{path}") {{ ... on Blob {{ text }} }}' for i, path in enumerate(paths))
+                data = read(BLOBS_QUERY % parts, owner=cfg["owner"], name=repo)["repository"]
+                for place in places:
+                    text = (data.get(f"f{paths.index(place['path'])}") or {}).get("text") or ""
+                    found = sorted({m if isinstance(m, str) else next(x for x in m if x) for m in re.findall(place["pattern"], text)})
+                    row["places"].append({"repo": repo, "path": place["path"], "values": found})
+                    values.update(found)
+            if any(not p["values"] for p in row["places"]):
+                out.append(row)
+                continue
+            part = f'ref(qualifiedName: "refs/heads/{row["branch"]}") {{ target {{ oid ... on Commit {{ committedDate }} }} }} ' + " ".join(
+                f'c{i}: object(oid: "{v}") {{ ... on Commit {{ committedDate }} }}' for i, v in enumerate(sorted(values)))
+            data = read(BLOBS_QUERY % part, owner=cfg["owner"], name=pin["pinned"])["repository"]
+            head = data["ref"]["target"]
+            dates = [(data.get(f"c{i}") or {}).get("committedDate") for i, _ in enumerate(sorted(values))]
+            row.update(head=head["oid"], head_at=head["committedDate"], pinned_at=min((d for d in dates if d), default=None))
+            if len(values) > 1:
+                row["state"] = "differs"
+            elif values == {head["oid"]}:
+                row["state"] = "current"
+            else:
+                since = _later(row["pinned_at"], 1) if row["pinned_at"] else None
+                if since:
+                    count = read(BLOBS_QUERY % f'ref(qualifiedName: "refs/heads/{row["branch"]}") {{ target {{ ... on Commit {{ history(since: "{since}") {{ totalCount }} }} }} }}',
+                                 owner=cfg["owner"], name=pin["pinned"])["repository"]["ref"]["target"]["history"]["totalCount"]
+                    row["commits"] = count
+                old = not row["pinned_at"] or _later(row["pinned_at"], row["due_days"] * 86400) <= now
+                row["state"] = "due" if old else "behind"
+        except Exception as e:
+            log(f"::warning::pin {pin['id']} could not be read: {e}")
+            row["state"] = "unread"
+        out.append(row)
     return out
 
 
@@ -1011,6 +1179,18 @@ def build(cfg: dict, notes: dict, cache: dict, incremental: bool = False, live: 
         # the next run reads all of them again, and only them.
         cache["full_at"] = now
     stacks(prs, cache.setdefault("stacks", {}))
+    # Pins are read on full runs and kept between them; a failed read keeps what was read before.
+    if full or "pins" not in cache:
+        try:
+            cache["pins"] = pins(cfg, now)
+        except Exception as e:
+            log(f"::warning::pins could not be read: {e}")
+            cache.setdefault("pins", [])
+    try:
+        declared = chores(notes, prs, list(resolved.values()), cfg, cache.setdefault("chore_states", {}))
+    except Exception as e:
+        log(f"::warning::chores could not be worked out: {e}")
+        declared = None
     shared_failures(prs)
     # The cache keeps every open row, hidden ones too: a repository that cannot be read next time is
     # stood in for by these, and a hidden pull request must stay known to be open.
@@ -1033,6 +1213,9 @@ def build(cfg: dict, notes: dict, cache: dict, incremental: bool = False, live: 
             "source": "live" if live else "site", "refresh_minutes": minutes, "live": (cfg.get("live") or {}).get("url"),
             "full_at": cache.get("full_at"), "read": reread,
             "failed": failures, "collected": {k: v for k, v in collected.items() if k in names},
+            # Work that is nobody's pull request: what the annotations declare falls due when pull
+            # requests merge, and the pins between repositories that are behind. null: not worked out.
+            "chores": {"declared": declared, "pins": cache.get("pins", [])},
             "groups": notes.get("groups", []), "prs": sorted(prs, key=lambda p: (p["repo"], -p["number"])),
             "hidden": sorted(hidden, key=lambda p: p["id"]),
             "resolved": sorted(resolved.values(), key=lambda r: r["at"], reverse=True), "resolved_days": cfg.get("resolved_days", 3)}

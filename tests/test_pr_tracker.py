@@ -731,8 +731,8 @@ class GitHubStandIn:
         n["commits"] = dict(n["commits"], totalCount=over.get("commit_count", 1))
         return n
 
-    CFG_ONE = dict(CFG, owner="o", repos=[{"name": "Plain"}])
-    CFG_MIXED = dict(CFG, owner="o", repos=[{"name": "Mixed", "outside": ["Lib/"]}])
+    CFG_ONE = dict(CFG, owner="o", repos=[{"name": "Plain"}], pins=[])
+    CFG_MIXED = dict(CFG, owner="o", repos=[{"name": "Mixed", "outside": ["Lib/"]}], pins=[])
     SOON = "2999-01-01T00:00:00Z"   # after any cutoff
 
 
@@ -1147,7 +1147,7 @@ class Incremental(GitHubStandIn, unittest.TestCase):
         self.assertEqual([p["number"] for p in out["prs"]], [5])
 
     def test_after_a_repository_fails_only_it_is_read_whole(self):
-        cfg = dict(CFG, owner="o", repos=[{"name": "Plain"}, {"name": "Other"}])
+        cfg = dict(CFG, owner="o", repos=[{"name": "Plain"}, {"name": "Other"}], pins=[])
         repos = {"Plain": [self.listed(3)], "Other": [self.listed(8), self.listed(9)]}
         cache, asked = {}, []
         out = self.run_build(repos, cache, cfg, fail=["Other"], incremental=True)
@@ -1155,11 +1155,132 @@ class Incremental(GitHubStandIn, unittest.TestCase):
         out = self.run_build(repos, cache, cfg, asked=asked, incremental=True)
         self.assertEqual((sorted(asked), out["failed"], len(out["prs"])), ([8, 9], [], 3))
 
+    def test_the_snapshot_carries_the_chores_and_keeps_the_pins_between_full_runs(self):
+        real, reads = tracker.pins, []
+        tracker.pins = lambda cfg, now: reads.append(now) or [{"id": "p", "state": "current"}]
+        try:
+            cache = {}
+            first = self.run_build({"Plain": [self.listed(3)]}, cache, self.CFG_ONE, incremental=True)
+            second = self.run_build({"Plain": [self.listed(3)]}, cache, self.CFG_ONE, incremental=True)
+        finally:
+            tracker.pins = real
+        self.assertEqual((len(reads), first["chores"], second["chores"]), (1, {"declared": [], "pins": [{"id": "p", "state": "current"}]}, first["chores"]))
+
     def test_the_snapshot_says_where_it_is_published_and_how_often(self):
         out = self.run_build({"Plain": []}, {}, self.CFG_ONE, incremental=True, live=True)
         self.assertEqual((out["source"], out["refresh_minutes"], out["live"]), ("live", CFG["live"]["refresh_minutes"], CFG["live"]["url"]))
         out = self.run_build({"Plain": []}, {}, self.CFG_ONE)
         self.assertEqual((out["source"], out["refresh_minutes"]), ("site", 180))
+
+
+class Chores(unittest.TestCase):
+    """Follow-ups carried in handoff notes on 2026-12-08, and the pins they were about."""
+    NOTES = {"chores": {
+        "progress-pins": {"text": "Move the roadmap gate's TauCetiProgress pin, then the worker's", "after": ["TauCetiProgress#77"], "owner": "roed-math"},
+        "label-backfill": {"text": "Dispatch the label backfill for the 505 listed pull requests", "after": ["TauCeti#55156"]},
+        "auto-bump": {"text": "Land the auto-bump workflow", "after": ["TauCetiRoadmap#3514"], "done_when": ["TauCetiRoadmap#4999"]},
+        "now": {"text": "Delete the committed egg-info in TauCetiReview"}}}
+
+    def work(self, open_ids=(), resolved=(), elsewhere=None, memo=None):
+        prs = [{"id": i, "url": "u/" + i} for i in open_ids]
+        asked = []
+
+        def lookup(ids, cfg):
+            asked.extend(ids)
+            return {i: s for i, s in (elsewhere or {}).items() if i in ids}
+        out = tracker.chores(self.NOTES, prs, list(resolved), CFG, {} if memo is None else memo, lookup)
+        return {c["id"]: c for c in out}, asked
+
+    def test_a_chore_is_blocked_until_what_it_comes_after_has_merged(self):
+        merged = {"id": "TauCetiProgress#77", "outcome": "merged", "url": "u", "at": "2026-12-08T22:28:00Z"}
+        by, asked = self.work(open_ids=["TauCeti#55156", "TauCetiRoadmap#3514"], resolved=[merged])
+        self.assertEqual({i: c["state"] for i, c in by.items()}, {"progress-pins": "due", "label-backfill": "blocked", "auto-bump": "blocked", "now": "due"})
+        self.assertEqual((by["progress-pins"]["since"], by["progress-pins"]["owner"], by["now"]["since"]), ("2026-12-08T22:28:00Z", "roed-math", None))
+        self.assertEqual(asked, ["TauCetiRoadmap#4999"], "only what is neither open nor lately closed is asked after")
+
+    def test_one_closed_without_merging_or_not_found_wants_a_look(self):
+        closed = {"id": "TauCetiProgress#77", "outcome": "closed", "url": "u", "at": "2026-12-08T22:28:00Z"}
+        by, _ = self.work(open_ids=["TauCetiRoadmap#3514"], resolved=[closed])
+        self.assertEqual((by["progress-pins"]["state"], by["label-backfill"]["state"]), ("check", "check"))
+        self.assertEqual(by["label-backfill"]["after"], [{"id": "TauCeti#55156", "state": "unknown", "url": None, "at": None}])
+
+    def test_done_when_finishes_it_and_merged_ones_are_asked_after_once(self):
+        memo = {}
+        old = {"TauCetiRoadmap#3514": {"state": "merged", "at": "2026-12-01T00:00:00Z", "url": "u"}, "TauCetiRoadmap#4999": {"state": "open", "at": None, "url": "u"},
+               "TauCetiProgress#77": {"state": "merged", "at": "2026-12-08T22:28:00Z", "url": "u"}, "TauCeti#55156": {"state": "merged", "at": "2026-12-09T00:00:00Z", "url": "u"}}
+        by, asked = self.work(elsewhere=old, memo=memo)
+        self.assertEqual((by["auto-bump"]["state"], by["auto-bump"]["since"], len(asked)), ("due", "2026-12-01T00:00:00Z", 4))
+        old["TauCetiRoadmap#4999"] = {"state": "merged", "at": "2026-12-10T00:00:00Z", "url": "u"}
+        by, asked = self.work(elsewhere=old, memo=memo)
+        self.assertEqual((by["auto-bump"]["state"], asked), ("done", ["TauCetiRoadmap#4999"]))
+
+    PIN = {"id": "progress", "name": "TauCetiProgress in the gate and the worker", "pinned": "TauCetiProgress", "due_days": 0, "places": [
+        {"repo": "TauCetiRoadmap", "path": ".github/workflows/sync-main.yml", "pattern": next(p for p in CFG["pins"] if p["id"] == "progress")["places"][0]["pattern"]},
+        {"repo": "TauCetiWorker", "path": "tauceti_worker/constants.py", "pattern": next(p for p in CFG["pins"] if p["id"] == "progress")["places"][-1]["pattern"]}]}
+    A, B = "21674b78fff75fe4f9cf14d219ccf4b74fc6028c", "b" * 40
+
+    def pins(self, gate, ref, worker, head, pinned_at="2026-12-07T16:39:27Z", due_days=0, now="2026-12-08T23:00:00Z"):
+        files = {"TauCetiRoadmap": ("    uses: TauCetiProject/TauCetiProgress/.github/workflows/merge.yml@%s\n    with:\n      progress_ref: %s\n" % (gate, ref)) if gate else None,
+                 "TauCetiWorker": 'PROGRESS_REF = os.environ.get("TAUCETI_PROGRESS_REF", "%s")\n' % worker}
+
+        def read(query, owner=None, name=None):
+            if "HEAD:" in query:
+                return {"repository": {"f0": {"text": files[name]} if files[name] else None}}
+            if "history(" in query:
+                return {"repository": {"ref": {"target": {"history": {"totalCount": 2}}}}}
+            return {"repository": {"ref": {"target": {"oid": head, "committedDate": "2026-12-08T22:28:17Z"}}, "c0": {"committedDate": pinned_at}, "c1": {"committedDate": "2026-12-08T00:00:00Z"}}}
+        return tracker.pins(dict(CFG, pins=[dict(self.PIN, due_days=due_days)]), now, read)[0]
+
+    def test_a_pin_is_current_behind_due_or_in_disagreement(self):
+        self.assertEqual(self.pins(self.A, self.A, self.A, self.A)["state"], "current")
+        # TauCetiProgress main moved two commits past the pin on 2026-12-08: due at once, for a pin with no allowance
+        p = self.pins(self.A, self.A, self.A, self.B)
+        self.assertEqual((p["state"], p["commits"], p["head"], [x["values"] for x in p["places"]]), ("due", 2, self.B, [[self.A], [self.A]]))
+        # the same a day into a week's allowance is only behind
+        self.assertEqual(self.pins(self.A, self.A, self.A, self.B, due_days=7)["state"], "behind")
+        self.assertEqual(self.pins(self.A, self.A, self.A, self.B, due_days=7, now="2026-12-20T00:00:00Z")["state"], "due")
+        # the gate moved and the worker did not, or the workflow and its own input disagree
+        self.assertEqual(self.pins(self.B, self.B, self.A, self.B)["state"], "differs")
+        self.assertEqual(self.pins(self.B, self.A, self.B, self.B)["state"], "differs")
+
+    def test_a_file_the_rule_no_longer_matches_is_said_not_guessed(self):
+        p = self.pins(None, None, self.A, self.A)
+        self.assertEqual((p["state"], [x["values"] for x in p["places"]]), ("unread", [[], [self.A]]))
+
+    def test_the_rules_match_the_lines_as_they_stand_in_the_repositories(self):
+        lines = {"worker-review": '    "tauceti-review @ git+https://github.com/TauCetiProject/TauCetiReview@692f602ea622a137a6371c6aa6e392e020343503",',
+                 "worker-tools-ci": 'tools-rev = "7c2ee974b3fe357424d07f6acdc9afd9f92a4e6f"',
+                 "roadmap-tauceti": '      "rev": "2fd255d997f47c0b5d834ee416c7015d55444ce5",\n      "name": "TauCeti",\n      "rev": "1b1ccf4b088b32fa3f23f2de1127433254a81e1e",\n      "name": "mathlib",',
+                 "progress-tools": 'dependencies = ["tauceti-tools @ git+https://github.com/TauCetiProject/TauCetiTools@2177f5f0362dadd878c3892c8398c5efac86da16"]',
+                 "ci-tools": "          repository: TauCetiProject/TauCetiTools\n          ref: a8b16c3dd0c0730a1963052cb520808e161222ef\n          path: .tauceti-tools"}
+        for pin in CFG["pins"]:
+            if pin["id"] in lines:
+                found = re.findall(pin["places"][0]["pattern"], lines[pin["id"]])
+                self.assertEqual(len(found), 1, pin["id"])
+                self.assertRegex(found[0], r"^[0-9a-f]{40}$")
+
+    def test_the_files_for_agents_carry_the_chores(self):
+        import tempfile
+        declared = [{"id": "progress-pins", "text": "Move the pins", "owner": "alice", "state": "due", "since": "2026-12-08T22:28:00Z",
+                     "after": [{"id": "TauCetiProgress#77", "state": "merged", "url": "https://example.org/77", "at": "2026-12-08T22:28:00Z"}], "done_when": []},
+                    {"id": "later", "text": "Dispatch the backfill", "owner": "alice", "state": "blocked", "since": None,
+                     "after": [{"id": "TauCeti#55156", "state": "open", "url": "https://example.org/55156", "at": None}], "done_when": []}]
+        s = tracker.summarize("TauCetiWorker", pr(), CFG)
+        s["group"] = None
+        s["action"] = tracker.action(s)
+        result = {"generated_at": "2026-12-09T00:00:00Z", "refresh_hours": 3, "failed": [], "collected": {}, "prs": [s],
+                  "chores": {"declared": declared, "pins": [self.pins(self.A, self.A, self.A, self.B)]}}
+        with tempfile.TemporaryDirectory() as d:
+            tracker.write_queues(Path(d), result, "https://example.org/")
+            mine = (Path(d) / "infra/alice.md").read_text()
+            self.assertIn("## Chores of yours that are due (1)", mine)
+            self.assertIn("- `due` Move the pins (for alice): after [TauCetiProgress#77](https://example.org/77) merged; due since 2026-12-08T22:28Z", mine)
+            self.assertNotIn("Dispatch the backfill", mine)
+            everything = (Path(d) / "infra/chores.md").read_text()
+            self.assertIn("## Waiting for a pull request to merge (1)", everything)
+            self.assertIn("- `due` TauCetiProgress in the gate and the worker: TauCetiProgress main is at bbbbbbbbbbbb, 2 commits later.", everything)
+            self.assertEqual([c["id"] for c in json.loads((Path(d) / "infra/alice.json").read_text())["chores"]], ["progress-pins"])
+            self.assertEqual(json.loads((Path(d) / "infra/chores.json").read_text())["pins"][0]["state"], "due")
 
 
 class Resolution(unittest.TestCase):

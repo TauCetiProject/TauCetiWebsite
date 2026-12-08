@@ -309,6 +309,45 @@ document.addEventListener("DOMContentLoaded", function () {
     }));
   }
 
+  /* ---------- chores: what falls due when something lands, and the pins between repositories ---------- */
+  function chores() {
+    var work = data.chores || {}, declared = work.declared, pinned = work.pins || [], root = TC.$("#chores");
+    if (!root) return;
+    function prLink(a) { return a.url ? TC.el("a", { href: a.url, text: short(a.id.split("#")[0]) + "#" + a.id.split("#")[1] }) : document.createTextNode(a.id); }
+    function chore(c) {
+      var kids = [TC.el("span", { class: "status-pill " + ({ due: "warning", check: "critical", blocked: "" }[c.state] || ""), text: c.state === "check" ? "look" : c.state }),
+        document.createTextNode(" " + c.text + (c.owner ? " (" + c.owner + ")" : ""))];
+      if (c.after.length) {
+        var line = TC.el("div", { class: "muted small" }, [document.createTextNode(c.state === "due" ? "After " : "Waits for ")]);
+        c.after.forEach(function (a, i) { if (i) line.append(document.createTextNode(", ")); line.append(prLink(a), document.createTextNode(" (" + a.state + ")")); });
+        if (c.since) line.append(document.createTextNode("; due for " + age(c.since)));
+        kids.push(line);
+      }
+      return TC.el("li", null, kids);
+    }
+    function pin(p) {
+      var where = p.places.map(function (x) { return short(x.repo) + "/" + x.path.replace(/^.*\//, "") + (x.values.length ? "" : " (the rule matches nothing)"); });
+      var held = {}; p.places.forEach(function (x) { x.values.forEach(function (v) { held[v.slice(0, 10)] = 1; }); });
+      var says = { due: "behind", differs: "places disagree", unread: "could not be read", behind: "behind, not yet due", current: "up to date" }[p.state];
+      var detail = p.head ? "Pinned at " + Object.keys(held).join(" and ") + (p.pinned_at ? " (" + TC.day(p.pinned_at) + ")" : "") + "; " + short(p.pinned) + " " + p.branch + " is at " + p.head.slice(0, 10) +
+        (p.commits ? ", " + TC.fmt(p.commits) + " commits later" : "") + ". In " + where.filter(function (w, i) { return where.indexOf(w) === i; }).join(", ") + "." : "In " + where.join(", ") + ".";
+      return TC.el("li", null, [TC.el("span", { class: "status-pill " + ({ due: "warning", differs: "critical", unread: "critical", current: "good" }[p.state] || ""), text: says }),
+        document.createTextNode(" " + p.name), TC.el("div", { class: "muted small", text: detail + (p.why ? " " + p.why : "") })]);
+    }
+    function list(title, items, make, empty) {
+      return [TC.el("h3", { text: title + " (" + items.length + ")" }), items.length ? TC.el("ul", { class: "resolved chores" }, items.map(make)) : TC.el("p", { class: "muted small", text: empty })];
+    }
+    function of(states) { return (declared || []).filter(function (c) { return states.indexOf(c.state) >= 0; }); }
+    function pins(states) { return pinned.filter(function (p) { return states.indexOf(p.state) >= 0; }); }
+    var kids = [];
+    if (declared === null) kids.push(TC.el("p", { class: "muted", text: "The declared chores could not be worked out this time." }));
+    kids = kids.concat(list("Due now", of(["due", "check"]), chore, "Nothing declared is due."),
+      list("Waiting for a pull request to merge", of(["blocked"]), chore, "Nothing."),
+      list("Pins to move", pins(["due", "differs", "unread"]), pin, "No pin is due."),
+      list("Other pins", pins(["behind", "current"]), pin, "None."));
+    root.replaceChildren.apply(root, kids);
+  }
+
   function resolved() {
     var list = data.resolved;
     var merged = list.filter(function (r) { return r.outcome === "merged"; }), closed = list.filter(function (r) { return r.outcome !== "merged"; });
@@ -347,6 +386,7 @@ document.addEventListener("DOMContentLoaded", function () {
     live = null; details = {};   // what GitHub said was about the snapshot before
     render();
     resolved();
+    chores();
     wired = true;
   }
   // What has changed since the snapshot shown, as far as GitHub will say.

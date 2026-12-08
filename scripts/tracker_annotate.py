@@ -31,7 +31,14 @@ A proposal:
   {"groups": [{"id": "bubble-incus", "title": "Bubble on Incus hosts", "scope": "Rounds in Bubble that fail on a Linux host with Incus", "after": "hosts"}],
    "prs": {"kim-em/bubble#341": {"group": "bubble-incus", "note": "Mounts arrive owned by another uid", "rank": 1},
            "TauCetiFleet#312": {"group": "fleet-config", "rank": 2.5},
-           "TauCetiRoadmap#323": {"hidden": true, "why": "A roadmap; it only adds its line to the README"}}}
+           "TauCetiRoadmap#323": {"hidden": true, "why": "A roadmap; it only adds its line to the README"}},
+   "chores": {"progress-pins": {"text": "Move the roadmap gate's TauCetiProgress pin, then the worker's", "after": ["TauCetiProgress#77"], "owner": "roed-math"},
+              "label-backfill": null}}
+
+A chore is work that is nobody's pull request and falls due when pull requests merge: `text` (a line),
+`after` (the pull requests it waits for; none: due now), `owner` (a login, optional) and `done_when`
+(pull requests whose merging finishes it, optional). null removes one. The tracker says where each
+stands; a chore it shows as done is dropped at the next apply.
 """
 from __future__ import annotations
 
@@ -48,6 +55,9 @@ ROOT = Path(__file__).resolve().parent.parent
 PUBLISHED = "https://taucetiproject.org/data/infra-prs.json"
 NOTE_MAX = 160
 SCOPE_MAX = 200
+CHORE_MAX = 200
+PR_ID = re.compile(r"(?:[\w.-]+/)?[\w.-]+#\d+")
+LOGIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*")
 GROUP_ID = re.compile(r"[a-z][a-z0-9-]{1,30}")
 CATCH_ALL = re.compile(r"\b(other|others|misc|miscellaneous|various|leftovers?)\b", re.I)
 # Words of a pull request's state, which the page works out and a note must not repeat.
@@ -127,11 +137,32 @@ def check(proposal: dict, data: dict, notes: dict, warnings: list[str] | None = 
     applied. `warnings` collects what is allowed but worth a second look."""
     errors: list[str] = []
     warnings = [] if warnings is None else warnings
-    result = {"groups": [dict(g) for g in notes.get("groups", [])], "prs": {k: dict(v) for k, v in notes.get("prs", {}).items()}}
+    result = {"groups": [dict(g) for g in notes.get("groups", [])], "prs": {k: dict(v) for k, v in notes.get("prs", {}).items()},
+              "chores": {k: dict(v) for k, v in (notes.get("chores") or {}).items()}}
     still_open = open_ids(data)
-    if not isinstance(proposal, dict) or set(proposal) - {"groups", "prs"}:
-        extra = sorted(set(proposal) - {"groups", "prs"}) if isinstance(proposal, dict) else type(proposal).__name__
-        return [f"a proposal has only `groups` and `prs`, not {extra}"], result
+    if not isinstance(proposal, dict) or set(proposal) - {"groups", "prs", "chores"}:
+        extra = sorted(set(proposal) - {"groups", "prs", "chores"}) if isinstance(proposal, dict) else type(proposal).__name__
+        return [f"a proposal has only `groups`, `prs` and `chores`, not {extra}"], result
+
+    for ident, c in (proposal.get("chores") or {}).items():
+        def ids(key):
+            v = c.get(key) or []
+            return v if isinstance(v, list) and all(isinstance(i, str) and PR_ID.fullmatch(i) for i in v) else None
+        if not isinstance(ident, str) or not GROUP_ID.fullmatch(ident):
+            errors.append(f"chore id {ident!r}: lower-case letters, digits and hyphens, starting with a letter")
+        elif c is None:
+            if result["chores"].pop(ident, None) is None:
+                errors.append(f"chore {ident!r}: there is none to remove")
+        elif not isinstance(c, dict) or set(c) - {"text", "after", "owner", "done_when"}:
+            errors.append(f"chore {ident!r}: a chore is {{text, after?, owner?, done_when?}} or null")
+        elif not isinstance(c.get("text"), str) or not c["text"].strip() or "\n" in c["text"] or len(c["text"]) > CHORE_MAX:
+            errors.append(f"chore {ident!r}: `text` is one line of at most {CHORE_MAX} characters")
+        elif ids("after") is None or ids("done_when") is None:
+            errors.append(f"chore {ident!r}: `after` and `done_when` are lists of pull requests, each like TauCetiProgress#77")
+        elif c.get("owner") is not None and not (isinstance(c["owner"], str) and LOGIN.fullmatch(c["owner"])):
+            errors.append(f"chore {ident!r}: `owner` is a GitHub login")
+        else:
+            result["chores"][ident] = {"text": c["text"].strip(), **{k: c[k] for k in ("after", "done_when", "owner") if c.get(k)}}
 
     ids = [g["id"] for g in result["groups"]]
     for g in proposal.get("groups") or []:
@@ -210,7 +241,10 @@ def notes_from_data(data: dict) -> dict:
             prs[p["id"]] = {k: p[k] for k in ("group", "note", "rank") if p.get(k) is not None}
     for h in data.get("hidden") or []:
         prs[h["id"]] = {"hidden": True, "why": h.get("why") or ""}
-    return {"groups": [dict(g) for g in data.get("groups", [])], "prs": prs}
+    declared = {c["id"]: {"text": c["text"], **({"owner": c["owner"]} if c.get("owner") else {}),
+                          **{k: [a["id"] for a in c[k]] for k in ("after", "done_when") if c.get(k)}}
+                for c in ((data.get("chores") or {}).get("declared") or [])}
+    return {"groups": [dict(g) for g in data.get("groups", [])], "prs": prs, "chores": declared}
 
 
 def open_ids(data: dict) -> set[str]:
@@ -226,7 +260,11 @@ def prune(result: dict, data: dict) -> list[str]:
     gone = sorted(i for i in result["prs"] if i not in still_open)
     for i in gone:
         del result["prs"][i]
-    return gone
+    # A chore the tracker shows as done is finished: its `done_when` pull requests have merged.
+    done = sorted(c["id"] for c in ((data.get("chores") or {}).get("declared") or []) if c["state"] == "done" and c["id"] in result.get("chores", {}))
+    for i in done:
+        del result["chores"][i]
+    return gone + [f"chore {i}" for i in done]
 
 
 def write(path: Path, result: dict) -> None:

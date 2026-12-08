@@ -107,5 +107,135 @@
     "branch": "tracker-live",
     "refresh_minutes": 10,
     "full_hours": 3
-  }
+  },
+  "pins": [
+    {
+      "id": "progress",
+      "name": "TauCetiProgress in the roadmap's gate and in the worker",
+      "pinned": "TauCetiProgress",
+      "due_days": 0,
+      "why": "The worker's generator and the gate must run the same version, or every report wedges: move the gate's pin first, then the worker's.",
+      "places": [
+        {
+          "repo": "TauCetiRoadmap",
+          "path": ".github/workflows/progress-announce.yml",
+          "pattern": "TauCetiProgress/\\.github/workflows/[\\w-]+\\.yml@([0-9a-f]{40})|progress_ref: ([0-9a-f]{40})"
+        },
+        {
+          "repo": "TauCetiRoadmap",
+          "path": ".github/workflows/progress-merge-report.yml",
+          "pattern": "TauCetiProgress/\\.github/workflows/[\\w-]+\\.yml@([0-9a-f]{40})|progress_ref: ([0-9a-f]{40})"
+        },
+        {
+          "repo": "TauCetiRoadmap",
+          "path": ".github/workflows/sync-main.yml",
+          "pattern": "TauCetiProgress/\\.github/workflows/[\\w-]+\\.yml@([0-9a-f]{40})|progress_ref: ([0-9a-f]{40})"
+        },
+        {
+          "repo": "TauCetiWorker",
+          "path": "tauceti_worker/constants.py",
+          "pattern": "PROGRESS_REF = [^\\n]*\"([0-9a-f]{40})\""
+        }
+      ]
+    },
+    {
+      "id": "worker-review",
+      "name": "TauCetiReview as the worker installs it",
+      "pinned": "TauCetiReview",
+      "due_days": 7,
+      "why": "The review engine fleet workers run.",
+      "places": [
+        {
+          "repo": "TauCetiWorker",
+          "path": "pyproject.toml",
+          "pattern": "TauCetiReview@([0-9a-f]{40})"
+        }
+      ]
+    },
+    {
+      "id": "worker-tools-ci",
+      "name": "TauCetiTools in the worker's CI",
+      "pinned": "TauCetiTools",
+      "due_days": 7,
+      "why": "CI only: production workers follow Tools main.",
+      "places": [
+        {
+          "repo": "TauCetiWorker",
+          "path": "pyproject.toml",
+          "pattern": "tools-rev = \"([0-9a-f]{40})\""
+        }
+      ]
+    },
+    {
+      "id": "roadmap-tauceti",
+      "name": "TauCeti as TauCetiRoadmap builds against it",
+      "pinned": "TauCeti",
+      "due_days": 21,
+      "why": "The roadmap's toolchain and Mathlib follow this pin.",
+      "places": [
+        {
+          "repo": "TauCetiRoadmap",
+          "path": "lake-manifest.json",
+          "pattern": "\"rev\": \"([0-9a-f]{40})\",\\s*\"name\": \"TauCeti\""
+        }
+      ]
+    },
+    {
+      "id": "progress-tools",
+      "name": "TauCetiTools as TauCetiProgress installs it",
+      "pinned": "TauCetiTools",
+      "due_days": 30,
+      "places": [
+        {
+          "repo": "TauCetiProgress",
+          "path": "pyproject.toml",
+          "pattern": "TauCetiTools@([0-9a-f]{40})"
+        }
+      ]
+    },
+    {
+      "id": "ci-tools",
+      "name": "TauCetiTools in TauCetiCI's workflows",
+      "pinned": "TauCetiTools",
+      "due_days": 30,
+      "why": "Seven workflows that must hold the same commit.",
+      "places": [
+        {
+          "repo": "TauCetiCI",
+          "path": ".github/workflows/backfill.yml",
+          "pattern": "repository: TauCetiProject/TauCetiTools\\s+ref: ([0-9a-f]{40})"
+        },
+        {
+          "repo": "TauCetiCI",
+          "path": ".github/workflows/collect.yml",
+          "pattern": "repository: TauCetiProject/TauCetiTools\\s+ref: ([0-9a-f]{40})"
+        },
+        {
+          "repo": "TauCetiCI",
+          "path": ".github/workflows/publish.yml",
+          "pattern": "repository: TauCetiProject/TauCetiTools\\s+ref: ([0-9a-f]{40})"
+        },
+        {
+          "repo": "TauCetiCI",
+          "path": ".github/workflows/resources.yml",
+          "pattern": "repository: TauCetiProject/TauCetiTools\\s+ref: ([0-9a-f]{40})"
+        },
+        {
+          "repo": "TauCetiCI",
+          "path": ".github/workflows/live-ci-tests.yml",
+          "pattern": "repository: TauCetiProject/TauCetiTools\\s+ref: ([0-9a-f]{40})"
+        },
+        {
+          "repo": "TauCetiCI",
+          "path": ".github/workflows/tests.yml",
+          "pattern": "repository: TauCetiProject/TauCetiTools\\s+ref: ([0-9a-f]{40})"
+        },
+        {
+          "repo": "TauCetiCI",
+          "path": ".github/workflows/benchmark-tests.yml",
+          "pattern": "repository: TauCetiProject/TauCetiTools\\s+ref: ([0-9a-f]{40})"
+        }
+      ]
+    }
+  ]
 }

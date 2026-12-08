@@ -429,8 +429,9 @@ pre.sig a:hover { color: var(--link); }
 .hero .latest { margin-top: 1.1rem; }
 
 /* infra.html */
-.infra-controls label { display: inline-flex; align-items: center; gap: 0.35rem; color: var(--muted); font-size: 0.88rem; }
-.infra-controls button { background: var(--surface-2); color: var(--text); border: 1px solid var(--line-strong); border-radius: 8px; padding: 0.35rem 0.7rem; font: inherit; cursor: pointer; margin-left: auto; }
+.infra-controls label { display: inline-flex; align-items: center; gap: 0.3rem; color: var(--muted); font-size: 0.86rem; white-space: nowrap; }
+.infra-controls { gap: 0.5rem 0.8rem; }
+.infra-controls select { max-width: 10rem; font-size: 0.86rem; padding: 0.3rem 0.4rem; }
 table.infra td { vertical-align: top; }
 table.infra td:first-child { width: 46%; overflow-wrap: anywhere; }
 table.infra .pr-id, .resolved .pr-id { font-weight: 600; white-space: nowrap; }

@@ -195,11 +195,10 @@ document.addEventListener("DOMContentLoaded", function () {
     return out;
   }
 
-  var shown = [];
   function render() {
     var s = state();
     var prs = data.prs.filter(function (p) { return matches(p, s); });
-    shown = sections(prs, s.group);
+    var shown = sections(prs, s.group);
     ageBox();
     var root = TC.$("#infra");
     if (!prs.length) { root.replaceChildren(TC.el("p", { class: "muted", text: "No open pull request matches." })); return; }
@@ -210,33 +209,6 @@ document.addEventListener("DOMContentLoaded", function () {
         table(sec.prs),
       ]);
     }));
-  }
-
-  // The current view as a Zulip message: Markdown, each pull request a full link.
-  function zulip() {
-    var s = state(), lines = [];
-    var when = data.generated_at.replace("T", " ").slice(0, 16) + " UTC";
-    var scope = s.person ? (s.role === "author" ? " by " + s.person : s.role === "waiting" ? " waiting on " + s.person : " involving " + s.person) : "";
-    lines.push("**Open infrastructure PRs" + scope + ", as of " + when + "** ([live page](" + location.href + "))", "");
-    if (data.failed.length) lines.push("**Incomplete:** " + data.failed.map(function (r) {
-      var at = data.collected && data.collected[r];
-      return r + " could not be read" + (at ? "; its entries are from " + at.replace("T", " ").slice(0, 16) + " UTC" : " and has no entries");
-    }).join(". ") + ".", "");
-    shown.forEach(function (sec) {
-      lines.push("**" + sec.title + "**");
-      sec.prs.forEach(function (pr) {
-        var tags = [];
-        if (pr.ready) tags.push("ready");
-        if (pr.draft) tags.push("draft");
-        if (pr.conflict) tags.push("conflict");
-        if (pr.ci.state === "failing") tags.push("failing: " + pr.ci.failing.join(", "));
-        if (pr.ci.state === "incomplete") tags.push("cancelled or stale: " + pr.ci.incomplete.join(", "));
-        lines.push("- [" + pr.id + "](" + pr.url + ")" + (tags.length ? " [" + tags.join("; ") + "]" : "") + " " + pr.title +
-          (pr.note ? ". " + pr.note : "") + " — waits on " + waitsOn(pr) + " (" + pr.turn.reason + ", " + age(pr.turn.since) + ")");
-      });
-      lines.push("");
-    });
-    return lines.join("\n").trim() + "\n";
   }
 
   function resolved() {
@@ -273,13 +245,6 @@ document.addEventListener("DOMContentLoaded", function () {
     setInterval(ageBox, 60000);
     FILTERS.forEach(function (k) { TC.$("#f-" + k).addEventListener("change", function () { writeHash(); render(); }); });
     window.addEventListener("hashchange", function () { readHash(); render(); });
-    TC.$("#copy-zulip").addEventListener("click", function () {
-      var b = this, text = zulip();
-      navigator.clipboard.writeText(text).then(function () {
-        b.textContent = "Copied (" + TC.fmt(text.length) + " characters" + (text.length > 10000 ? ", over Zulip’s 10,000" : "") + ")";
-        setTimeout(function () { b.textContent = "Copy for Zulip"; }, 4000);
-      });
-    });
-    window.TCInfra = { zulip: zulip, live: function () { return live; } };
+    window.TCInfra = { live: function () { return live; } };
   }).catch(function (e) { TC.fail("#infra", e); TC.fail("#resolved", e); });
 });

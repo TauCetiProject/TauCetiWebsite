@@ -418,8 +418,9 @@
       this.panLost = () => { this.letGo(); if (this.slide || this.wide || this.layer) this.settlePan(false); };
       window.addEventListener('blur', this.panLost); document.addEventListener('visibilitychange', this.panLost);
       // Tab, anywhere on the page, moves the focus through the map's marks in the order of the settled scene: a released
-      // drag's wide scene (which has the margins' marks too) is drawn narrow first, before the browser picks the next one.
-      this.tabKey = event => { if (event.key === 'Tab' && this.wide && this.released) this.settlePan(true); };
+      // drag's wide scene (which has the margins' marks too), or one still held, is drawn narrow first, before the browser
+      // picks the next one. A drag still held goes on from there, and goes wide again at its next move.
+      this.tabKey = event => { if (event.key === 'Tab' && this.wide) this.settlePan(true); };
       document.addEventListener('keydown', this.tabKey, true);
       // A range round the present ratio: an exact one can fail to match a fractional ratio, and then never changes.
       const watchRatio = () => {

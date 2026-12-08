@@ -1,0 +1,82 @@
+{
+  "owner": "TauCetiProject",
+  "repos": [
+    {
+      "name": "TauCeti",
+      "outside": [
+        "TauCeti/"
+      ]
+    },
+    {
+      "name": "TauCetiRoadmap",
+      "outside": [
+        "TauCetiRoadmap/",
+        "Completed/"
+      ],
+      "skip_titles": [
+        "^progress: "
+      ],
+      "index_entries": {
+        "README.md": "^- \\[[^\\]]+\\]\\(TauCetiRoadmap/[\\w./-]+/README\\.md\\)$",
+        ".github/ISSUE_TEMPLATE/1-intention.yml": "^\\s+- \\w+$",
+        ".github/ISSUE_TEMPLATE/2-roadmap-issue.yml": "^\\s+- \\w+$"
+      }
+    },
+    {
+      "name": "TauCetiWorker"
+    },
+    {
+      "name": "TauCetiProgress"
+    },
+    {
+      "name": "TauCetiTools"
+    },
+    {
+      "name": "TauCetiReview"
+    },
+    {
+      "name": "TauCetiFleet"
+    },
+    {
+      "name": "TauCetiRoadmapWorker"
+    },
+    {
+      "name": "TauCetiWebsite"
+    },
+    {
+      "name": "TauCetiReviewSite"
+    },
+    {
+      "name": "TauCetiCI"
+    },
+    {
+      "name": "bubble",
+      "owner": "kim-em"
+    }
+  ],
+  "resolved_days": 3,
+  "bots": [
+    "tauceti-review-bot",
+    "tauceti-queue",
+    "tau-ceti-bors",
+    "tauceti-review-poster",
+    "github-actions",
+    "dependabot"
+  ],
+  "notices": [
+    "<!--tauceti-scoreboard",
+    "no longer merges into",
+    "<!--tauceti-blocked",
+    "<!-- bors-outbox",
+    "<!-- tauceti-queue"
+  ],
+  "same_person": [
+    [
+      "roed-math",
+      "roed314"
+    ]
+  ],
+  "self_review": "^\\W*(?:\\w+ ){0,3}(?:re-?reviewed|reviewed|review of|follow-up review|ai-assisted review|\\w+ review of)\\b",
+  "flaky_checks": [],
+  "refresh_hours": 3
+}

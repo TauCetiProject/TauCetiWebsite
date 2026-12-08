@@ -427,3 +427,18 @@ pre.sig a:hover { color: var(--link); }
 .post-body .scroll { overflow-x: auto; margin: 0.8rem 0; }
 .post-body table.data td, .post-body table.data th { white-space: nowrap; }
 .hero .latest { margin-top: 1.1rem; }
+
+/* infra.html */
+.infra-controls label { display: inline-flex; align-items: center; gap: 0.35rem; color: var(--muted); font-size: 0.88rem; }
+.infra-controls button { background: var(--surface-2); color: var(--text); border: 1px solid var(--line-strong); border-radius: 8px; padding: 0.35rem 0.7rem; font: inherit; cursor: pointer; margin-left: auto; }
+table.infra td { vertical-align: top; }
+table.infra td:first-child { width: 46%; overflow-wrap: anywhere; }
+table.infra .pr-id, .resolved .pr-id { font-weight: 600; white-space: nowrap; }
+table.infra .pills { display: flex; flex-wrap: wrap; gap: 0.3rem; }
+table.infra td.who { white-space: nowrap; }
+table.infra .small, .resolved .small { font-size: 0.82rem; }
+ul.resolved { list-style: none; padding: 0; margin: 0 0 1rem; }
+ul.resolved li { padding: 0.35rem 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+#infra-age p { margin: 0.15rem 0; }
+#infra-age .small { font-size: 0.86rem; }
+#infra-age ul.opened { margin: 0.3rem 0 0.2rem 1.1rem; padding: 0; font-size: 0.86rem; }

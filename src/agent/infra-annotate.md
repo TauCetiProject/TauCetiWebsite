@@ -18,6 +18,8 @@ requests or deciding anything about them.
    - `to_place`, each with the opening of its `description` (`description_cut` says if there was more),
      its `files`, and `linked`: the tracked pull requests it is stacked on or names, each with the group
      it is already in, or `"to place"`;
+   - `hidden`, the open pull requests that are hidden, each with why. They are not shown on the page
+     but are still open; if one was hidden by mistake, placing it in a group brings it back;
    - `no_longer_open`, which `apply` drops.
 2. Decide a place for each entry of `to_place`, by the rules below, and write `proposal.json`:
 

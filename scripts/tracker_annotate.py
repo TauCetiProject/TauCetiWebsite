@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import subprocess
 import sys
@@ -95,6 +96,7 @@ def prepare(data: dict, notes: dict, describe=descriptions) -> dict:
     placed = notes.get("prs", {})
     known = {g["id"] for g in notes.get("groups", [])}
     open_prs = {p["id"]: p for p in data["prs"]}
+    still_open = open_ids(data)
     todo = [p for p in data["prs"] if placed.get(p["id"], {}).get("group") not in known and not placed.get(p["id"], {}).get("hidden")]
     more = describe(todo, data["owner"]) if todo else {}
     groups = []
@@ -115,7 +117,8 @@ def prepare(data: dict, notes: dict, describe=descriptions) -> dict:
         "groups": groups,
         "to_place": [{"id": p["id"], "title": p["title"], "author": p["author"], "draft": p["draft"], "stacked_on": p["stacked_on"],
                       "linked": linked(p), **more.get(p["id"], {})} for p in todo],
-        "no_longer_open": sorted(i for i in placed if i not in open_prs),
+        "hidden": [{"id": h["id"], "title": h["title"], "why": h.get("why")} for h in data.get("hidden") or []],
+        "no_longer_open": sorted(i for i in placed if i not in still_open),
     }
 
 
@@ -125,7 +128,7 @@ def check(proposal: dict, data: dict, notes: dict, warnings: list[str] | None = 
     errors: list[str] = []
     warnings = [] if warnings is None else warnings
     result = {"groups": [dict(g) for g in notes.get("groups", [])], "prs": {k: dict(v) for k, v in notes.get("prs", {}).items()}}
-    open_ids = {p["id"] for p in data["prs"]}
+    still_open = open_ids(data)
     if not isinstance(proposal, dict) or set(proposal) - {"groups", "prs"}:
         extra = sorted(set(proposal) - {"groups", "prs"}) if isinstance(proposal, dict) else type(proposal).__name__
         return [f"a proposal has only `groups` and `prs`, not {extra}"], result
@@ -154,7 +157,7 @@ def check(proposal: dict, data: dict, notes: dict, warnings: list[str] | None = 
             result["groups"].insert(at, {"id": g["id"], "title": g["title"].strip(), **({"scope": scope.strip()} if scope and scope.strip() else {})})
 
     for ident, n in (proposal.get("prs") or {}).items():
-        if ident not in open_ids:
+        if ident not in still_open:
             errors.append(f"{ident}: not an open pull request on the tracker")
             continue
         if not isinstance(n, dict) or set(n) - {"group", "note", "rank", "hidden", "why"}:
@@ -174,8 +177,8 @@ def check(proposal: dict, data: dict, notes: dict, warnings: list[str] | None = 
             errors.append(f"{ident}: a note is one line of at most {NOTE_MAX} characters")
             continue
         rank = n.get("rank")
-        if rank is not None and (not isinstance(rank, (int, float)) or isinstance(rank, bool) or rank <= 0):
-            errors.append(f"{ident}: a rank is a number above 0 (2.5 goes between 2 and 3)")
+        if rank is not None and (not isinstance(rank, (int, float)) or isinstance(rank, bool) or not math.isfinite(rank) or rank <= 0):
+            errors.append(f"{ident}: a rank is a finite number above 0 (2.5 goes between 2 and 3)")
             continue
         before = notes.get("prs", {}).get(ident, {}).get("group")
         if before and before != n["group"] and before in ids:
@@ -199,19 +202,28 @@ def check(proposal: dict, data: dict, notes: dict, warnings: list[str] | None = 
 
 
 def notes_from_data(data: dict) -> dict:
-    """The annotations as the snapshot shows them: its groups, and each open pull request's place.
-    (What is hidden is not in a snapshot, and need not be: it is not offered for placing either.)"""
+    """The annotations as the snapshot shows them: its groups, each open pull request's place, and
+    the open pull requests that are hidden."""
     prs = {}
     for p in data["prs"]:
         if p.get("group"):
             prs[p["id"]] = {k: p[k] for k in ("group", "note", "rank") if p.get(k) is not None}
+    for h in data.get("hidden") or []:
+        prs[h["id"]] = {"hidden": True, "why": h.get("why") or ""}
     return {"groups": [dict(g) for g in data.get("groups", [])], "prs": prs}
 
 
+def open_ids(data: dict) -> set[str]:
+    """Every open pull request the tracker knows: those it shows and those it hides. A hidden one is
+    not in `prs`, and is as open as the rest."""
+    return {p["id"] for p in data["prs"]} | {h["id"] for h in data.get("hidden") or []}
+
+
 def prune(result: dict, data: dict) -> list[str]:
-    """Drop the annotations of pull requests that are no longer open; return their ids."""
-    open_ids = {p["id"] for p in data["prs"]}
-    gone = sorted(i for i in result["prs"] if i not in open_ids)
+    """Drop the annotations of pull requests that are no longer open; return their ids. A hidden
+    pull request is open: its hide stays until the pull request itself closes."""
+    still_open = open_ids(data)
+    gone = sorted(i for i in result["prs"] if i not in still_open)
     for i in gone:
         del result["prs"][i]
     return gone
@@ -219,7 +231,7 @@ def prune(result: dict, data: dict) -> list[str]:
 
 def write(path: Path, result: dict) -> None:
     result["prs"] = dict(sorted(result["prs"].items()))
-    path.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n")
+    path.write_text(json.dumps(result, indent=2, ensure_ascii=False, allow_nan=False) + "\n")
 
 
 def main() -> int:

@@ -7,6 +7,9 @@ ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("tracker_annotate", ROOT / "scripts/tracker_annotate.py")
 annotate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(annotate)
+spec = importlib.util.spec_from_file_location("pr_tracker", ROOT / "scripts/pr_tracker.py")
+tracker = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(tracker)
 
 
 def row(ident, title="A change", **over):
@@ -37,6 +40,17 @@ class Prepare(unittest.TestCase):
         work = annotate.prepare(DATA, notes, describe=lambda prs, owner: {})
         self.assertNotIn("TauCetiFleet#3", [p["id"] for p in work["to_place"]])
 
+    def test_a_hidden_pull_request_is_open_and_is_shown_as_hidden(self):
+        # as the generator writes it: out of `prs`, in `hidden`
+        data = dict(DATA, prs=[p for p in DATA["prs"] if p["id"] != "TauCetiFleet#3"],
+                    hidden=[{"id": "TauCetiFleet#3", "title": "A change", "why": "A roadmap"}], groups=NOTES["groups"])
+        notes = annotate.notes_from_data(data)
+        self.assertEqual(notes["prs"]["TauCetiFleet#3"], {"hidden": True, "why": "A roadmap"})
+        work = annotate.prepare(data, notes, describe=lambda prs, owner: {})
+        self.assertEqual((work["hidden"], work["no_longer_open"]), ([{"id": "TauCetiFleet#3", "title": "A change", "why": "A roadmap"}], []))
+        result = {"prs": dict(notes["prs"])}
+        self.assertEqual(annotate.prune(result, data), [])
+
 
 class FromTheSnapshot(unittest.TestCase):
     def test_the_snapshot_carries_enough_to_prepare_and_check(self):
@@ -62,9 +76,9 @@ class Publish(unittest.TestCase):
         self.run("git", "clone", "-q", str(t / "origin.git"), str(self.clone))
         (self.clone / "scripts").mkdir()
         (self.clone / "tracker").mkdir()
-        for f in ("scripts/tracker_annotate.py", "scripts/tracker_publish.sh"):
+        for f in ("scripts/tracker_annotate.py", "scripts/tracker_publish.sh", "scripts/tracker_fetch_annotations.sh"):
             (self.clone / f).write_bytes((ROOT / f).read_bytes())
-        (self.clone / "scripts/tracker_publish.sh").chmod(0o755)
+            (self.clone / f).chmod(0o755)
         (self.clone / "tracker/annotations.json").write_text(json.dumps(NOTES))
         git = ["git", "-C", str(self.clone), "-c", "user.name=t", "-c", "user.email=t@example.org"]
         self.run(*git, "add", "-A")
@@ -108,6 +122,59 @@ class Publish(unittest.TestCase):
         self.assertEqual(self.origin("ls-tree", "--name-only", "tracker-data").stdout.split(), ["README.md", "annotations.json"],
                          "the data branch holds the data and nothing of main")
 
+    def snapshot_after(self, annotations):
+        """The next snapshot the generator would write: hidden pull requests leave `prs` for `hidden`."""
+        rows = [dict(p) for p in DATA["prs"]]
+        for p in rows:
+            p.setdefault("url", "u")
+        hidden = tracker.annotate(rows, annotations)
+        self.data.write_text(json.dumps(dict(DATA, prs=rows, hidden=hidden, groups=annotations["groups"])))
+        return rows, hidden
+
+    def test_a_hide_survives_later_publications_and_can_be_corrected(self):
+        r = self.publish({"prs": {"TauCetiFleet#3": {"hidden": True, "why": "A roadmap"}}}, "Hide one")
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        rows, hidden = self.snapshot_after(self.published())
+        self.assertEqual(([p["id"] for p in rows if p["id"] == "TauCetiFleet#3"], [h["id"] for h in hidden]), ([], ["TauCetiFleet#3"]))
+        # an unrelated publication, checked against the snapshot in which the hidden one is not shown
+        r = self.publish({"prs": {"TauCetiWorker#2": {"group": "repair"}}}, "Unrelated")
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertNotIn("TauCetiFleet#3", r.stderr + r.stdout, "not reported as dropped")
+        self.assertEqual(self.published()["prs"]["TauCetiFleet#3"], {"hidden": True, "why": "A roadmap"})
+        _, hidden = self.snapshot_after(self.published())
+        self.assertEqual([h["id"] for h in hidden], ["TauCetiFleet#3"], "and the next build still hides it")
+        # the hide was a mistake: placing it is accepted, though the page does not show it
+        r = self.publish({"prs": {"TauCetiFleet#3": {"group": "docs"}}}, "Correct the hide")
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertEqual(self.published()["prs"]["TauCetiFleet#3"], {"group": "docs"})
+        rows, hidden = self.snapshot_after(self.published())
+        self.assertEqual(([p["group"] for p in rows if p["id"] == "TauCetiFleet#3"], hidden), (["docs"], []))
+
+    def fetch(self, out):
+        return self.run("scripts/tracker_fetch_annotations.sh", str(out), cwd=self.clone)
+
+    def test_the_build_reads_the_branch_and_the_seed_only_when_there_is_no_branch(self):
+        out = self.t / "cache" / "annotations.json"
+        r = self.fetch(out)
+        self.assertEqual((r.returncode, json.loads(out.read_text())), (0, NOTES), "no branch yet: the seed")
+        self.publish({"prs": {"TauCetiFleet#3": {"group": "docs", "note": "Published"}}})
+        r = self.fetch(out)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(out.read_text())["prs"]["TauCetiFleet#3"], {"group": "docs", "note": "Published"})
+
+    def test_a_failed_read_keeps_the_earlier_copy_and_never_falls_back_to_the_seed(self):
+        out = self.t / "cache" / "annotations.json"
+        self.publish({"prs": {"TauCetiFleet#3": {"group": "docs", "note": "Published"}}})
+        self.assertEqual(self.fetch(out).returncode, 0)
+        (self.t / "origin.git").rename(self.t / "gone.git")   # the remote stops answering
+        r = self.fetch(out)
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("keeping the copy of an earlier run", r.stdout)
+        self.assertEqual(json.loads(out.read_text())["prs"]["TauCetiFleet#3"], {"group": "docs", "note": "Published"}, "not the seed")
+        out.unlink()
+        r = self.fetch(out)
+        self.assertEqual((r.returncode, out.exists()), (3, False), "with no earlier copy there is nothing to build from")
+
     def test_a_refused_proposal_publishes_nothing(self):
         self.publish({"prs": {"TauCetiFleet#3": {"group": "docs"}}})
         before = self.published()
@@ -147,7 +214,7 @@ class Check(unittest.TestCase):
             "is not a group": {"prs": {"TauCetiFleet#3": {"group": "nowhere"}}},
             "at most 160": {"prs": {"TauCetiFleet#3": {"group": "docs", "note": "x" * 161}}},
             "one line": {"prs": {"TauCetiFleet#3": {"group": "docs", "note": "a\nb"}}},
-            "a number above 0": {"prs": {"TauCetiFleet#3": {"group": "docs", "rank": 0}}},
+            "a finite number above 0": {"prs": {"TauCetiFleet#3": {"group": "docs", "rank": 0}}},
             "names a problem": {"groups": [{"id": "misc", "title": "Other fixes"}], "prs": {"TauCetiFleet#3": {"group": "misc"}}},
             "holds one pull request": {"groups": [{"id": "disk", "title": "Disk"}], "prs": {"TauCetiFleet#3": {"group": "disk"}}},
             "needs `why`": {"prs": {"TauCetiFleet#3": {"hidden": True}}},
@@ -162,6 +229,18 @@ class Check(unittest.TestCase):
         for needle, proposal in cases.items():
             errors, _ = self.check(proposal)
             self.assertTrue(any(needle in e for e in errors), (needle, errors))
+
+    def test_a_rank_too_large_to_be_a_number_is_refused(self):
+        # 1e309 is valid JSON and overflows to infinity, which would be written as `Infinity`: not JSON.
+        proposal = json.loads('{"prs": {"TauCetiFleet#3": {"group": "docs", "rank": 1e309}}}')
+        errors, result = self.check(proposal)
+        self.assertTrue(any("finite" in e for e in errors), errors)
+        self.assertNotIn("TauCetiFleet#3", result["prs"])
+        for bad in (float("nan"), float("-inf")):
+            self.assertTrue(self.check({"prs": {"TauCetiFleet#3": {"group": "docs", "rank": bad}}})[0])
+        import tempfile
+        with tempfile.TemporaryDirectory() as d, self.assertRaises(ValueError):
+            annotate.write(Path(d) / "a.json", {"groups": [], "prs": {"x": {"group": "docs", "rank": float("inf")}}})
 
     def test_what_is_allowed_but_pointed_out(self):
         warnings = []

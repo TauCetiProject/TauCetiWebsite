@@ -33,9 +33,10 @@ def tearDownModule():
 
 
 def data(path: str, root: Path | None = None):
-    """A file of the built site's data, parsed. A module's file (`m/`, `u/`) is on disk gzipped, as `<path>.gz`."""
+    """A file of the built site's data, parsed. A file of a packed family (build_site.PACKED: `m/`, `u/`, `nodes/`,
+    `names/`, `search.json`, `titles.json`) is on disk gzipped, as `<path>.gz`."""
     file = (root or OUT / "site") / "data" / path
-    if path.startswith(("m/", "u/")):
+    if path.startswith(build_site.PACKED):
         return json.loads(gzip.decompress(file.with_name(file.name + ".gz").read_bytes()))
     return json.loads(file.read_text(encoding="utf-8"))
 

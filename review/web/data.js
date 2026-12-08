@@ -6,19 +6,35 @@
   /* Where the build's data/ is: beside the page, unless the page names another place. The website serves
      this app and reads the data/ the review data repository's Pages publish (<meta name="tau-review-data">). */
   const BASE = (document.querySelector('meta[name="tau-review-data"]') || {}).content || 'data/';
+  /* The files the review data repository's build gzips (its scripts/build_site.py, PACKED: GitHub Pages serves at
+     most 1 GB) are asked for at `<path>.gz`; its meta.json lists them (`packed`: a directory ends with `/`), and one
+     written before it did packed the module files alone. Every other file is plain JSON. A file that is not there
+     under the name asked for (404) is asked for under the other, so that this app and that build still meet if they
+     disagree. */
+  const PACKED_BEFORE = ['m/', 'u/'];
   function json(path) {
-    if (!cache.has(path)) {
-      cache.set(path, fetch(BASE + path).then(r => {
-        if (!r.ok) throw new Error(`${BASE}${path}: ${r.status}`);
-        return path.endsWith('.gz') ? unpacked(r) : r.json();
-      }).catch(e => { cache.delete(path); throw e; }));
-    }
-    return cache.get(path);
+    if (path === 'meta.json' || path.endsWith('.gz')) return file(path);
+    return meta().then(m => file((m.packed || PACKED_BEFORE).some(p => p.endsWith('/') ? path.startsWith(p) : path === p)
+      ? path + '.gz' : path));
   }
-  /* A module's file (data/m/, data/u/) is gzipped by the build (the review data repository's
-     scripts/build_site.py, write_packed): the host serves it as a file, not as an encoding, so it is unpacked
-     here. The bytes say which they are: a server that does send it as an encoding, or a test that answers with
-     plain JSON, has already left JSON text. */
+  function file(name) {
+    if (!cache.has(name)) {
+      cache.set(name, read(name).catch(e => { cache.delete(name); throw e; }));
+    }
+    return cache.get(name);
+  }
+  async function read(name) {
+    let r = await fetch(BASE + name);
+    if (r.status === 404) {
+      const other = await fetch(BASE + (name.endsWith('.gz') ? name.slice(0, -3) : name + '.gz'));
+      if (other.ok) r = other;
+    }
+    if (!r.ok) throw new Error(`${BASE}${name}: ${r.status}`);
+    return unpacked(r);
+  }
+  /* A packed file is served as a file, not as an encoding, so it is unpacked here. The bytes say which they are: a
+     server that does send it as an encoding, a test that answers with plain JSON, or a file that is plain, has left
+     JSON text. */
   async function unpacked(r) {
     const bytes = new Uint8Array(await r.arrayBuffer());
     if (bytes[0] !== 0x1f || bytes[1] !== 0x8b) return JSON.parse(new TextDecoder().decode(bytes));

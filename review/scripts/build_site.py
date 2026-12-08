@@ -38,12 +38,18 @@ def write(path: Path, data) -> None:
     path.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
 
 
+#: The files the review data repository's build gzips (its scripts/build_site.py, PACKED), as paths under data/ (a
+#: directory ends with `/`): meta.json lists them (`packed`), and web/data.js asks for each at `<path>.gz`.
+PACKED = ("m/", "u/", "nodes/", "names/", "search.json", "titles.json")
+
+
 def write_packed(path: Path, data) -> Path:
-    """A module's file, gzipped at `<path>.gz` (web/data.js unpacks it), as the review data repository's build
-    writes it since 2026-11-24: GitHub Pages serves at most 1 GB, and with the library's module files (data/m/) as
-    plain JSON its site was 1145 MB; gzipped it is 622 MB. This app reads that repository's published data/, so it
-    asks for `<path>.gz`, and this build writes the fixture the same way. Every other file stays plain JSON. The
-    gzip carries no time, so the same data gives the same file."""
+    """A file gzipped at `<path>.gz` (web/data.js unpacks it), as the review data repository's build writes it:
+    GitHub Pages serves at most 1 GB. With the library's module files (data/m/) as plain JSON its site was 1145 MB
+    (2026-11-24), and gzipped 622 MB; on 2026-12-07 it was over 950 MB again, and the node and name shards and
+    search.json and titles.json are packed too (`PACKED`). This app reads that repository's published data/, so it
+    asks for `<path>.gz` (and for `<path>` when that is not there), and this build writes the fixture the same way.
+    Every other file stays plain JSON. The gzip carries no time, so the same data gives the same file."""
     path = path.with_name(path.name + ".gz")
     path.parent.mkdir(parents=True, exist_ok=True)
     raw = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
@@ -62,9 +68,9 @@ def build(dataset: Path, store: Path, out: Path, settings: dict, source: Path | 
         shutil.copytree(web, out)
     data = out / "data"
     for k, rows in site.node_shards():
-        write(data / "nodes" / f"{k}.json", rows)
+        write_packed(data / "nodes" / f"{k}.json", rows)
     for k, rows in site.name_shards().items():
-        write(data / "names" / f"{k}.json", rows)
+        write_packed(data / "names" / f"{k}.json", rows)
     for k, reviews in site.standard_shards().items():
         write(data / "standard" / f"{k}.json", reviews)
     for mi in range(site.project_modules):
@@ -73,14 +79,14 @@ def build(dataset: Path, store: Path, out: Path, settings: dict, source: Path | 
         write_packed(data / "u" / f"{mi}.json", site.outside_module_file(mi))
     write(data / "modules.json", site.modules)
     names, titles = site.search()
-    write(data / "search.json", names)
-    write(data / "titles.json", titles)
+    write_packed(data / "search.json", names)
+    write_packed(data / "titles.json", titles)
     write(data / "named.json", site.named_rows())
     write(data / "upstream.json", site.upstream())
     write(data / "activity.json", site.activity())
     write(data / "reviewed.json", site.reviewed_rows())
     counts = site.counts()
-    write(data / "meta.json", site.meta(counts))
+    write(data / "meta.json", {**site.meta(counts), "packed": list(PACKED)})
     size = sum(p.stat().st_size for p in out.rglob("*") if p.is_file())
     if size > budget_mb * 2 ** 20:
         raise SiteTooLarge(f"the site is {size / 2 ** 20:.0f} MB, over its budget of {budget_mb} MB")

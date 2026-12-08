@@ -215,11 +215,12 @@ DRAWN_OF = """(root, box) => { const r1 = v => Math.round(v * 10) / 10;
 
 # The chart as drawn (--past-structure): DRAWN_OF over the chart's container (the map's SVG, the stars' canvas, the
 # names-and-card SVG), within the container's box; and behind: the background colour and image and the opacity of
-# each of the container's ancestors up to the document (the backdrop the chart lets through, .graph-shell's today),
-# with its tag and id.
+# each of the container's ancestors up to the document that paints one or is not opaque (the backdrop the chart lets
+# through, .graph-shell's today). Which element it is (its tag, its id) is structure, and is not recorded here.
 DRAWN = """() => { const root = TauExplorer.graph.container, out = (""" + DRAWN_OF + """)(root, root.getBoundingClientRect());
   out.behind = []; for (let e = root.parentElement; e; e = e.parentElement) { const cs = getComputedStyle(e);
-    out.behind.push([e.localName, e.id, cs.backgroundColor, cs.backgroundImage, cs.opacity]); }
+    const clear = /^(transparent|rgba\\(0, 0, 0, 0\\))$/.test(cs.backgroundColor) && cs.backgroundImage === 'none';
+    if (!clear || cs.opacity !== '1') out.behind.push([cs.backgroundColor, cs.backgroundImage, cs.opacity]); }
   return out; }"""
 
 # What the exported file draws (--past-structure): the file is parsed and laid, as it is, into a shadow root off the
@@ -406,7 +407,7 @@ DRAWN_COLUMNS = {
     'surfaces': ['tag', 'object', 'x', 'y', 'width', 'height', 'background-color', 'background-image', 'opacity'],
     'html': ['tag', 'object', 'x', 'y', 'width', 'height', 'color', 'border', 'outline', 'font-size', 'font-weight', 'opacity', 'clip, mask, filter, blend', 'text', '::before and ::after'],
     'canvases': ['width', 'height', 'opacity', 'clip, mask, filter, blend', 'pixels'],
-    'behind': ['tag', 'id', 'background-color', 'background-image', 'opacity'],
+    'behind': ['background-color', 'background-image', 'opacity'],
 }
 DRAWN_PARTS = {'items': 'mark', 'surfaces': 'background', 'html': 'HTML element', 'defs': 'element of defs', 'canvases': 'canvas',
                'behind': 'background behind the chart'}

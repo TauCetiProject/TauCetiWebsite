@@ -301,7 +301,7 @@
       this.overlay = this.above.append('g').attr('class', 'tau-overlay').style('pointer-events', 'auto');
       this.selectedLinkId = null; this.hoveredLinkId = null;
       this.slide = null; this.slid = false; this.layer = false; this.wide = false; this.written = null; this.highlightDeferred = false;  // sliding pan (slideTo)
-      this.released = false; this.cover = null; this.idleTimer = 0; this.releaseDue = false; this.pressAt = null;  // a released drag's wide scene (releasePan)
+      this.released = false; this.cover = null; this.idleTimer = 0; this.releaseDue = false; this.settleDue = false; this.pressAt = null;  // a released drag's wide scene (releasePan)
       this.panStats = { slides: 0, rebases: 0, maxOffset: 0, wide: 0, released: 0, idle: 0 };
       // The universe spans thousands of times in scale, so a wheel or trackpad
       // step must move the camera a long way; a pinch keeps a gentler gain.
@@ -1123,7 +1123,9 @@
       const t = this.transform, k = t.k, x0 = Math.min(r.x, (-m.left - t.x) / k), y0 = Math.min(r.y, (-m.top - t.y) / k);
       return { x: x0, y: y0, w: Math.max(r.x + r.w, (this.width + m.right - t.x) / k) - x0, h: Math.max(r.y + r.h, (this.height + m.bottom - t.y) / k) - y0 };
     }
-    scheduleRender() { this.renderDue = true; this.queueFrame(); }
+    scheduleRender() { this.renderDue = true; this.settleDue = true; this.queueFrame(); }
+    // A render that keeps a released drag's wide scene (render): the release's own, and a click's frames inside its window.
+    scheduleReleaseRender() { this.renderDue = true; this.releaseDue = true; this.queueFrame(); }
     scheduleHighlight() { this.queueFrame(); }
     queueFrame() {
       if (this.renderScheduled || this.destroyed) return;
@@ -1167,6 +1169,14 @@
         if (fit.boxOver || !(fit.left || fit.right || fit.top || fit.bottom || fit.whole.some(Boolean))) return false;
         this.wide = true; this.panStats.wide++;
         this.rebase(sourceEvent); this.renderDue = false; this.render();
+        return true;
+      }
+      // A press inside a released drag's window that stays within the click distance is a click: its frames are drawn
+      // for the camera, the scene kept wide (the marks culled with the cover, as the release drew them), with no slide
+      // and no layers; its end re-arms the idle timer (releasePan). Past that distance it slides on from the cover.
+      const at = this.pressAt;
+      if (this.released && at && t.k === at.k && Math.hypot(t.x - at.x, t.y - at.y) <= this.zoom.clickDistance()) {
+        this.rebase(sourceEvent); if (this.slide) this.slide.loose = true; this.scheduleReleaseRender();
         return true;
       }
       this.released = false;
@@ -1236,7 +1246,7 @@
       const moved = this.sliding(), deferred = this.rebase({ type: 'release' }), fresh = !this.released;
       if (this.slide) this.slide.loose = true;
       this.released = true; this.panStats.released++;
-      if (fresh || moved || deferred || this.renderDue) { this.settleNames = true; this.releaseDue = true; this.scheduleRender(); }
+      if (fresh || moved || deferred || this.renderDue) { this.settleNames = true; this.scheduleReleaseRender(); }
       clearTimeout(this.idleTimer);
       this.idleTimer = setTimeout(() => { this.idleTimer = 0; if (this.wide && this.released && !this.destroyed) this.settlePan(false); }, PAN_IDLE_MS);
     }
@@ -1262,8 +1272,9 @@
 
     render() {
       if (!this.universe || this.destroyed) return;
-      // Released, a drag's wide scene is drawn again only by the release itself: any other render is a settled one.
-      const releasing = this.releaseDue; this.releaseDue = false;
+      // Released, a drag's wide scene is drawn again only by the release itself (or a click's frames, slideTo): any other
+      // render is a settled one, also when it falls in the same frame as the release's (a click's selection).
+      const releasing = this.releaseDue && !this.settleDue; this.releaseDue = this.settleDue = false;
       if (this.wide && this.released && !releasing) { this.panStats.idle++; this.endWide(); this.rebase(false); }
       this.fitOverscan();
       if (this.wide && !this.released) this.cover = this.sceneRect();

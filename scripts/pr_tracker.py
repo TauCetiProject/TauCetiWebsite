@@ -45,8 +45,8 @@ FIELDS = """
   reviews(last: 30) { nodes { author { login } state submittedAt body url commit { oid } comments(first: 3) { nodes { body } } } }
   latestOpinionatedReviews(first: 50) { nodes { author { login } state submittedAt commit { oid } } }
   reviewThreads(first: 60) { nodes { isResolved isOutdated
-    opening: comments(first: 1) { nodes { author { login } createdAt body url } }
-    comments(last: 1) { nodes { author { login } createdAt body url } } } }
+    opening: comments(first: 1) { nodes { author { login } createdAt body url pullRequestReview { commit { oid } } } }
+    comments(last: 1) { nodes { author { login } createdAt body url pullRequestReview { commit { oid } } } } } }
 """
 OPEN_QUERY = """
 query($owner: String!, $name: String!, $after: String) { repository(owner: $owner, name: $name) {
@@ -289,7 +289,9 @@ def events(pr: dict, cfg: dict) -> tuple[list[dict], list[dict]]:
 
     Besides the wording `self_review` recognises, a review engine marks what it posts
     (`review_markers`): from the author's account such a comment or thread is the engine's, not the
-    author's reply. A review submitted with no summary is judged by its inline comments."""
+    author's reply. A review submitted with no summary is shown, and its provenance judged, by its
+    inline comments; it never reports no findings, since an inline comment speaks to one point
+    ("the documentation issue is resolved"), not to the pull request, and settles nothing else."""
     pr["_clean"] = []
     mine = people(login(pr), cfg)
     bots, notices = set(cfg.get("bots", [])), cfg.get("notices", [])
@@ -297,18 +299,20 @@ def events(pr: dict, cfg: dict) -> tuple[list[dict], list[dict]]:
     markers = cfg.get("review_markers", [])
     others, own, seen = [], [], set()
 
-    def add(who, at, kind, body, url, commit=None):
+    def add(who, at, kind, body, url, commit=None, summary=None):
+        """`summary` is what a review says of the whole pull request, when `body` is more (its inline
+        comments, for a review with no summary): only that can report no findings."""
         if who in bots or who.endswith("[bot]") or any(n in (body or "") for n in notices) or (who, at, url) in seen:
             return
         seen.add((who, at, url))  # a thread's opening comment is also its latest until someone replies
         e = {"by": who, "at": at, "kind": kind, "excerpt": re.sub(r"\s+", " ", body or "").strip()[:240], "url": url}
         if commit:
-            e["commit"] = commit  # the commit a submitted review is about; a comment has none
+            e["commit"] = commit  # the commit a submitted review, or the review a thread comment is in, is about; a comment has none
         ai = who in mine and (any(m in (body or "") for m in markers)
                               or kind == "comment" and bool(self_review and self_review.search(body or "")))
         if who in mine and not ai:
             own.append(e)
-        elif kind in ("comment", "review") and no_findings(body, cfg):
+        elif kind in ("comment", "review") and no_findings(body if summary is None else summary, cfg):
             pr["_clean"].append({"by": who, "at": at, "url": url, **({"ai": True} if ai else {}), **({"commit": commit} if commit else {})})
         else:
             if ai:
@@ -321,11 +325,11 @@ def events(pr: dict, cfg: dict) -> tuple[list[dict], list[dict]]:
         if r["state"] != "PENDING" and r.get("submittedAt"):
             text = r["body"] or "\n\n".join(c["body"] or "" for c in ((r.get("comments") or {}).get("nodes") or []))
             add(login(r), r["submittedAt"], {"CHANGES_REQUESTED": "changes requested", "APPROVED": "approval"}.get(r["state"], "review"), text, r["url"],
-                (r.get("commit") or {}).get("oid"))
+                (r.get("commit") or {}).get("oid"), r["body"] or "")
     for t in pr["reviewThreads"]["nodes"]:
         if not t["isResolved"] and not t["isOutdated"]:
             for c in ((t.get("opening") or {}).get("nodes") or []) + t["comments"]["nodes"]:
-                add(login(c), c["createdAt"], "review thread", c["body"], c["url"])
+                add(login(c), c["createdAt"], "review thread", c["body"], c["url"], ((c.get("pullRequestReview") or {}).get("commit") or {}).get("oid"))
     return sorted(others, key=lambda e: e["at"]), sorted(own, key=lambda e: e["at"])
 
 
@@ -431,9 +435,10 @@ def whose_turn(pr: dict, cfg: dict, repo: str | None = None) -> dict:
     base = {"approved_by": approved, "stale_approval": stale, "changes_requested_by": blocking, "reviewed": reviewed, "no_findings": clean}
 
     def unanswered(e):
-        """Has the author neither replied nor pushed since `e`? A review of the head was made after
-        the head arrived, whatever the estimate of when that was: `pushed` is only bounded by such
-        reviews, and can equal the time of the very review in question."""
+        """Has the author neither replied nor pushed since `e`? A review of the head, and a thread
+        comment posted in one, were made after the head arrived, whatever the estimate of when that
+        was: `pushed` is only bounded by such reviews, and can equal the time of the very review in
+        question, or of its inline comment, which can carry the same second and sort after it."""
         return e["at"] > replied and (e["at"] > pushed or e.get("commit") == head)
 
     if last and unanswered(last):

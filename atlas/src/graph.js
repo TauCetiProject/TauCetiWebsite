@@ -34,8 +34,9 @@
   // The canvas's backing store stays within what every browser allocates: iOS Safari limits a canvas's area (to 4096²
   // pixels), the others its sides (to 8192 or more). The halos' pictures come in a few sizes, a quarter octave apart, from
   // 1 to 256 pixels in radius (paintStar).
-  // The sliding pan's overscan (setOverscan): each SVG's raster at most this many times the chart's box, and no side over this.
-  const OVERSCAN_BUDGET = 2.5, OVERSCAN_SIDE = 8192;
+  // The sliding pan's overscan (setOverscan): each SVG's raster at most this many times the chart's box, no side over this
+  // and no more device pixels than this (4096², as the stars' canvas: a large box at a high pixel ratio, two such layers).
+  const OVERSCAN_BUDGET = 2.5, OVERSCAN_SIDE = 8192, OVERSCAN_AREA = 4096 * 4096;
   // How long the map stays as a drag left it (wide, settleIdle) before the scene is drawn again for the view and 15% of it.
   const PAN_IDLE_MS = 500;
   const LIVE_CANVAS_AREA = 4096 * 4096, LIVE_CANVAS_SIDE = 8192, LIVE_SPRITE_STEPS = 4, LIVE_SPRITE_TOP = 32;
@@ -1047,7 +1048,8 @@
     // The map's SVG and the names' SVG reach a margin (overscan) beyond the chart's box, which clips it. Their viewBox
     // starts at (-left, -top): user unit (0, 0) stays at the box's top-left corner and every calculation in screen space
     // still holds. The margins are the largest that keep each SVG's raster within OVERSCAN_BUDGET times the box's device
-    // pixels with no side over OVERSCAN_SIDE device pixels (29% of the box's width and height on each side at 2.5 times).
+    // pixels with no side over OVERSCAN_SIDE device pixels (29% of the box's width and height on each side at 2.5 times),
+    // and within OVERSCAN_AREA device pixels in all.
     // On a side where the map at this scale ends within that, the margin reaches just past the map, and a slide that
     // way is not limited: there is nothing more to draw there. When the whole map fits, every side is so, and a pan at
     // this scale never rebases. The SVGs reach beyond the box only while a drag slides (wide): only then are the marks
@@ -1069,14 +1071,15 @@
       const W = this.width, H = this.height;
       let m = null;
       if (this.overscanOn && this.wide) {
-        const ratio = window.devicePixelRatio || 1, side = OVERSCAN_SIDE / ratio;
-        const f = Math.max(0, Math.min((Math.sqrt(OVERSCAN_BUDGET) - 1) / 2, (side / W - 1) / 2, (side / H - 1) / 2)), cap = [Math.floor(W * f), Math.floor(W * f), Math.floor(H * f), Math.floor(H * f)];
+        // A box whose own raster is over OVERSCAN_AREA has no margin: such a drag draws every frame, as without the overscan.
+        const ratio = window.devicePixelRatio || 1, side = OVERSCAN_SIDE / ratio, area = OVERSCAN_AREA / (ratio * ratio);
+        const f = Math.max(0, Math.min((Math.sqrt(OVERSCAN_BUDGET) - 1) / 2, (side / W - 1) / 2, (side / H - 1) / 2, (Math.sqrt(area / (W * H)) - 1) / 2)), cap = [Math.floor(W * f), Math.floor(W * f), Math.floor(H * f), Math.floor(H * f)];
         // How far the map reaches beyond each side of the box (left, right, top, bottom), in pixels.
         const e = this.mapExtent(), t = this.transform, k = t.k, pad = 64;
         // Rounded up to 128 pixels, so that a zoom does not resize the SVGs at every step.
         const need = e ? [-(e.x0 * k + t.x), e.x1 * k + t.x - W, -(e.y0 * k + t.y), e.y1 * k + t.y - H].map(v => Math.max(0, Math.ceil((v + pad) / 128) * 128)) : null;
         const sw = need ? W + need[0] + need[1] : Infinity, sh = need ? H + need[2] + need[3] : Infinity;
-        const sides = need && sw <= side && sh <= side && sw * sh <= OVERSCAN_BUDGET * W * H ? need : cap.map((c, i) => need ? Math.min(c, need[i]) : c);
+        const sides = need && sw <= side && sh <= side && sw * sh <= OVERSCAN_BUDGET * W * H && sw * sh <= area ? need : cap.map((c, i) => need ? Math.min(c, need[i]) : c);
         m = { left: sides[0], right: sides[1], top: sides[2], bottom: sides[3], whole: sides.map((s, i) => !!need && s >= need[i]) };
       }
       this.overscan = m;

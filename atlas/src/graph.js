@@ -394,7 +394,14 @@
         const box = this.container.getBoundingClientRect();
         const previousWidth = this.width, previousHeight = this.height;
         this.width = Math.max(160, box.width || 800); this.height = Math.max(160, box.height || 600); this.box = [box.width, box.height];
-        this.setOverscan(box.width >= 160 && box.height >= 160);
+        const fits = box.width >= 160 && box.height >= 160;
+        this.setOverscan(fits);
+        // A box under 160 pixels either way shows the map's SVG scaled down to it (the viewBox), and d3 reads a pointer on
+        // the box in the box's pixels, not in the map's units as on the SVG: the box borrows the SVG's conversion until it
+        // is 160 pixels again (destroy() puts it back). Its SVG is then neither slid nor enlarged (setOverscan).
+        const container = this.container, map = this.svg.node();
+        if (fits) { delete container.createSVGPoint; delete container.getScreenCTM; }
+        else { container.createSVGPoint = () => map.createSVGPoint(); container.getScreenCTM = () => map.getScreenCTM(); }
         this.zoom.extent([[0, 0], [this.width, this.height]]);
         // Drawn at once: this runs after layout and before the frame is painted, which then shows the stars at the new size.
         this.paintStars();
@@ -2454,6 +2461,7 @@
         if (view.on('mouseup.zoom')) { view.on('mousemove.zoom mouseup.zoom', null); d3.dragEnable(window); }
       }
       this.zoomHost.interrupt().on('.zoom', null); delete this.container.__zooming; delete this.container.__zoom;
+      delete this.container.createSVGPoint; delete this.container.getScreenCTM;
       this.hostStyles.forEach(([name, value, priority]) => value ? this.container.style.setProperty(name, value, priority) : this.container.style.removeProperty(name));
       this.svg.remove(); this.liveCanvas.remove(); this.above.remove();
       if (this.containerPosition !== undefined) this.container.style.position = this.containerPosition;

@@ -900,6 +900,39 @@ def check_performance(page):
  record('Sixteen zoom frames from the universe to a system render quickly',elapsed<2500)
  print('zoom frames ms',elapsed,flush=True)
  fit_all(page)
+# A map point's place on the screen, and the map point at a place on the screen, through the map's SVG (its viewBox too).
+SCREEN_OF="""([x, y]) => { const g=TauExplorer.graph,t=g.transform,svg=g.svg.node(),p=svg.createSVGPoint(); p.x=x*t.k+t.x; p.y=y*t.k+t.y; const s=p.matrixTransform(svg.getScreenCTM()); return [s.x,s.y]; }"""
+MAP_AT="""([x, y]) => { const g=TauExplorer.graph,t=g.transform,svg=g.svg.node(),p=svg.createSVGPoint(); p.x=x; p.y=y; const u=p.matrixTransform(svg.getScreenCTM().inverse()); return [(u.x-t.x)/t.k,(u.y-t.y)/t.k]; }"""
+def check_small_chart(browser):
+ # A chart under 160 px either way shows the map scaled down to its box (src/graph.js, resize), as a landscape phone's
+ # does under a roadmap's sheet: a drag still moves the map as far as the pointer, and a wheel zoom keeps the map's
+ # point under the pointer where it is.
+ small=browser.new_context(viewport={'width':568,'height':320})
+ sp=small.new_page();sp.on('pageerror',lambda e:errors.append('small chart: '+str(e)))
+ if url.startswith('file:'):
+  sp.route('http://**/*',abort_offline)
+  sp.route('https://**/*',abort_offline)
+ sp.goto(url,wait_until='load');sp.wait_for_function('!!window.TauExplorer');sp.evaluate('() => TauExplorer.lazy.all()');sp.wait_for_timeout(500)
+ sp.evaluate("id => TauExplorer.openItem(id)",ROADMAP);sp.wait_for_function('!TauExplorer.graph.busy');sp.wait_for_timeout(600)
+ box=sp.locator('#graph').bounding_box();x0,y0=box['x']+box['width']/2,box['y']+box['height']/2
+ # A mark of the map in the chart's middle third, followed by its place on the screen.
+ mark=sp.evaluate("""([x0,y0,w]) => { const marks=Array.from(document.querySelectorAll('#graph svg.tau-graph [data-node-id]')).map(e=>({id:e.getAttribute('data-node-id'),r:e.getBoundingClientRect()}))
+  .filter(m=>m.r.width>0&&m.r.width<40&&Math.abs(m.r.left+m.r.width/2-x0)<w/6&&Math.abs(m.r.top+m.r.height/2-y0)<20); return marks.length?marks[0].id:null; }""",[x0,y0,box['width']])
+ at=lambda:sp.evaluate("id => { const r=document.querySelector('#graph svg.tau-graph [data-node-id=\"'+CSS.escape(id)+'\"]').getBoundingClientRect(); return [r.left+r.width/2,r.top+r.height/2]; }",mark)
+ inside=sp.evaluate("([x,y]) => !!document.elementFromPoint(x,y)?.closest('#graph')",[x0,y0])
+ before=at() if mark else None
+ drag_path(sp,[(x0+60*i/10,y0) for i in range(11)]);sp.wait_for_timeout(400)
+ after=at() if mark else None
+ moved=[after[0]-before[0],after[1]-before[1]] if mark else None
+ print('small chart',json.dumps({'chart':box,'mark':mark,'moved':moved}),flush=True)
+ record('A drag on a chart under 160 px moves the map as far as the pointer',box['height']<160 and inside and mark is not None and abs(moved[0]-60)<=1 and abs(moved[1])<=1)
+ sp.wait_for_function('!TauExplorer.graph.busy');px,py=box['x']+box['width']*.3,y0
+ point=sp.evaluate(MAP_AT,[px,py]);k=sp.evaluate('TauExplorer.graph.transform.k')
+ sp.mouse.move(px,py);sp.mouse.wheel(0,-40);sp.wait_for_timeout(500)
+ now=sp.evaluate(SCREEN_OF,point);off=math.hypot(now[0]-px,now[1]-py);k2=sp.evaluate('TauExplorer.graph.transform.k')
+ print('small chart wheel',json.dumps({'scale':[k,k2],'off':off}),flush=True)
+ record('A wheel zoom on a chart under 160 px keeps the point under the pointer',k2>k*1.05 and off<=1.5)
+ small.close()
 def run_overview_checks(page,browser):
  global mp
  fit_all(page);page.screenshot(path=str(ROOT/'preview-desktop-universe.png'),animations='disabled')
@@ -1212,6 +1245,7 @@ with sync_playwright() as p:
  svg=page.evaluate('TauExplorer.graph.exportSVG()');svgpath=ROOT/'verified-universe.svg';svgpath.write_text(svg)
  record('SVG export contains the universe and no scripts','tau-galaxy-disc' in svg and '<script' not in svg and 'file:///' not in svg)
  svgp=page.context.new_page();svgp.goto(svgpath.as_uri());record('SVG export opens independently',svgp.locator('svg').count()==1);svgp.close()
+ check_small_chart(browser)
  run_reference_checks(page,browser)
  record('No application exceptions',not errors)
  if url.startswith('file:'):record('No network requests needed',not requests)

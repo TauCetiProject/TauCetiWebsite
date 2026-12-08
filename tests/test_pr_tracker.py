@@ -879,6 +879,11 @@ class ChecksThatSayNothing(unittest.TestCase):
         self.assertEqual((ci["state"], ci["incomplete"]), ("incomplete", ["139 more checks not read"]))
         self.assertEqual(tracker.checks(pr(commits=head_checks(run("test", "SUCCESS"), total=140, state="SUCCESS")), CFG)["state"], "green")
 
+    def test_unread_checks_while_the_rest_still_run_are_running(self):
+        busy = [run(f"job {i}", None, status="IN_PROGRESS") for i in range(100)]
+        ci = tracker.checks(pr(commits=head_checks(*busy, total=120, state="PENDING")), CFG)
+        self.assertEqual((ci["state"], ci["incomplete"], ci["pending"][0]), ("running", [], "20 more checks not read"))
+
     def test_a_check_red_on_other_pull_requests_too_is_said_to_be(self):
         # test (portable) failed on TauCetiWorker#677, #679 and #1097 at once, from one flaky test in it.
         rows = [tracker.summarize("TauCetiWorker", pr(number=n, commits=head_checks(run("test (portable)", "FAILURE"), *extra)), CFG)
@@ -921,6 +926,10 @@ class MergesOfTheTarget(unittest.TestCase):
         s = tracker.summarize("TauCetiRoadmap", self.merged_in(reviews={"nodes": [clean]}), CFG)
         self.assertEqual((s["turn"]["who"], s["turn"]["reason"], tracker.action(s)["do"], s.get("merge_of_target")),
                          ("review", "reviewed without findings by CBirkbeck, not approved", "approve", True))
+        # the same said in a plain comment, after the work and before the merges
+        said = comment("bob", "2026-12-07T19:00:00Z", "Looked at this again: no actionable issues.")
+        t = tracker.whose_turn(self.merged_in(comments={"nodes": [said]}), CFG)
+        self.assertEqual((t["who"], t["reason"]), ("review", "reviewed without findings by bob, not approved"))
         approved = review("carol", "2026-12-07T19:00:00Z", "APPROVED", "a" * 40)
         self.assertEqual(tracker.whose_turn(self.merged_in(reviews={"nodes": [approved]}), CFG)["stale_approval"], [])
         earlier = review("carol", "2026-12-07T19:00:00Z", "APPROVED", "9" * 40)
@@ -1016,6 +1025,18 @@ class Stacks(unittest.TestCase):
         tracker.stacks(rows, {})
         self.assertEqual((rows[1]["stacked_on"], rows[1]["behind"]), ([], []))
 
+    def test_a_parents_parent_is_not_named_while_behind_the_parent(self):
+        memory = {}
+        tracker.stacks([self.row(1, "a"), self.row(2, "ab"), self.row(3, "abc")], memory)
+        rows = [self.row(1, "a"), self.row(2, "abd"), self.row(3, "abc")]
+        tracker.stacks(rows, memory)
+        self.assertEqual((rows[2]["stacked_on"], rows[2]["behind"], rows[0]["dependents"]), (["TauCetiFleet#2"], ["TauCetiFleet#2"], ["TauCetiFleet#2"]))
+
+    def test_a_description_that_names_its_own_dependent_declares_no_stack(self):
+        rows = [self.row(1, "a", body="TauCetiFleet#2 builds on this; depends on #2 for its tests."), self.row(2, "ab")]
+        tracker.stacks(rows, {})
+        self.assertEqual((rows[0]["stacked_on"], rows[0]["behind"], rows[1]["stacked_on"]), ([], [], ["TauCetiFleet#1"]))
+
     def test_a_description_that_declares_the_stack_is_enough_to_know_it_is_behind(self):
         rows = [self.row(171, "abc"), self.row(174, "abd", body="Stacked on #171.")]
         tracker.stacks(rows, {})
@@ -1029,6 +1050,8 @@ class Stacks(unittest.TestCase):
         forced = {"nodes": [{"createdAt": "2026-12-03T18:33:09Z", "actor": {"login": "kim-em"}}]}   # TauCeti#45521
         s = tracker.summarize("TauCeti", pr(forced=forced, reviews={"nodes": [review("bob", "2026-12-02T12:00:00Z", "COMMENTED", "a" * 40, "One finding.")]}), CFG)
         self.assertEqual(s["force_pushed"], {"at": "2026-12-03T18:33:09Z", "by": "kim-em", "after_review": True})
+        both = {"nodes": [review("bob", "2026-12-02T12:00:00Z", "COMMENTED", "a" * 40, "One finding."), review("carol", "2026-12-04T12:00:00Z", "COMMENTED", HEAD, "Another.")]}
+        self.assertTrue(tracker.summarize("TauCeti", pr(forced=forced, reviews=both), CFG)["force_pushed"]["after_review"], "the earlier review saw commits that may be gone")
         self.assertNotIn("force_pushed", tracker.summarize("TauCeti", pr(), CFG))
 
 
@@ -1068,6 +1091,28 @@ class Incremental(GitHubStandIn, unittest.TestCase):
         nodes[1] = self.listed(4, mergeable="UNKNOWN")
         out = self.run_build({"Plain": nodes[:2]}, cache, self.CFG_ONE, asked=asked, incremental=True)
         self.assertEqual((asked, {p["number"]: p["conflict"] for p in out["prs"]}), ([5], {3: False, 4: True}))
+
+    def test_a_row_read_while_mergeability_was_unknown_is_read_again_when_it_is_known(self):
+        cache, asked = {}, []
+        self.run_build({"Plain": [self.listed(3)]}, cache, self.CFG_ONE, incremental=True)
+        moved = self.listed(3, updatedAt="2026-12-05T00:00:00Z", mergeable="UNKNOWN")
+        moved["tip"] = moved["commits"]
+        listing = dict(moved, mergeable="MERGEABLE")   # the listing a moment before the read
+        real = tracker.read
+        tracker.read = lambda owner, name, numbers: [moved] if numbers else []
+        try:
+            self.run_build({"Plain": [listing]}, cache, self.CFG_ONE, incremental=True)
+        finally:
+            tracker.read = real
+        out = self.run_build({"Plain": [listing]}, cache, self.CFG_ONE, asked=asked, incremental=True)
+        self.assertEqual((asked, out["prs"][0]["mergeable"]), ([3], "MERGEABLE"))
+
+    def test_a_pull_request_retitled_into_a_skipped_title_leaves_a_mixed_repository(self):
+        cfg = dict(self.CFG_MIXED, repos=[{"name": "Mixed", "outside": ["Lib/"], "skip_titles": ["^progress: "]}])
+        cache = {}
+        self.run_build({"Mixed": [self.listed(3, [".github/ci.yml"])]}, cache, cfg, incremental=True)
+        out = self.run_build({"Mixed": [self.listed(3, [".github/ci.yml"], title="progress: a report", updatedAt=self.SOON)]}, cache, cfg, incremental=True)
+        self.assertEqual(out["prs"], [])
 
     def test_a_pull_request_that_closed_between_runs_moves_to_the_resolved(self):
         cache, asked = {}, []

@@ -49,13 +49,18 @@ elif [ "$status" != 2 ]; then
 fi
 
 # The topic groups, from the branch tracker-data; a failed read keeps the copy of the last run.
-"$root/scripts/tracker_fetch_annotations.sh" "$data/cache/annotations.json"
+"$root/scripts/tracker_fetch_annotations.sh" "$data/cache/annotations.json" || {
+  echo "tracker-live: the annotations could not be read and there is no earlier copy; nothing published" >&2
+  exit 1
+}
 
 status=0
 python3 "$root/scripts/pr_tracker.py" --incremental --live --out "$data" --cache "$data/cache" \
   --annotations "$data/cache/annotations.json" || status=$?
-if [ "$status" -ge 2 ]; then
-  echo "tracker-live: no repository could be read; the published snapshot stays" >&2
+# 3: some repository could not be read, and its earlier rows are in the files. Anything else that is
+# not 0 (2: no repository could be read; 1: the tracker crashed) publishes nothing.
+if [ "$status" != 0 ] && [ "$status" != 3 ]; then
+  echo "tracker-live: the tracker exited $status; the published snapshot stays" >&2
   exit 1
 fi
 python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); assert d["generated_at"] and isinstance(d["prs"], list)' "$data/infra-prs.json"

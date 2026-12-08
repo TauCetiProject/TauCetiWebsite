@@ -179,7 +179,9 @@ def classify(owner: str, repo: dict, known: dict[str, bool], cutoff: str, since:
 
     def kept(nodes):
         return [n for n in nodes if not any(s.search(n["title"]) for s in skip)]
-    heads = kept(pages(HEADS_QUERY, owner, repo["name"], stop=(lambda n: n["updatedAt"] < since) if updated_only else None))
+    every = list(pages(HEADS_QUERY, owner, repo["name"], stop=(lambda n: n["updatedAt"] < since) if updated_only else None))
+    heads = kept(every)
+    skipped = [n["number"] for n in every if n not in heads]
     closed = [n for n in kept(pages(CLOSED_HEADS_QUERY, owner, repo["name"], stop=lambda n: n["updatedAt"] < max(cutoff, since)))
               if (n["mergedAt"] or n["closedAt"] or "") >= cutoff]
     new = [n for n in heads + closed if comparison(n) not in known]
@@ -202,7 +204,7 @@ def classify(owner: str, repo: dict, known: dict[str, bool], cutoff: str, since:
     for key in [] if updated_only else [k for k in known if k not in live and int(k.split(":")[0]) not in keep]:
         del known[key]
     return ([n["number"] for n in heads if known[comparison(n)]], [n["number"] for n in closed if known[comparison(n)]],
-            [n["number"] for n in heads if not known[comparison(n)]])
+            [n["number"] for n in heads if not known[comparison(n)]] + skipped)
 
 
 # ---------- what one pull request's facts say ----------
@@ -248,8 +250,8 @@ def checks(pr: dict, cfg: dict, repo: str | None = None) -> dict:
 
     A pull request from a fork whose workflows wait for a maintainer to let them run has no checks
     at all: its state is `awaiting_approval`, and "unapproved" names the workflows. GitHub sends at
-    most a hundred checks; when there are more and nothing read is wrong, the state is `incomplete`
-    unless GitHub's own summary of them all says success."""
+    most a hundred checks; when there are more and nothing read is wrong, GitHub's own summary of
+    them all decides: success is green, pending is running, anything else `incomplete`."""
     commit = (pr["commits"]["nodes"] or [{}])[0].get("commit") or {}
     rollup = commit.get("statusCheckRollup") or {}
     nodes = (rollup.get("contexts") or {}).get("nodes") or []
@@ -278,7 +280,7 @@ def checks(pr: dict, cfg: dict, repo: str | None = None) -> dict:
             (flaky if name in cfg.get("flaky_checks", []) else failing if verdict in FAILED else incomplete).append(name)
     unread = max(0, ((rollup.get("contexts") or {}).get("totalCount") or 0) - len(nodes))
     if unread and not failing and not incomplete and rollup.get("state") != "SUCCESS":
-        incomplete.append(f"{unread} more checks not read")
+        (pending if rollup.get("state") in ("PENDING", "EXPECTED") else incomplete).append(f"{unread} more checks not read")
     unapproved = sorted({((s.get("workflowRun") or {}).get("workflow") or {}).get("name") or "a workflow"
                          for s in ((commit.get("checkSuites") or {}).get("nodes") or []) if s.get("conclusion") == "ACTION_REQUIRED"})
     state = ("awaiting_approval" if unapproved else "none") if not tests else "failing" if failing else "incomplete" if incomplete else "running" if pending else "green"
@@ -457,8 +459,8 @@ def whose_turn(pr: dict, cfg: dict, repo: str | None = None) -> dict:
 
     def about(x):
         """The commit a review or comment is about: a submitted review names it; a comment made after
-        the head arrived is about the head; of an earlier comment it is not known."""
-        return x.get("commit") or (head if x["at"] >= pushed else None)
+        the author's last work arrived (`worked`) is about the head; of an earlier comment it is not known."""
+        return x.get("commit") or (head if x["at"] >= work else None)
 
     def not_older(c, e):
         """Is clean review `c` about the commit `e` was about, or a later one? A clean result for an
@@ -614,7 +616,7 @@ def summarize(repo: str, pr: dict, cfg: dict) -> dict:
     turn = whose_turn(pr, cfg, repo)
     conflict = pr["mergeable"] == "CONFLICTING"
     forced = (((pr.get("forced") or {}).get("nodes") or [None])[-1]) or {}
-    seen = max((r["submittedAt"] for r in pr["reviews"]["nodes"] if r.get("submittedAt") and login(r) not in people(login(pr), cfg)), default="")
+    seen = min((r["submittedAt"] for r in pr["reviews"]["nodes"] if r.get("submittedAt") and login(r) not in people(login(pr), cfg)), default="")
     return {
         # The pull request's own commits, oldest first and shortened: what `stacks` compares. Kept in
         # the cache and left out of the published files, like every key that starts with "_".
@@ -661,10 +663,13 @@ def stacks(prs: list[dict], remembered: dict[str, list[str]]) -> None:
         mates = [q for q in prs if q["repo"] == p["repo"] and q["id"] != p["id"] and q["head"] != p["head"]]
         inside = [q for q in mates if q["head"][:12] in own[p["id"]]]
         nearest = [q["id"] for q in inside if not any(q["head"][:12] in own[r["id"]] for r in inside if r["id"] != q["id"])]
-        declared = [d for d in p.get("_declared", p.get("stacked_on", [])) if d in by_id]
-        was = [d for d in remembered.get(p["id"], []) if d in by_id]
+        # A description that names its own dependent ("#9 builds on this") declares nothing about this one.
+        declared = [d for d in p.get("_declared", p.get("stacked_on", [])) if d in by_id and p["head"][:12] not in own[d]]
+        was = [d for d in remembered.get(p["id"], []) if d in by_id and p["head"][:12] not in own[d]]
         behind = [d for d in dict.fromkeys(declared + was)
                   if by_id[d]["repo"] == p["repo"] and by_id[d]["head"][:12] not in own[p["id"]] and own[d] & own[p["id"]]]
+        # What a parent it is behind already contains is that parent's parent, not this one's.
+        nearest = [q for q in nearest if not any(by_id[q]["head"][:12] in own[d] for d in behind)]
         p["stacked_on"] = list(dict.fromkeys(declared + nearest + behind))
         p["behind"] = behind
         remembered[p["id"]] = list(dict.fromkeys(nearest + behind))
@@ -958,7 +963,8 @@ def build(cfg: dict, notes: dict, cache: dict, incremental: bool = False, live: 
                     del heads[stale]
                 partial = partial and rule in heads
                 keep = {r["number"] for r in resolved.values() if r["repo"] == name}
-                infra, closed, other = classify(owner, repo, heads.setdefault(rule, {}), cutoff, since if rule in heads else "", keep, updated_only=partial)
+                listed_since = since if rule in heads else ""   # a new rule asks about everything again
+                infra, closed, other = classify(owner, repo, heads.setdefault(rule, {}), cutoff, listed_since, keep, updated_only=partial)
                 if partial:
                     # The rows of last time, less what is no longer infrastructure, and what is newly so.
                     listed = signs(owner, repo["name"], sorted((set(old) - set(other)) | set(infra)))
@@ -986,6 +992,8 @@ def build(cfg: dict, notes: dict, cache: dict, incremental: bool = False, live: 
                     sigs[ident] = signature(listed[pr["number"]]) if pr["number"] in listed else signature(dict(pr, tip=pr["commits"]))
                     if sigs[ident][3] == "UNKNOWN":
                         sigs[ident][3] = pr["mergeable"]
+                    elif pr["mergeable"] == "UNKNOWN":
+                        sigs[ident][3] = "UNKNOWN"  # the row does not know yet: read it again when the listing does
                 elif (pr["mergedAt"] or pr["closedAt"] or "") >= cutoff:
                     resolved[ident] = resolution(name, pr, cfg)
             prs += fresh
@@ -1051,8 +1059,9 @@ def main() -> int:
     args.cache.mkdir(parents=True, exist_ok=True)
     cache_file.write_text(json.dumps(cache, separators=(",", ":")))
     log(f"wrote {args.out / 'infra-prs.json'}: {len(result['prs'])} open, {len(result['resolved'])} resolved in the last {result['resolved_days']} days")
-    # 2: nothing could be read at all, and the files hold only the last run's rows under a new date.
-    return 2 if len(result["failed"]) == len(cfg["repos"]) else 1 if result["failed"] else 0
+    # 3: some repository could not be read and shows its earlier rows. 2: none could, and the files
+    # hold only the last run's rows under a new date. (1 is Python's own, for a crash.)
+    return 2 if len(result["failed"]) == len(cfg["repos"]) else 3 if result["failed"] else 0
 
 
 if __name__ == "__main__":

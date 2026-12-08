@@ -55,7 +55,9 @@ document.addEventListener("DOMContentLoaded", function () {
   // How old the snapshot may get before it is called stale: three refreshes it should have had.
   function due() { return (data.refresh_minutes || data.refresh_hours * 60) * 60000; }
   function stale() { return Date.now() - new Date(data.generated_at).getTime() > 3 * due(); }
-  function limited() { return budget.reset && budget.remaining === 0 && Date.now() < budget.reset; }
+  // What GitHub last said of the allowance holds until it starts afresh; after that nothing is known.
+  function low(n) { return budget.remaining !== null && Date.now() < budget.reset && budget.remaining <= n; }
+  function limited() { return low(0); }
 
   function ageBox() {
     var s = state(), old = Date.now() - new Date(data.generated_at).getTime();
@@ -119,18 +121,18 @@ document.addEventListener("DOMContentLoaded", function () {
   // the rest keep "changed since", which is true of them.
   function refine() {
     if (!live || live.error) return Promise.resolve();
-    var s = state();
+    var s = state(), snap = data;
     var want = data.prs.filter(function (p) { return live.changed[p.id] === "updated" && !details[p.id]; })
       .sort(function (a, b) { return matches(b, s) - matches(a, s); }).slice(0, DETAILS_EACH);
     return want.reduce(function (chain, pr) {
-      return chain.then(function () { return limited() || (budget.remaining !== null && budget.remaining <= KEEP_BACK) ? null : detail(pr); });
+      return chain.then(function () { return low(KEEP_BACK) || data !== snap ? null : detail(pr); });
     }, Promise.resolve());
   }
 
   // One unauthenticated search: what changed in the infrastructure repositories since the snapshot.
   // TauCeti and TauCetiRoadmap are left out: far more than one page of their pull requests changes.
   function liveCheck() {
-    var infra = data.repos.filter(function (r) { return data.mixed.indexOf(r) < 0; });
+    var infra = data.repos.filter(function (r) { return data.mixed.indexOf(r) < 0; }), snap = data;
     var q = ["is:pr", "updated:>" + data.generated_at].concat(infra.map(function (r) { return "repo:" + slug(r); })).join(" ");
     return github("search/issues?per_page=100&sort=updated&q=" + encodeURIComponent(q))
       .then(function (res) {
@@ -144,10 +146,10 @@ document.addEventListener("DOMContentLoaded", function () {
           if (known[id]) out.changed[id] = it.state === "open" ? "updated" : it.pull_request && it.pull_request.merged_at ? "merged" : "closed";
           // Open and not on the page: opened since the snapshot, or reopened (every pull request of
           // these repositories is listed, so there is no other way to be missing).
-          else if (it.state === "open") out.opened.push({ id: id, url: it.html_url, title: it.title, author: it.user.login, reopened: it.created_at <= data.generated_at });
+          else if (it.state === "open") out.opened.push({ id: id, url: it.html_url, title: it.title, author: (it.user || {}).login || "ghost", reopened: it.created_at <= data.generated_at });
         });
-        live = out;
-      }).catch(function (e) { live = { error: e.message || String(e) }; });
+        if (data === snap) live = out;   // an answer about a snapshot that has since been replaced says nothing of this one
+      }).catch(function (e) { if (data === snap) live = { error: e.message || String(e) }; });
   }
   function days(iso) { return (Date.now() - new Date(iso).getTime()) / 86400000; }
   function age(iso) {
@@ -203,7 +205,7 @@ document.addEventListener("DOMContentLoaded", function () {
       return n + " is failing on " + also[n] + " other open pull request" + (also[n] > 1 ? "s" : "") + " of this repository right now"; }).join("; ") + ". That is seldom each one’s fault; nothing here can tell.");
     var th = pr.threads || {};
     if (th.unanswered) pill("warning", th.unanswered + " thread" + (th.unanswered > 1 ? "s" : "") + " unanswered", "Review threads whose last word is a reviewer’s, on unchanged lines, with no push since." + threadsNote(th));
-    else if (th.open) pill("", th.open + " thread" + (th.open > 1 ? "s" : "") + " unresolved", "None waits for the author." + threadsNote(th));
+    else if (th.open) pill("", th.open + " thread" + (th.open > 1 ? "s" : "") + " unresolved", (th.unanswered === 0 ? "None waits for the author." : "") + threadsNote(th));
     if ((pr.behind || []).length) pill("warning", "behind its base", pr.behind.map(short).join(", ") + " has commits this one does not contain: it needs them merged in");
     if (pr.force_pushed && pr.force_pushed.after_review) pill("", "force-pushed", "By " + pr.force_pushed.by + " at " + pr.force_pushed.at.replace("T", " ").slice(0, 16) + " UTC, after a review: the commits that review saw may be gone");
     var now = live && live.changed && live.changed[pr.id], d = details[pr.id];
@@ -371,10 +373,12 @@ document.addEventListener("DOMContentLoaded", function () {
         return false;
       });
   }
-  var looked = Date.now();
+  var looked = Date.now(), round = null;
   function again() {
+    if (round) return round;   // one round at a time: two would ask GitHub the same questions twice
     looked = Date.now();
-    return fresher().then(ask);
+    round = fresher().then(ask).then(function () { round = null; }, function () { round = null; });
+    return round;
   }
 
   TC.local("infra-prs.json").then(function (d) {

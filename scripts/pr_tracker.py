@@ -283,16 +283,18 @@ def events(pr: dict, cfg: dict) -> tuple[list[dict], list[dict]]:
     self_review = re.compile(cfg["self_review"], re.I) if cfg.get("self_review") else None
     others, own, seen = [], [], set()
 
-    def add(who, at, kind, body, url):
+    def add(who, at, kind, body, url, commit=None):
         if who in bots or who.endswith("[bot]") or any(n in (body or "") for n in notices) or (who, at, url) in seen:
             return
         seen.add((who, at, url))  # a thread's opening comment is also its latest until someone replies
         e = {"by": who, "at": at, "kind": kind, "excerpt": re.sub(r"\s+", " ", body or "").strip()[:240], "url": url}
+        if commit:
+            e["commit"] = commit  # the commit a submitted review is about; a comment has none
         ai = who in mine and kind == "comment" and bool(self_review and self_review.search(body or ""))
         if who in mine and not ai:
             own.append(e)
         elif kind in ("comment", "review") and no_findings(body, cfg):
-            pr["_clean"].append({"by": who, "at": at, "url": url, **({"ai": True} if ai else {})})
+            pr["_clean"].append({"by": who, "at": at, "url": url, **({"ai": True} if ai else {}), **({"commit": commit} if commit else {})})
         else:
             if ai:
                 e["ai"] = True
@@ -302,7 +304,8 @@ def events(pr: dict, cfg: dict) -> tuple[list[dict], list[dict]]:
         add(login(c), c["createdAt"], "comment", c["body"], c["url"])
     for r in pr["reviews"]["nodes"]:
         if r["state"] != "PENDING" and r.get("submittedAt"):
-            add(login(r), r["submittedAt"], {"CHANGES_REQUESTED": "changes requested", "APPROVED": "approval"}.get(r["state"], "review"), r["body"], r["url"])
+            add(login(r), r["submittedAt"], {"CHANGES_REQUESTED": "changes requested", "APPROVED": "approval"}.get(r["state"], "review"), r["body"], r["url"],
+                (r.get("commit") or {}).get("oid"))
     for t in pr["reviewThreads"]["nodes"]:
         if not t["isResolved"] and not t["isOutdated"]:
             for c in ((t.get("opening") or {}).get("nodes") or []) + t["comments"]["nodes"]:
@@ -355,16 +358,21 @@ def whose_turn(pr: dict, cfg: dict, repo: str | None = None) -> dict:
     settled = {w: _later(r["submittedAt"], 60) for w, r in approvals.items() if r["state"] == "APPROVED"}
     # So is what they said before their own later review that found nothing: the reviewer (or the AI
     # review run from the author's account) has looked again and has no more to ask.
-    clean_at = {}
-    for c in pr.get("_clean", []):
-        if approvals.get(c["by"], {}).get("state") != "CHANGES_REQUESTED":
-            clean_at[c["by"]] = max(clean_at.get(c["by"], ""), c["at"])
+    cleans = [c for c in pr.get("_clean", []) if approvals.get(c["by"], {}).get("state") != "CHANGES_REQUESTED"]
+
+    def looked_again(e):
+        """Has the same reviewer since reported nothing to change about what `e` was about? Later in
+        time is not enough when both are submitted reviews: they name their commits, and a clean
+        review of another commit (an older one, finished late) says nothing about this one. Between a
+        review and a comment, or two comments, time is all there is."""
+        return any(c["by"] == e["by"] and c["at"] >= e["at"] and (not c.get("commit") or not e.get("commit") or c["commit"] == e["commit"])
+                   for c in cleans)
     # What still asks for something: an approval asks for nothing, and one reviewer's approval does
     # not settle what another asked.
     # A clean second look settles the reviewer's earlier comments and plain reviews, and never an
     # open review thread: that is a specific request, and it stays one until it is resolved.
     asked = [e for e in others if e["kind"] != "approval" and e["at"] > settled.get(e["by"], "")
-             and not (e["kind"] in ("comment", "review") and e["at"] <= clean_at.get(e["by"], ""))]
+             and not (e["kind"] in ("comment", "review") and looked_again(e))]
     last = asked[-1] if asked else None
     reviewed = {}
     for r in sorted(((pr.get("latestOpinionatedReviews") or {}).get("nodes") or []) + pr["reviews"]["nodes"], key=lambda r: r.get("submittedAt") or ""):
@@ -372,7 +380,8 @@ def whose_turn(pr: dict, cfg: dict, repo: str | None = None) -> dict:
             reviewed[login(r)] = r["commit"]["oid"]  # the commit each reviewer last reviewed
     # Reviews that found nothing, made since the last push: by someone else, or (`ai`) run from the
     # author's own account, which is not a second pair of eyes.
-    clean = [c for c in pr.get("_clean", []) if c["at"] >= pushed]
+    # ... and, for a submitted review, made of the current head and not of an earlier commit.
+    clean = [c for c in pr.get("_clean", []) if c["at"] >= pushed and c.get("commit", head) == head]
     base = {"approved_by": approved, "stale_approval": stale, "changes_requested_by": blocking, "reviewed": reviewed, "no_findings": clean}
 
     if last and last["at"] > max(pushed, replied):

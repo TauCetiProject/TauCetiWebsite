@@ -201,6 +201,21 @@ class WhoseTurn(unittest.TestCase):
             self.assertEqual((s["turn"]["who"], s["ready"], s["action"]["do"]), ("author", False, "answer"), summary)
         self.assertEqual(s["turn"]["reason"], "review thread by bob", "with a clean summary it is the thread that still asks")
 
+    def test_a_late_clean_review_of_an_older_commit_does_not_settle_a_finding_on_the_head(self):
+        # Two review runs finish out of order: Bob's finding is about the head, his clean result about the commit before.
+        finding = review("bob", "2026-12-03T01:00:00Z", "COMMENTED", HEAD, "[P2] The new retry branch loses the request. Please preserve it.")
+        late = review("bob", "2026-12-03T02:00:00Z", "COMMENTED", "a" * 40, "No actionable issues found.")
+        carol = review("carol", "2026-12-03T03:00:00Z", "APPROVED", HEAD)
+        s = tracker.summarize("TauCetiWorker", pr(reviewDecision="APPROVED", reviews={"nodes": [finding, late, carol]}), CFG)
+        s["action"] = tracker.action(s)
+        self.assertEqual((s["turn"]["who"], s["ready"], s["action"]["do"]), ("author", False, "answer"))
+        self.assertEqual(s["turn"]["no_findings"], [], "a clean review of an older commit is not shown as one of the head")
+        # the same two reviews about the same commit: the second look does settle the first
+        same = review("bob", "2026-12-03T02:00:00Z", "COMMENTED", HEAD, "No actionable issues found.")
+        s = tracker.summarize("TauCetiWorker", pr(reviewDecision="APPROVED", reviews={"nodes": [finding, same, carol]}), CFG)
+        s["action"] = tracker.action(s)
+        self.assertEqual((s["turn"]["who"], s["ready"], s["action"]["do"], [c["by"] for c in s["turn"]["no_findings"]]), ("review", True, "merge", ["bob"]))
+
     def test_a_changes_requested_review_is_never_read_as_clean(self):
         t = self.turn(reviewDecision="CHANGES_REQUESTED", reviews={"nodes": [review("bob", "2026-12-03T00:00:00Z", "CHANGES_REQUESTED", body="No blocking findings in the first half.")]})
         self.assertEqual((t["who"], t["reason"]), ("author", "changes requested by bob"))

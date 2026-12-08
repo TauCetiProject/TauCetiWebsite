@@ -26,7 +26,15 @@ const row = (number, title, over = {}) => ({
 fs.writeFileSync(path.join(data, 'infra-prs.json'), JSON.stringify({
   schema: 1, generated_at: SNAPSHOT, owner: 'TauCetiProject', repos: ['TauCeti', 'TauCetiWorker'], mixed: ['TauCeti'], refresh_hours: 3,
   failed: [], collected: {}, groups: [], resolved: [], resolved_days: 3,
-  prs: [row(1, 'Shown and untouched'), row(2, 'Shown and updated'), row(3, 'Shown and merged')],
+  prs: [row(1, 'Shown and untouched'), row(2, 'Shown and updated'), row(3, 'Shown and merged'),
+    row(7, 'Approved, not merged', {turn: {who: 'review', on: [], reason: 'approved, not merged', since: '2026-12-02T00:00:00Z', approved_by: ['carol'],
+      stale_approval: [], changes_requested_by: [], reviewed: {}}, action: {do: 'merge', why: 'approved, not merged', links: {}}}),
+    row(8, 'Waits on a maintainer, never reviewed', {ready: false, turn: {who: 'review', on: [], reason: "needs a maintainer's approval (scope)",
+      since: '2026-12-02T00:00:00Z', approved_by: [], stale_approval: [], changes_requested_by: [], reviewed: {}},
+      action: {do: 'maintainer_approval', why: "needs a maintainer's approval (scope)", links: {}}}),
+    row(9, 'Reviewed clean, not approved', {turn: {who: 'review', on: [], reason: 'reviewed without findings by bob, not approved',
+      since: '2026-12-02T00:00:00Z', approved_by: [], stale_approval: [], changes_requested_by: [], reviewed: {}},
+      action: {do: 'approve', why: 'reviewed without findings by bob, not approved', links: {}}})],
   hidden: [{id: 'TauCetiWorker#4', repo: 'TauCetiWorker', number: 4, title: 'Hidden and updated', url: 'u', author: 'alice', why: 'Not infrastructure'}],
 }));
 // What GitHub would answer to "updated since the snapshot" in the infrastructure repositories.
@@ -87,7 +95,20 @@ try {
 
   const pills = await page.$$eval('table.infra tbody tr', rows => rows.map(r => [r.querySelector('.pr-id').textContent,
     [...r.querySelectorAll('.status-pill')].map(p => p.textContent).filter(t => /since/.test(t))]));
-  assert.deepEqual(pills.sort(), [['Worker#1', []], ['Worker#2', ['changed since']], ['Worker#3', ['merged since']]]);
+  assert.deepEqual(pills.sort(), [['Worker#1', []], ['Worker#2', ['changed since']], ['Worker#3', ['merged since']], ['Worker#7', []], ['Worker#8', []], ['Worker#9', []]]);
+  const waits = await page.$$eval('table.infra tbody tr', rows => rows.map(r => [r.querySelector('.pr-id').textContent, r.querySelector('td.turn-review b')?.textContent]));
+  assert.deepEqual(waits.find(w => w[0] === 'Worker#9'), ['Worker#9', 'an approval']);
+  // "no review yet" leaves out a pull request someone has reviewed without findings.
+  await page.goto(url + '/infra.html#show=unreviewed');
+  await page.reload();
+  await page.waitForSelector('#infra .panel, #infra p');
+  assert.deepEqual((await page.$$eval('table.infra tbody tr .pr-id', ids => ids.map(i => i.textContent))).sort(), ['Worker#1', 'Worker#2', 'Worker#3']);
+  // "approved, not merged" shows what someone approved, and not a pull request that only waits on a maintainer.
+  await page.goto(url + '/infra.html#show=approved');
+  await page.reload();
+  await page.waitForSelector('#infra .panel, #infra p');
+  const approved = await page.$$eval('table.infra tbody tr .pr-id', ids => ids.map(i => i.textContent));
+  assert.deepEqual(approved, ['Worker#7']);
   assert.deepEqual(errors, []);
   console.log('infra-browser: ok');
 } finally {

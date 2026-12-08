@@ -106,8 +106,8 @@ document.addEventListener("DOMContentLoaded", function () {
       var awaited = t.on.indexOf(s.person) >= 0, wrote = pr.author === s.person;
       if (s.role === "waiting" ? !awaited : s.role === "author" ? !wrote : !(awaited || wrote)) return false;
     }
-    if (s.show === "unreviewed") return t.who === "review" && t.reason === "no review yet";
-    if (s.show === "approved") return t.who === "review" && pr.action.do !== "first_review";
+    if (s.show === "unreviewed") return t.who === "review" && pr.action.do === "first_review";
+    if (s.show === "approved") return t.who === "review" && t.approved_by.length > 0;
     if (s.show === "ready") return pr.ready;
     if (s.show === "conflict") return pr.conflict;
     if (s.show === "failing") return pr.ci.state === "failing" || pr.ci.state === "incomplete";
@@ -118,7 +118,8 @@ document.addEventListener("DOMContentLoaded", function () {
 
   function waitsOn(pr) {
     var t = pr.turn;
-    if (t.who === "review") return { merge: "a merge", wait_for_checks: "its checks", further_review: "a further review" }[pr.action.do] || "a first review";
+    if (t.who === "review") return { merge: "a merge", wait_for_checks: "its checks", further_review: "a further review",
+      maintainer_approval: "a maintainer’s approval", approve: "an approval" }[pr.action.do] || "a first review";
     return t.on.join(", ") || "a reviewer";
   }
 
@@ -135,6 +136,9 @@ document.addEventListener("DOMContentLoaded", function () {
     if (pr.turn.stale_approval.length) pill("warning", "approval stale", "Approved by " + pr.turn.stale_approval.join(", ") + " before the last push");
     else if (pr.turn.approved_by.length) pill("good", "approved", "By " + pr.turn.approved_by.join(", "));
     if (pr.turn.code_only) pill("warning", "pushed, no reply");
+    var clean = pr.turn.no_findings || [];
+    if (clean.length) pill("", clean.every(function (c) { return c.ai; }) ? "AI review: no findings" : "reviewed: no findings",
+      "Since the last push, by " + clean.map(function (c) { return c.by + (c.ai ? " (AI review from the author’s account)" : ""); }).join(", ") + ". Not an approval.");
     var now = live && live.changed && live.changed[pr.id];
     if (now) pill(now === "updated" ? "warning" : "critical", now === "updated" ? "changed since" : now + " since", "After this snapshot was taken; the row shows the earlier state");
     return out;
@@ -176,10 +180,12 @@ document.addEventListener("DOMContentLoaded", function () {
       function next(what) { return prs.filter(function (p) { return p.turn.who === "review" && p.action.do === what; }); }
       add("Approved and ready, waiting for a merge", next("merge"));
       add("Waiting for a first review", next("first_review"));
+      add("Reviewed without findings, not approved", next("approve"), "Someone other than the author reviewed the head and found nothing; nobody has approved it.");
+      add("Waiting for a maintainer’s approval", next("maintainer_approval"), "Nothing is failing; the repository merges a change to a human-owned path only on a maintainer’s approval.");
       add("Approved, more review required", next("further_review"), "Approved by someone; GitHub still requires another approval or a code owner’s.");
       add("Approved, waiting for checks", next("wait_for_checks"), "Approved on the current head; the checks are still running, or there are none.");
       add("Waiting on their author", prs.filter(function (p) { return p.turn.who === "author" && !p.draft; }));
-      add("Drafts", prs.filter(function (p) { return p.draft; }));
+      add("Drafts", prs.filter(function (p) { return p.draft && p.turn.who === "author"; }));
     } else if (by === "repo") {
       data.repos.forEach(function (r) { add(r, prs.filter(function (p) { return p.repo === r; })); });
     } else {
@@ -190,11 +196,10 @@ document.addEventListener("DOMContentLoaded", function () {
     return out;
   }
 
-  var shown = [];
   function render() {
     var s = state();
     var prs = data.prs.filter(function (p) { return matches(p, s); });
-    shown = sections(prs, s.group);
+    var shown = sections(prs, s.group);
     ageBox();
     var root = TC.$("#infra");
     if (!prs.length) { root.replaceChildren(TC.el("p", { class: "muted", text: "No open pull request matches." })); return; }
@@ -205,33 +210,6 @@ document.addEventListener("DOMContentLoaded", function () {
         table(sec.prs),
       ]);
     }));
-  }
-
-  // The current view as a Zulip message: Markdown, each pull request a full link.
-  function zulip() {
-    var s = state(), lines = [];
-    var when = data.generated_at.replace("T", " ").slice(0, 16) + " UTC";
-    var scope = s.person ? (s.role === "author" ? " by " + s.person : s.role === "waiting" ? " waiting on " + s.person : " involving " + s.person) : "";
-    lines.push("**Open infrastructure PRs" + scope + ", as of " + when + "** ([live page](" + location.href + "))", "");
-    if (data.failed.length) lines.push("**Incomplete:** " + data.failed.map(function (r) {
-      var at = data.collected && data.collected[r];
-      return r + " could not be read" + (at ? "; its entries are from " + at.replace("T", " ").slice(0, 16) + " UTC" : " and has no entries");
-    }).join(". ") + ".", "");
-    shown.forEach(function (sec) {
-      lines.push("**" + sec.title + "**");
-      sec.prs.forEach(function (pr) {
-        var tags = [];
-        if (pr.ready) tags.push("ready");
-        if (pr.draft) tags.push("draft");
-        if (pr.conflict) tags.push("conflict");
-        if (pr.ci.state === "failing") tags.push("failing: " + pr.ci.failing.join(", "));
-        if (pr.ci.state === "incomplete") tags.push("cancelled or stale: " + pr.ci.incomplete.join(", "));
-        lines.push("- [" + pr.id + "](" + pr.url + ")" + (tags.length ? " [" + tags.join("; ") + "]" : "") + " " + pr.title +
-          (pr.note ? ". " + pr.note : "") + " — waits on " + waitsOn(pr) + " (" + pr.turn.reason + ", " + age(pr.turn.since) + ")");
-      });
-      lines.push("");
-    });
-    return lines.join("\n").trim() + "\n";
   }
 
   function resolved() {
@@ -268,13 +246,6 @@ document.addEventListener("DOMContentLoaded", function () {
     setInterval(ageBox, 60000);
     FILTERS.forEach(function (k) { TC.$("#f-" + k).addEventListener("change", function () { writeHash(); render(); }); });
     window.addEventListener("hashchange", function () { readHash(); render(); });
-    TC.$("#copy-zulip").addEventListener("click", function () {
-      var b = this, text = zulip();
-      navigator.clipboard.writeText(text).then(function () {
-        b.textContent = "Copied (" + TC.fmt(text.length) + " characters" + (text.length > 10000 ? ", over Zulip’s 10,000" : "") + ")";
-        setTimeout(function () { b.textContent = "Copy for Zulip"; }, 4000);
-      });
-    });
-    window.TCInfra = { zulip: zulip, live: function () { return live; } };
+    window.TCInfra = { live: function () { return live; } };
   }).catch(function (e) { TC.fail("#infra", e); TC.fail("#resolved", e); });
 });

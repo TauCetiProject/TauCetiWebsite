@@ -12,7 +12,7 @@ All of these are static files, rebuilt about every three hours. `LOGIN` is a Git
 |---|---|
 | `https://taucetiproject.org/data/infra/LOGIN.md` | What waits on that person, and their own pull requests that wait on someone else, as a list. Start here. |
 | `https://taucetiproject.org/data/infra/LOGIN.json` | The same, structured: `waiting_on_you` and `yours_waiting_on_others`. |
-| `https://taucetiproject.org/data/infra/unreviewed.md` (`.json`) | Pull requests with no review yet that nothing blocks, oldest first; approved ones that still need another review; and approved ones not yet merged. |
+| `https://taucetiproject.org/data/infra/unreviewed.md` (`.json`) | Pull requests with no review yet that nothing blocks, oldest first; ones reviewed without findings and not approved; approved ones that still need another review; ones waiting for a maintainer's approval; and approved ones not yet merged. |
 | `https://taucetiproject.org/data/infra/index.json` | The logins that have a file. |
 | `https://taucetiproject.org/data/infra-prs.json` | Everything: every open pull request with its checks, reviews and `turn`, and what was merged or closed in the last days. |
 
@@ -33,14 +33,18 @@ Every entry has `id` (`TauCetiWorker#673`), `url`, `title`, `author`, `since` (w
 |---|---|---|
 | `first_review` | Nobody has reviewed it; it is not a draft, has no conflict and no failing check. | any reviewer |
 | `merge` | Approved, mergeable, checks green. | a maintainer |
+| `approve` | Someone other than the author reviewed the head and found nothing to change; nobody has approved it. Listed in `unreviewed.*` under `approve`. | someone who can approve |
 | `further_review` | Approved by someone, but GitHub still requires review: another approval, or a code owner's. Listed in `unreviewed.*` under `further_review`. | another reviewer |
+| `maintainer_approval` | Nothing is failing. The repository merges it only on a maintainer's approval (in TauCeti, a change to a human-owned path, shown by its `scope` check). Listed in `unreviewed.*` under `maintainer_approval`. | a maintainer |
 | `wait_for_checks` | Approved on the current head, but its checks are running or there are none. Nothing to review again. | nobody yet |
-| `re_review` | You asked for something (or an AI review posted from your account did) and the author has pushed or replied since. `action.links.compare` shows what changed between the commit you yourself last reviewed and the head, compared directly, so it is right after a rebase too; `action.links.event` is what you asked. | that reviewer |
+| `re_review` | You asked for something (or an AI review posted from your account did) and the author has pushed or replied since, or you reviewed an earlier commit without findings and the author has pushed since. `action.links.compare` shows what changed between the commit you yourself last reviewed and the head, compared directly, so it is right after a rebase too; `action.links.event` is what you asked. | that reviewer |
 | `re_approve` | You approved an earlier commit and the author pushed after. `action.links.compare` shows what changed. | that reviewer |
 | `answer` | Someone commented or reviewed after your last push and reply. `action.links.event` is where. | the author |
 | `fix_conflict`, `fix_checks`, `finish_draft` | The author's to do before anyone else can act. | the author |
 
-`action.why` is the reason in words. In a pull request's `turn`, `code_only: true` means the author answered a
+`action.why` is the reason in words. `turn.no_findings` lists the reviews since the last push that reported
+nothing to change (`ai: true`: run from the author's own account); they are not approvals, and a pull
+request with only those still needs a review from someone else. In a pull request's `turn`, `code_only: true` means the author answered a
 comment with a push and no written reply.
 
 ## Before you act

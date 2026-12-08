@@ -432,6 +432,23 @@ class Build(unittest.TestCase):
         out = self.run_build({"Mixed": []}, cache, self.CFG_MIXED)
         self.assertEqual([r["number"] for r in out["resolved"]], [5])
 
+    def test_a_hidden_pull_request_is_named_in_the_snapshot_and_kept_in_the_cache(self):
+        real, cache = tracker.graphql, {}
+        notes = {"groups": [], "prs": {"Plain#3": {"hidden": True, "why": "A roadmap"}}}
+        nodes = [self.node(3), self.node(4)]
+
+        def graphql(query, owner=None, name=None, after=None):
+            want_open = "states: OPEN" in query
+            return {"repository": {"pullRequests": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": nodes if want_open else []}}}
+        tracker.graphql = graphql
+        try:
+            out = tracker.build(self.CFG_ONE, notes, cache)
+        finally:
+            tracker.graphql = real
+        self.assertEqual(([p["id"] for p in out["prs"]], [(h["id"], h["why"]) for h in out["hidden"]]), (["Plain#4"], [("Plain#3", "A roadmap")]))
+        self.assertEqual(sorted(p["id"] for p in cache["prs"]), ["Plain#3", "Plain#4"], "a failed read next time still knows it is open")
+        json.dumps(out, allow_nan=False)
+
     def test_a_reopened_pull_request_leaves_the_closed_list(self):
         cache = {"resolved": [{"id": "Plain#3", "repo": "Plain", "number": 3, "at": self.SOON, "outcome": "closed", "title": "t", "url": "u", "author": "alice"}]}
         out = self.run_build({"Plain": [self.node(3)]}, cache, self.CFG_ONE)

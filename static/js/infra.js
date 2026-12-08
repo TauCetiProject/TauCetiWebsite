@@ -78,10 +78,13 @@ document.addEventListener("DOMContentLoaded", function () {
     return fetch("https://api.github.com/search/issues?per_page=100&sort=updated&q=" + encodeURIComponent(q), { headers: { Accept: "application/vnd.github+json" } })
       .then(function (r) { if (!r.ok) throw new Error(r.status === 403 || r.status === 429 ? "its limit for anonymous questions is used up; try again in a minute" : "HTTP " + r.status); return r.json(); })
       .then(function (res) {
-        var known = {}, out = { changed: {}, opened: [], more: res.total_count > res.items.length };
+        var known = {}, hidden = {}, out = { changed: {}, opened: [], more: res.total_count > res.items.length };
         data.prs.forEach(function (p) { known[p.id] = p; });
+        // A hidden pull request is open and deliberately not shown: an update to it is not news.
+        (data.hidden || []).forEach(function (h) { hidden[h.id] = true; });
         res.items.forEach(function (it) {
           var full = it.repository_url.split("/repos/")[1], id = (full.indexOf(data.owner + "/") === 0 ? full.slice(data.owner.length + 1) : full) + "#" + it.number;
+          if (hidden[id]) return;
           if (known[id]) out.changed[id] = it.state === "open" ? "updated" : it.pull_request && it.pull_request.merged_at ? "merged" : "closed";
           // Open and not on the page: opened since the snapshot, or reopened (every pull request of
           // these repositories is listed, so there is no other way to be missing).
@@ -185,7 +188,7 @@ document.addEventListener("DOMContentLoaded", function () {
     } else if (by === "repo") {
       data.repos.forEach(function (r) { add(r, prs.filter(function (p) { return p.repo === r; })); });
     } else {
-      data.groups.forEach(function (g, i) { add((i + 1) + ". " + g.title, prs.filter(function (p) { return p.group === g.id; }), g.note); });
+      data.groups.forEach(function (g, i) { add((i + 1) + ". " + g.title, prs.filter(function (p) { return p.group === g.id; }), g.scope); });
       var known = data.groups.map(function (g) { return g.id; });
       add("Not yet placed", prs.filter(function (p) { return known.indexOf(p.group) < 0; }), "No topic has been given to these in tracker/annotations.json.");
     }

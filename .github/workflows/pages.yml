@@ -112,8 +112,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python3 scripts/pr_tracker.py \
-            || echo "::warning::some repositories could not be read; their previous pull requests are kept"
+          # The topic groups are data on the branch tracker-data (the "Tracker annotations" workflow
+          # writes them). The copy read last time is kept in data/cache, so a failed read keeps it;
+          # the seed on main is used only when the branch is known not to exist.
+          if scripts/tracker_fetch_annotations.sh data/cache/annotations.json; then
+            python3 scripts/pr_tracker.py --annotations data/cache/annotations.json \
+              || echo "::warning::some repositories could not be read; their previous pull requests are kept"
+          else
+            echo "::warning::the annotations could not be read and there is no earlier copy; the page keeps its previous snapshot"
+          fi
 
       - name: Count theorems and definitions
         run: |

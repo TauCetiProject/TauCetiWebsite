@@ -76,7 +76,7 @@
       "roed314"
     ]
   ],
-  "self_review": "^\\W*(?:\\w+ ){0,3}(?:re-?reviewed|reviewed|review of|follow-up review|ai-assisted review|\\w+ review of)\\b",
+  "self_review": "^\\W*(?::[a-z_]+:\\s*)?(?:(?!(?:reply|since)\\b)[\\w-]+ ){0,3}(?:re-?reviewed|reviewed|(?:re-?)?review (?:of|at|using|\\())",
   "flaky_checks": [],
   "refresh_hours": 3,
   "approval_checks": {
@@ -90,8 +90,15 @@
       "reconcile",
       "rebuild",
       "enforce"
+    ],
+    "TauCetiRoadmap": [
+      "enable"
     ]
   },
-  "no_findings": "\\bno (?:[\\w-]+ ){0,3}(?:issues?|findings?|defects?|problems?)\\b|\\bno (?:further )?(?:requested changes|changes requested)\\b|\\bverdict:\\s*\\**approve",
-  "findings": "\\[P[0-3]\\]|^#{1,4}\\s.*\\bP[0-3]\\b|\\bfound (?:one|two|three|four|five|six|seven|eight|nine|ten|\\d+|an?|some|several)\\b|\\b(?:one|two|three|four|five|six|seven|eight|nine|ten|\\d+) (?:[\\w-]+ ){0,2}changes? requested\\b|\\bchanges needed\\b|\\bI recommend changes\\b|\\bstill (?:unresolved|open|outstanding|present|missing|fails?|failing)\\b|\\bunresolved\\b|\\boutstanding\\b|\\bplease (?:fix|address|change|add|remove|rebase)\\b|\\brequested inline\\b|\\bnot (?:yet )?(?:addressed|fixed|resolved)\\b|\\bbefore (?:merging|merge|relying)\\b"
+  "no_findings": "\\bno (?:[\\w/-]+ ){0,3}(?:issues?|findings?|defects?|problems?)\\b|\\bno (?:further )?(?:requested changes|changes requested)\\b|\\bverdict:\\s*\\**approve|(?<!of )\\b(?:all|both|the|each|every) (?:[\\w/-]+ ){0,4}(?:findings?|issues?|regressions?|blockers?|problems?) (?:[\\w/-]+ ){0,4}(?:is|are|was|were|has been|have been) (?:now )?(?:resolved|addressed|fixed)\\b",
+  "findings": "\\[P[0-3]\\]|^#{1,4}\\s.*\\bP[0-3]\\b|\\bfound (?:one|two|three|four|five|six|seven|eight|nine|ten|\\d+|an?|some|several)\\b|\\b(?:one|two|three|four|five|six|seven|eight|nine|ten|\\d+) (?:[\\w-]+ ){0,2}changes? requested\\b|\\bchanges needed\\b|\\bI recommend changes\\b|\\brequest_changes\\b|\\bstill (?:unresolved|outstanding|unaddressed)\\b|\\b(?:findings?|issues?|problems?|requests?|comments?) (?:[\\w-]+ ){0,3}(?:is|are|remains?) (?:still )?(?:unresolved|outstanding|open|unaddressed)\\b|\\b(?:findings?|issues?|problems?|requests?) (?:[\\w-]+ ){0,4}(?:still )?stands?\\b|\\bplease (?:fix|address|change|add|remove|rebase)\\b|\\brequested inline\\b|\\bnot (?:yet )?(?:addressed|fixed|resolved)\\b",
+  "review_markers": [
+    "<!--tauceti-rubric:",
+    "<!--tauceti-reply:"
+  ]
 }

@@ -37,10 +37,12 @@ FIELDS = """
   number title url state isDraft createdAt updatedAt closedAt mergedAt mergeable reviewDecision body headRefOid
   author { login }
   labels(first: 20) { nodes { name } }
-  commits(last: 1) { nodes { commit { committedDate statusCheckRollup { contexts(first: 60) { nodes {
+  commits(last: 1) { nodes { commit { committedDate checkSuites(first: 20) { nodes { createdAt } }
+    statusCheckRollup { contexts(first: 60) { nodes {
     __typename ... on CheckRun { name conclusion status startedAt } ... on StatusContext { context state createdAt description } } } } } } }
+  history: commits(last: 100) { nodes { commit { oid } } }
   comments(last: 25) { nodes { author { login } createdAt body url } }
-  reviews(last: 30) { nodes { author { login } state submittedAt body url commit { oid } } }
+  reviews(last: 30) { nodes { author { login } state submittedAt body url commit { oid } comments(first: 3) { nodes { body } } } }
   latestOpinionatedReviews(first: 50) { nodes { author { login } state submittedAt commit { oid } } }
   reviewThreads(first: 60) { nodes { isResolved isOutdated
     opening: comments(first: 1) { nodes { author { login } createdAt body url } }
@@ -243,13 +245,20 @@ def checks(pr: dict, cfg: dict, repo: str | None = None) -> dict:
 
 
 def pushed_at(pr: dict) -> str:
-    """When the head arrived, as near as GitHub tells: the head commit's date, or the start of its
-    first check if that is later (a commit can be made long before it is pushed)."""
+    """When the head arrived, as near as GitHub tells: the head commit's date, or when its checks were
+    created if that is later (a commit can be made long before it is pushed). A check suite is created
+    at the push; a check run starts only when a runner takes it, which a queue can delay by an hour, so
+    runs count only when no suite is read. Nobody reviews a commit before it is pushed, so a review of
+    the head bounds the answer from above."""
     commit = (pr["commits"]["nodes"] or [{}])[0].get("commit") or {}
     nodes = ((commit.get("statusCheckRollup") or {}).get("contexts") or {}).get("nodes") or []
-    starts = [c.get("startedAt") or c.get("createdAt") for c in nodes]
+    suites = [s.get("createdAt") for s in ((commit.get("checkSuites") or {}).get("nodes") or [])]
+    statuses = [c.get("createdAt") for c in nodes if c["__typename"] == "StatusContext"]
+    starts = suites + statuses if any(suites) else [c.get("startedAt") or c.get("createdAt") for c in nodes]
     first = min((s for s in starts if s), default=None)
-    return max(filter(None, [commit.get("committedDate"), first]), default=pr["createdAt"])
+    pushed = max(filter(None, [commit.get("committedDate"), first]), default=pr["createdAt"])
+    seen = [r["submittedAt"] for r in pr["reviews"]["nodes"] if r.get("submittedAt") and (r.get("commit") or {}).get("oid") == pr["headRefOid"]]
+    return min([pushed] + seen)
 
 
 def no_findings(body: str, cfg: dict) -> bool:
@@ -276,11 +285,16 @@ def events(pr: dict, cfg: dict) -> tuple[list[dict], list[dict]]:
 
     A comment or a plain review that reports no findings asks for nothing: it is in neither list,
     and is kept in `pr["_clean"]` for the page to show. From the author's own account it is not
-    someone else's review either, and the pull request still waits for one."""
+    someone else's review either, and the pull request still waits for one.
+
+    Besides the wording `self_review` recognises, a review engine marks what it posts
+    (`review_markers`): from the author's account such a comment or thread is the engine's, not the
+    author's reply. A review submitted with no summary is judged by its inline comments."""
     pr["_clean"] = []
     mine = people(login(pr), cfg)
     bots, notices = set(cfg.get("bots", [])), cfg.get("notices", [])
     self_review = re.compile(cfg["self_review"], re.I) if cfg.get("self_review") else None
+    markers = cfg.get("review_markers", [])
     others, own, seen = [], [], set()
 
     def add(who, at, kind, body, url, commit=None):
@@ -290,7 +304,8 @@ def events(pr: dict, cfg: dict) -> tuple[list[dict], list[dict]]:
         e = {"by": who, "at": at, "kind": kind, "excerpt": re.sub(r"\s+", " ", body or "").strip()[:240], "url": url}
         if commit:
             e["commit"] = commit  # the commit a submitted review is about; a comment has none
-        ai = who in mine and kind == "comment" and bool(self_review and self_review.search(body or ""))
+        ai = who in mine and (any(m in (body or "") for m in markers)
+                              or kind == "comment" and bool(self_review and self_review.search(body or "")))
         if who in mine and not ai:
             own.append(e)
         elif kind in ("comment", "review") and no_findings(body, cfg):
@@ -304,7 +319,8 @@ def events(pr: dict, cfg: dict) -> tuple[list[dict], list[dict]]:
         add(login(c), c["createdAt"], "comment", c["body"], c["url"])
     for r in pr["reviews"]["nodes"]:
         if r["state"] != "PENDING" and r.get("submittedAt"):
-            add(login(r), r["submittedAt"], {"CHANGES_REQUESTED": "changes requested", "APPROVED": "approval"}.get(r["state"], "review"), r["body"], r["url"],
+            text = r["body"] or "\n\n".join(c["body"] or "" for c in ((r.get("comments") or {}).get("nodes") or []))
+            add(login(r), r["submittedAt"], {"CHANGES_REQUESTED": "changes requested", "APPROVED": "approval"}.get(r["state"], "review"), text, r["url"],
                 (r.get("commit") or {}).get("oid"))
     for t in pr["reviewThreads"]["nodes"]:
         if not t["isResolved"] and not t["isOutdated"]:
@@ -332,7 +348,8 @@ def whose_turn(pr: dict, cfg: dict, repo: str | None = None) -> dict:
               A check that was cancelled or went stale is the author's too: it has to be run again.
     reviewer  the author pushed or replied after a reviewer asked for something: the named reviewers
               are due another look. `code_only` marks a push with no written reply, which the
-              reviewer may not have noticed. An approval given before the last push is `stale`.
+              reviewer may not have noticed. An approval given before the last push is `stale`, and
+              a review that found nothing in an earlier commit asks its reviewer to look again too.
     review    nothing above: it waits for a first review, for a further one where GitHub still requires
               review after an approval, for a maintainer's approval where the repository asks for
               one (an `approval_checks` check that has not passed), or for someone to merge it.
@@ -358,23 +375,44 @@ def whose_turn(pr: dict, cfg: dict, repo: str | None = None) -> dict:
     settled = {w: _later(r["submittedAt"], 60) for w, r in approvals.items() if r["state"] == "APPROVED"}
     # So is what they said before their own later review that found nothing: the reviewer (or the AI
     # review run from the author's account) has looked again and has no more to ask.
-    def of_the_head(c):
-        """Is this clean review about the pull request as it now stands? A submitted review names
-        its commit, and only one of the head counts: a clean result for an earlier commit, however
-        late it arrives, says nothing about this one. A comment names none, and counts if it was made
-        after the head arrived."""
-        return c["commit"] == head if c.get("commit") else c["at"] >= pushed
-    current = [c for c in pr.get("_clean", []) if of_the_head(c)]
+    # Where each commit of the pull request stands in its history, oldest first.
+    position = {n["commit"]["oid"]: i for i, n in enumerate(((pr.get("history") or {}).get("nodes") or []))}
+
+    def about(x):
+        """The commit a review or comment is about: a submitted review names it; a comment made after
+        the head arrived is about the head; of an earlier comment it is not known."""
+        return x.get("commit") or (head if x["at"] >= pushed else None)
+
+    def not_older(c, e):
+        """Is clean review `c` about the commit `e` was about, or a later one? A clean result for an
+        earlier commit, however late it arrives, says nothing about a later one. The head is the
+        latest; otherwise their places in the history decide, and a commit rewritten out of it is the
+        earlier. When either is not known, time is all there is."""
+        ce, ee = about(c), about(e)
+        if ce is None or ee is None or ce in (ee, head):
+            return True
+        if ee == head:
+            return False
+        a, b = position.get(ce), position.get(ee)
+        return a > b if a is not None and b is not None else b is None
+    current = [c for c in pr.get("_clean", []) if about(c) == head]
+    # An AI review run from the author's own account is the author's tool: someone else's approval of
+    # the head, given after it, has looked at what it raised.
+    authors = people(login(pr), cfg)
+    head_approved = max((r["submittedAt"] for w, r in approvals.items()
+                         if r["state"] == "APPROVED" and w not in authors and (r.get("commit") or {}).get("oid") == head), default="")
 
     def looked_again(e):
-        """Has the same reviewer, after saying `e`, looked at the head and reported nothing to
-        change? That settles what they asked before, about this commit or an earlier one."""
-        return approvals.get(e["by"], {}).get("state") != "CHANGES_REQUESTED" and any(c["by"] == e["by"] and c["at"] >= e["at"] for c in current)
+        """Has the same reviewer, after saying `e`, reported nothing to change about that commit or a
+        later one? Settled once, it stays settled when the author pushes again."""
+        return approvals.get(e["by"], {}).get("state") != "CHANGES_REQUESTED" and any(
+            c["by"] == e["by"] and c["at"] >= e["at"] and not_older(c, e) for c in pr.get("_clean", []))
     # What still asks for something: an approval asks for nothing, and one reviewer's approval does
     # not settle what another asked.
     # A clean second look settles the reviewer's earlier comments and plain reviews, and never an
     # open review thread: that is a specific request, and it stays one until it is resolved.
     asked = [e for e in others if e["kind"] != "approval" and e["at"] > settled.get(e["by"], "")
+             and not (e.get("ai") and e["at"] < head_approved)
              and not (e["kind"] in ("comment", "review") and looked_again(e))]
     last = asked[-1] if asked else None
     reviewed = {}
@@ -384,6 +422,11 @@ def whose_turn(pr: dict, cfg: dict, repo: str | None = None) -> dict:
     # Reviews that found nothing, made since the last push: by someone else, or (`ai`) run from the
     # author's own account, which is not a second pair of eyes.
     clean = current
+    # Someone else who found nothing in an earlier commit, has no verdict and has not looked at this
+    # one: like a stale approval, it is theirs to look again.
+    looked = {c["by"] for c in current}
+    earlier = sorted({c["by"] for c in pr.get("_clean", []) if not c.get("ai") and c["by"] not in looked
+                      and approvals.get(c["by"], {}).get("state") not in ("APPROVED", "CHANGES_REQUESTED")})
     base = {"approved_by": approved, "stale_approval": stale, "changes_requested_by": blocking, "reviewed": reviewed, "no_findings": clean}
 
     if last and last["at"] > max(pushed, replied):
@@ -416,6 +459,8 @@ def whose_turn(pr: dict, cfg: dict, repo: str | None = None) -> dict:
         if asked:
             out["event"] = asked[-1]
         return out
+    if earlier:
+        return {**base, "who": "reviewer", "on": earlier, "reason": "reviewed an earlier commit without findings", "since": pushed}
     if ci["approval"]:
         # Nothing is asked of the author or of a reviewer; the repository wants a maintainer's word.
         return {**base, "who": "review", "on": [], "reason": "needs a maintainer's approval (" + ", ".join(ci["approval"]) + ")", "since": pushed}
@@ -428,8 +473,8 @@ def whose_turn(pr: dict, cfg: dict, repo: str | None = None) -> dict:
 
 
 REF = re.compile(r"(?:TauCetiProject/)?(TauCeti[A-Za-z]*)#(\d+)|github\.com/TauCetiProject/(TauCeti[A-Za-z]*)/pull/(\d+)|(?<![\w/])#(\d+)")
-STACK = re.compile(r"(?:stacked on|depends on|builds on|waits (?:on|for)|needs)\b([^\n]{0,400})", re.I)
-SENTENCE_END = re.compile(r"\.(?:\s|$)")   # a full stop, not the dots inside a URL
+STACK = re.compile(r"(?:stacked on|depends on|builds on)\b([^\n]{0,400})", re.I)
+SENTENCE_END = re.compile(r"\.[*_]*(?:\s|$)")   # a full stop, also one inside emphasis, not the dots inside a URL
 PR_LINK = re.compile(r"\[[^\]]*\]\((https://github\.com/[\w.-]+/[\w.-]+/pull/\d+)[^)]*\)")
 
 
@@ -487,8 +532,9 @@ def action(pr: dict, who: str | None = None) -> dict:
       merge            approved, mergeable, checks green
       wait_for_checks  approved, but its checks are running or absent: there is nothing to review again
       further_review   approved by someone, but GitHub still requires review (another approval, a code owner's)
+      approve          someone else reviewed the head and found nothing, and nobody has approved it
       maintainer_approval  nothing is wrong with it; the repository merges it only on a maintainer's approval
-      re_review        the author answered a reviewer's request; `compare` is what changed since
+      re_review        the author answered a reviewer's request, or pushed after their review found nothing; `compare` is what changed since
       re_approve       a reviewer approved an earlier commit; `compare` is what changed since
       answer           someone asked the author something; `event` is where
       fix_conflict   fix_checks   finish_draft   the author's, before anyone else can act
@@ -515,6 +561,8 @@ def action(pr: dict, who: str | None = None) -> dict:
         do = "maintainer_approval"
     elif t["reason"] == "approved, more review required":
         do = "further_review"
+    elif t["reason"].startswith("reviewed without findings"):
+        do = "approve"
     elif t["reason"] == "approved, not merged":
         do = "merge" if pr["ready"] else "wait_for_checks"
     else:
@@ -592,10 +640,12 @@ def write_queues(out: Path, result: dict, site: str) -> None:
     merge = sorted((item(p) for p in result["prs"] if p["action"]["do"] == "merge"), key=lambda i: i["since"])
     further = sorted((item(p) for p in result["prs"] if p["action"]["do"] == "further_review"), key=lambda i: i["since"])
     maintainer = sorted((item(p) for p in result["prs"] if p["action"]["do"] == "maintainer_approval"), key=lambda i: i["since"])
-    (d / "unreviewed.json").write_text(json.dumps({**head, "first_review": first, "further_review": further,
+    approve = sorted((item(p) for p in result["prs"] if p["action"]["do"] == "approve"), key=lambda i: i["since"])
+    (d / "unreviewed.json").write_text(json.dumps({**head, "first_review": first, "approve": approve, "further_review": further,
                                                    "maintainer_approval": maintainer, "merge": merge}, separators=(",", ":")))
     (d / "unreviewed.md").write_text(markdown("Tau Ceti infrastructure pull requests that need a review", [
-        ("No review yet, oldest first", first), ("Approved by someone, more review required", further),
+        ("No review yet, oldest first", first), ("Reviewed without findings, not approved", approve),
+        ("Approved by someone, more review required", further),
         ("Waiting for a maintainer's approval", maintainer),
         ("Approved and ready, not merged", merge)], result, site))
     # A login with no file has nothing waiting only if the snapshot is complete: index.json says which.

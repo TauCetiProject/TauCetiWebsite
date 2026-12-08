@@ -11,14 +11,16 @@
 #   SNAPSHOTS a folder for the Tau Ceti progress and open-PR snapshots the build reads. When it is empty, they are
 #             fetched as scripts/build_atlas.sh fetches them (tauceti_progress.py --fetch, tauceti_prs.py --fetch,
 #             with CHECKOUT's scripts; this needs an authenticated gh) and kept there; when it holds them, they are used
-#             as they are. Give the same folder to both builds, so that they read the same snapshots.
+#             as they are, except the cache of roadmaps' READMEs (data/tauceti-new-roadmaps.json), which CHECKOUT's
+#             scripts fill again from the kept board: which READMEs a build reads is part of its code. Give the same
+#             folder to both builds, so that they read the same snapshots.
 #   OUT       the site to write: OUT/atlas/ (the pages, as scripts/build_atlas.sh writes them) and OUT/static/ (the
 #             site bar the pages link to), to be served at /
 # ATLAS_PAGES=atlas builds only the all-roadmaps page, not the Tau Ceti page (build.py --tauceti), for a site whose
 # comparison does not open that page (--quick).
 #
 # This is scripts/build_atlas.sh, except that it does not fetch the data repository's tip and fetches the snapshots
-# only once for the two builds, so that both read exactly the same data. The build itself writes no date or time into
+# only once for the two builds, so that both read exactly the same data (each its own READMEs, of the same commit). The build itself writes no date or time into
 # the pages; scripts/atlas_nav.py stamps the site bar's links with the time (?v=...), which is set to a fixed value
 # here, so that two builds of the same code give the same pages.
 set -euo pipefail
@@ -58,6 +60,12 @@ done
     done
   else
     cp -R "$SNAPSHOTS/." .
+    # The READMEs' cache came from the first build's scripts, which keep the READMEs their own build reads. This
+    # checkout's may read others (those of roadmaps rewritten since the snapshot, say): they are read again with
+    # its scripts, from the kept copy of the board (--source) and so at the commit of the roadmaps that copy
+    # records (roadmap_head). The board and the open-PR snapshots stay the first build's. The same scripts give
+    # the same cache again.
+    python3 scripts/tauceti_progress.py --fetch --source data/tauceti-progress.json > /dev/null
   fi
   python3 scripts/build.py > /dev/null
   [ "${ATLAS_PAGES:-}" = atlas ] || python3 scripts/build.py --tauceti > /dev/null

@@ -157,7 +157,7 @@ It checks navigation, status persistence/import, mathematics rendering, companio
 
 The website's `.github/workflows/atlas-equivalence.yml` runs it on a pull request that changes `atlas/` (merge base against head, `--quick`, stopping at the first sequence that differs) and nightly (main a day earlier against main, every sequence), then runs the suites above on the head's build. It is advisory. A pull request whose change, and whose merge base's, is only in the page's own scripts and styles builds nothing: the nightly run keeps main's site in the workflow cache, and `tests/rebundle_equivalence_site.py` puts the merge base's and the head's scripts and styles into copies of it. Otherwise the base is built (`tests/build_equivalence_site.sh`), and the head re-bundled from it or built too; the step's first line says which happened and why. A pull request meant to change what the Atlas shows puts `[atlas-visible-change]` on a line of its own in its description (not in an HTML comment) and re-runs the check: the comparison then does not stop at the first sequence that differs, and differences are reported (artifact `atlas-equivalence-report`) without failing it.
 
-To run it locally, from the website's root, with an authenticated `gh` (the base's build fetches the Tau Ceti snapshots, which the head's reuses):
+To run it locally, from the website's root, with an authenticated `gh` (the base's build fetches the Tau Ceti snapshots, which the head's reuses; the head's build reads again, from the kept copy of the board, the roadmaps' READMEs its own scripts ask for):
 
 ```sh
 git worktree add ../base origin/main                       # the reference

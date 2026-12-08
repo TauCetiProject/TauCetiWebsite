@@ -139,7 +139,8 @@ jobs:
       # - Otherwise the head is built in full too; the base's site then serves only the comparison, which on a pull
       #   request (--quick) does not open the Tau Ceti page, so the base's Tau Ceti page is not built.
       # The data checkout is made as scripts/build_atlas.sh makes it, and one serves both builds. The base's build
-      # fetches the Tau Ceti snapshots into snapshots/; the head's reuses them. The last build is left in the data
+      # fetches the Tau Ceti snapshots into snapshots/; the head's reuses them, and reads again, with its own scripts
+      # and from the same copy of the board, the roadmaps' READMEs its build needs. The last build is left in the data
       # checkout (ATLAS_KEEP_BUILD), for the suites below. A re-bundle can still refuse once it reads the pages (a
       # changed file's text found other than once): exit status 4, and the next way is taken. Any other failure fails
       # the step.

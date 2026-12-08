@@ -84,7 +84,7 @@ class WhoseTurn(unittest.TestCase):
     def test_a_check_listed_as_flaky_does_not_fail_the_pull_request(self):
         cfg = dict(CFG, flaky_checks=["lint"])
         p = pr(commits=checks(("lint", "FAILURE")))
-        self.assertEqual(tracker.checks(p, cfg), {"state": "green", "failing": [], "incomplete": [], "flaky": ["lint"]})
+        self.assertEqual(tracker.checks(p, cfg), {"state": "green", "failing": [], "incomplete": [], "flaky": ["lint"], "approval": []})
         self.assertEqual(tracker.whose_turn(p, cfg)["who"], "review")
 
     def test_bots_and_automated_notices_are_not_reviewers(self):
@@ -147,6 +147,26 @@ class WhoseTurn(unittest.TestCase):
         s["action"] = tracker.action(s)
         self.assertEqual((s["ready"], s["turn"]["who"]), (False, "reviewer"))
         self.assertNotEqual(s["action"]["do"], "merge")
+
+    def test_an_approval_check_is_not_a_failing_test(self):
+        cfg = dict(CFG, approval_checks={"TauCeti": ["scope"]}, ignored_checks={"TauCeti": ["cleanup", "reconcile"]})
+        p = pr(commits=checks(("build", "SUCCESS"), ("scope", "FAILURE"), ("cleanup", "CANCELLED"), ("reconcile", "CANCELLED")))
+        s = tracker.summarize("TauCeti", p, cfg)
+        s["action"] = tracker.action(s)
+        self.assertEqual(s["ci"], {"state": "green", "failing": [], "incomplete": [], "flaky": [], "approval": ["scope"]})
+        self.assertEqual((s["turn"]["who"], s["turn"]["on"], s["turn"]["reason"], s["ready"], s["action"]["do"]),
+                         ("review", [], "needs a maintainer's approval (scope)", False, "maintainer_approval"))
+        # once a maintainer has approved, scope passes and it is an ordinary pull request again
+        s = tracker.summarize("TauCeti", pr(commits=checks(("build", "SUCCESS"), ("scope", "SUCCESS"))), cfg)
+        self.assertEqual((s["ci"]["approval"], s["ready"], tracker.action(s)["do"]), ([], True, "first_review"))
+        # a real failure still comes first, and so does a question to the author
+        s = tracker.summarize("TauCeti", pr(commits=checks(("build", "FAILURE"), ("scope", "FAILURE"))), cfg)
+        self.assertEqual(s["turn"]["reason"], "failing check: build")
+        s = tracker.summarize("TauCeti", pr(commits=checks(("scope", "FAILURE")), comments={"nodes": [comment("bob", "2026-12-03T00:00:00Z")]}), cfg)
+        self.assertEqual(s["turn"]["reason"], "comment by bob")
+        # the same names mean nothing special in another repository
+        s = tracker.summarize("TauCetiWorker", p, cfg)
+        self.assertEqual((s["ci"]["state"], s["ci"]["failing"]), ("failing", ["scope"]))
 
     def test_only_success_skipped_and_neutral_pass(self):
         for verdict in ("CANCELLED", "STALE"):

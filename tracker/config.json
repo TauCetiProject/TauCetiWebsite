@@ -78,5 +78,18 @@
   ],
   "self_review": "^\\W*(?:\\w+ ){0,3}(?:re-?reviewed|reviewed|review of|follow-up review|ai-assisted review|\\w+ review of)\\b",
   "flaky_checks": [],
-  "refresh_hours": 3
+  "refresh_hours": 3,
+  "approval_checks": {
+    "TauCeti": [
+      "scope"
+    ]
+  },
+  "ignored_checks": {
+    "TauCeti": [
+      "cleanup",
+      "reconcile",
+      "rebuild",
+      "enforce"
+    ]
+  }
 }

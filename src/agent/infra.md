@@ -34,6 +34,7 @@ Every entry has `id` (`TauCetiWorker#673`), `url`, `title`, `author`, `since` (w
 | `first_review` | Nobody has reviewed it; it is not a draft, has no conflict and no failing check. | any reviewer |
 | `merge` | Approved, mergeable, checks green. | a maintainer |
 | `further_review` | Approved by someone, but GitHub still requires review: another approval, or a code owner's. Listed in `unreviewed.*` under `further_review`. | another reviewer |
+| `maintainer_approval` | Nothing is failing. The repository merges it only on a maintainer's approval (in TauCeti, a change to a human-owned path, shown by its `scope` check). Listed in `unreviewed.*` under `maintainer_approval`. | a maintainer |
 | `wait_for_checks` | Approved on the current head, but its checks are running or there are none. Nothing to review again. | nobody yet |
 | `re_review` | You asked for something (or an AI review posted from your account did) and the author has pushed or replied since. `action.links.compare` shows what changed between the commit you yourself last reviewed and the head, compared directly, so it is right after a rebase too; `action.links.event` is what you asked. | that reviewer |
 | `re_approve` | You approved an earlier commit and the author pushed after. `action.links.compare` shows what changed. | that reviewer |

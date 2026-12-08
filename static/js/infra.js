@@ -115,7 +115,8 @@ document.addEventListener("DOMContentLoaded", function () {
 
   function waitsOn(pr) {
     var t = pr.turn;
-    if (t.who === "review") return { merge: "a merge", wait_for_checks: "its checks", further_review: "a further review" }[pr.action.do] || "a first review";
+    if (t.who === "review") return { merge: "a merge", wait_for_checks: "its checks", further_review: "a further review",
+      maintainer_approval: "a maintainer’s approval" }[pr.action.do] || "a first review";
     return t.on.join(", ") || "a reviewer";
   }
 
@@ -173,6 +174,7 @@ document.addEventListener("DOMContentLoaded", function () {
       function next(what) { return prs.filter(function (p) { return p.turn.who === "review" && p.action.do === what; }); }
       add("Approved and ready, waiting for a merge", next("merge"));
       add("Waiting for a first review", next("first_review"));
+      add("Waiting for a maintainer’s approval", next("maintainer_approval"), "Nothing is failing; the repository merges a change to a human-owned path only on a maintainer’s approval.");
       add("Approved, more review required", next("further_review"), "Approved by someone; GitHub still requires another approval or a code owner’s.");
       add("Approved, waiting for checks", next("wait_for_checks"), "Approved on the current head; the checks are still running, or there are none.");
       add("Waiting on their author", prs.filter(function (p) { return p.turn.who === "author" && !p.draft; }));

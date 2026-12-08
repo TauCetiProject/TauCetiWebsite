@@ -137,7 +137,9 @@ HITS = """(step) => { const box = TauExplorer.graph.container.getBoundingClientR
 #     width and height: a path with no d draws nothing) whose box, widened by 24 px and its stroke width, meets box.
 #     For each: its tag, the object it belongs to (data-node-id, data-label-for, else ''), its box on screen relative to
 #     box (getBoundingClientRect, which leaves out the stroke; tenths of a pixel), computed fill, fill-opacity, stroke,
-#     stroke-opacity, stroke-width, stroke-dasharray, stroke-linecap, stroke-linejoin, the effective opacity, what it
+#     stroke-opacity, stroke-width, vector-effect and the stroke's width as drawn on screen (the CSS width where the
+#     stroke does not scale, else times the element's scale on screen, getScreenCTM), stroke-dasharray, stroke-linecap,
+#     stroke-linejoin, the effective opacity, what it
 #     and its ancestors are clipped, masked, filtered and blended by (clip-path, mask, filter, mix-blend-mode, markers,
 #     when not the default), for text its text, font size, family, weight, style and variant, letter and word spacing,
 #     text transform and decoration, paint order, and for an image or a use what it refers to (href);
@@ -146,24 +148,33 @@ HITS = """(step) => { const box = TauExplorer.graph.container.getBoundingClientR
 #   - html: HTML elements (none in the chart on today's pages) with own text, a border or an outline, and their
 #     ::before and ::after content: box, colour, border, outline, font size and weight, text;
 #   - defs: what defs, clipPath, mask, marker, pattern, symbol, gradients and filters hold, which draws only through
-#     what refers to them: each element's tag, id and its drawing attributes (an allow-list: geometry, offsets, stop
-#     colours, units, transforms, references), so that inert attributes are left out;
+#     what refers to them: each element's tag, id, its geometry attributes (an allow-list: geometry, offsets, units,
+#     transforms, references; inert attributes are left out) and its computed paint (stop colour and opacity, fill,
+#     stroke, their opacities, stroke width, opacity, display, visibility, vector-effect, transform), so that a
+#     stylesheet's stop colour counts as the attribute's would;
 #   - canvases: a canvas's size and the digest of its pixels (toDataURL, which makes no context) when it is shown;
 #   - focus: the focused element's outline (style, width, colour, offset) when it is in root and has one.
+# Colours are computed values, so currentColor and CSS variables count as what they resolve to; ancestors' transforms
+# count through each mark's box and its stroke's scale, ancestors' opacity through the effective opacity.
 # Not covered: a shape's course inside an unchanged box (a path's d), changes below a tenth of a pixel, the cursor,
-# CSS on the page outside root (the panels, the site bar), and CSS animations (the steps wait for none to run).
+# the page outside root but for the backgrounds behind it (DRAWN: its panels, the site bar), and CSS animations (the
+# steps wait for none to run).
 DRAWN_OF = """(root, box) => { const r1 = v => Math.round(v * 10) / 10;
   const none = v => !v || v === 'none' || v === 'transparent' || /rgba\\(.*,\\s*0\\)$/.test(v);
   const shapes = new Set(['path', 'circle', 'ellipse', 'line', 'rect', 'polygon', 'polyline', 'text', 'tspan', 'textPath', 'image', 'use']);
   const indirect = new Set(['defs', 'clipPath', 'mask', 'marker', 'pattern', 'symbol', 'linearGradient', 'radialGradient', 'filter']), inert = new Set(['style', 'title', 'desc', 'metadata', 'script']);
-  const drawing = ['x', 'y', 'x1', 'y1', 'x2', 'y2', 'cx', 'cy', 'r', 'rx', 'ry', 'fx', 'fy', 'width', 'height', 'd', 'points', 'transform', 'viewBox', 'preserveAspectRatio', 'offset', 'stop-color',
-    'stop-opacity', 'fill', 'fill-opacity', 'stroke', 'stroke-width', 'stroke-opacity', 'opacity', 'refX', 'refY', 'markerWidth', 'markerHeight', 'markerUnits', 'orient', 'gradientUnits', 'gradientTransform',
-    'patternUnits', 'patternContentUnits', 'patternTransform', 'clipPathUnits', 'maskUnits', 'maskContentUnits', 'spreadMethod', 'href', 'xlink:href', 'style', 'in', 'in2', 'result', 'stdDeviation', 'mode', 'values', 'type', 'operator'];
+  const drawing = ['x', 'y', 'x1', 'y1', 'x2', 'y2', 'cx', 'cy', 'r', 'rx', 'ry', 'fx', 'fy', 'width', 'height', 'd', 'points', 'transform', 'viewBox', 'preserveAspectRatio', 'offset', 'refX', 'refY', 'markerWidth', 'markerHeight', 'markerUnits', 'orient', 'gradientUnits', 'gradientTransform',
+    'patternUnits', 'patternContentUnits', 'patternTransform', 'clipPathUnits', 'maskUnits', 'maskContentUnits', 'spreadMethod', 'href', 'xlink:href', 'in', 'in2', 'result', 'stdDeviation', 'mode', 'values', 'type', 'operator'];
   const items = [], surfaces = [], html = [], defs = [], canvases = [];
   const owner = e => { const o = e.closest('[data-node-id], [data-label-for]'); return o ? o.getAttribute('data-node-id') || o.getAttribute('data-label-for') : ''; };
   const meets = (b, m) => b.right + m >= box.left && b.left - m <= box.right && b.bottom + m >= box.top && b.top - m <= box.bottom;
   const at = b => [r1(b.left - box.left), r1(b.top - box.top), r1(b.width), r1(b.height)];
-  const keep = e => { defs.push([e.localName, e.id, ...drawing.filter(a => e.hasAttribute(a)).map(a => a + '=' + e.getAttribute(a))]); for (const c of e.children) keep(c); };
+  // Inside defs: geometry from the attributes that hold it, paint from computed style (a stop's colour set by a
+  // stylesheet counts, and one written as an attribute or in CSS alike is the same).
+  const keep = e => { const cs = getComputedStyle(e);
+    defs.push([e.localName, e.id, ...drawing.filter(a => e.hasAttribute(a)).map(a => a + '=' + e.getAttribute(a)),
+      ...['stopColor', 'stopOpacity', 'fill', 'fillOpacity', 'stroke', 'strokeOpacity', 'strokeWidth', 'opacity', 'display', 'visibility', 'vectorEffect', 'transform'].map(k => k + ':' + cs[k])]);
+    for (const c of e.children) keep(c); };
   const walk = (e, opacity, context) => {
     if (inert.has(e.localName)) return;
     if (indirect.has(e.localName)) { keep(e); return; }
@@ -188,7 +199,10 @@ DRAWN_OF = """(root, box) => { const r1 = v => Math.round(v * 10) / 10;
       if (!empty && (fill || stroke || refers)) { const b = e.getBoundingClientRect();
         if (meets(b, 24 + sw)) { const text = ['text', 'tspan', 'textPath'].includes(e.localName);
           const markers = [cs.markerStart, cs.markerMid, cs.markerEnd].filter(v => v && v !== 'none').join(' ');
-          items.push([e.localName, owner(e), ...at(b), fill ? cs.fill : 'none', cs.fillOpacity, stroke ? cs.stroke : 'none', cs.strokeOpacity, cs.strokeWidth, cs.strokeDasharray, cs.strokeLinecap, cs.strokeLinejoin,
+          // The stroke's width as drawn on screen: the CSS width where it does not scale (vector-effect:
+          // non-scaling-stroke), else that width times the element's scale on screen (getScreenCTM).
+          let shown = 0; if (stroke) { const m = cs.vectorEffect === 'non-scaling-stroke' ? null : e.getScreenCTM(); shown = Math.round(sw * (m ? Math.sqrt(Math.abs(m.a * m.d - m.b * m.c)) : 1) * 100) / 100; }
+          items.push([e.localName, owner(e), ...at(b), fill ? cs.fill : 'none', cs.fillOpacity, stroke ? cs.stroke : 'none', cs.strokeOpacity, cs.strokeWidth, cs.vectorEffect, shown, cs.strokeDasharray, cs.strokeLinecap, cs.strokeLinejoin,
             r1(o * 1000) / 1000, [ctx, markers].filter(Boolean).join(' | '),
             text ? [e.localName === 'text' ? e.textContent : [...e.childNodes].filter(n => n.nodeType === 3).map(n => n.nodeValue).join(''), cs.fontSize, cs.fontFamily, cs.fontWeight, cs.fontStyle, cs.fontVariant,
               cs.letterSpacing, cs.wordSpacing, cs.textTransform, cs.textDecorationLine, cs.paintOrder] : refers ? e.getAttribute('href') || e.getAttribute('xlink:href') : null]); } }
@@ -200,15 +214,23 @@ DRAWN_OF = """(root, box) => { const r1 = v => Math.round(v * 10) / 10;
   return { items, surfaces, html, defs, canvases, focus }; }"""
 
 # The chart as drawn (--past-structure): DRAWN_OF over the chart's container (the map's SVG, the stars' canvas, the
-# names-and-card SVG), within the container's box.
-DRAWN = """() => { const root = TauExplorer.graph.container; return (""" + DRAWN_OF + """)(root, root.getBoundingClientRect()); }"""
+# names-and-card SVG), within the container's box; and behind: the background colour and image and the opacity of
+# each of the container's ancestors up to the document (the backdrop the chart lets through, .graph-shell's today),
+# with its tag and id.
+DRAWN = """() => { const root = TauExplorer.graph.container, out = (""" + DRAWN_OF + """)(root, root.getBoundingClientRect());
+  out.behind = []; for (let e = root.parentElement; e; e = e.parentElement) { const cs = getComputedStyle(e);
+    out.behind.push([e.localName, e.id, cs.backgroundColor, cs.backgroundImage, cs.opacity]); }
+  return out; }"""
 
 # What the exported file draws (--past-structure): the file is parsed and laid, as it is, into a shadow root off the
 # screen (all: initial on its host, so that neither the page's styles nor anything it inherits reach it: it is
 # styled by its own inline styles, presentation attributes and SVG's defaults, as a viewer would style it), read with
 # DRAWN_OF within the file's own box, and taken out again. So what the file draws is compared (a backdrop's fill
 # attribute, the SVG's background), and what it holds that draws nothing (marks that are unseen, inert attributes)
-# is left to the export's text, which is structure.
+# is left to the export's text, which is structure. It is what the FILE draws: exportSVG() writes a list of computed
+# properties into each element's style (not stop-color or stop-opacity) and drops the page's stylesheets, so a
+# gradient's stop colour that only a stylesheet gives is not in the file, and not in this record either (the chart's
+# record, drawn, has it).
 EXPORT_DRAWN = """(svg) => { if (svg == null) return null;
   const doc = new DOMParser().parseFromString(svg, 'image/svg+xml'), host = document.createElement('div');
   host.style.cssText = 'all: initial; position: fixed; left: -40000px; top: 0; display: block; contain: strict; width: 20000px; height: 20000px;';
@@ -380,12 +402,14 @@ def both_at(x, y, n=300, around=120):
 
 DRAWN_COLUMNS = {
     'items': ['tag', 'object', 'x', 'y', 'width', 'height', 'fill', 'fill-opacity', 'stroke', 'stroke-opacity', 'stroke-width',
-              'stroke-dasharray', 'stroke-linecap', 'stroke-linejoin', 'opacity', 'clip, mask, filter, blend, markers', 'text and font, or href'],
+              'vector-effect', 'stroke width on screen', 'stroke-dasharray', 'stroke-linecap', 'stroke-linejoin', 'opacity', 'clip, mask, filter, blend, markers', 'text and font, or href'],
     'surfaces': ['tag', 'object', 'x', 'y', 'width', 'height', 'background-color', 'background-image', 'opacity'],
     'html': ['tag', 'object', 'x', 'y', 'width', 'height', 'color', 'border', 'outline', 'font-size', 'font-weight', 'opacity', 'clip, mask, filter, blend', 'text', '::before and ::after'],
     'canvases': ['width', 'height', 'opacity', 'clip, mask, filter, blend', 'pixels'],
+    'behind': ['tag', 'id', 'background-color', 'background-image', 'opacity'],
 }
-DRAWN_PARTS = {'items': 'mark', 'surfaces': 'background', 'html': 'HTML element', 'defs': 'element of defs', 'canvases': 'canvas'}
+DRAWN_PARTS = {'items': 'mark', 'surfaces': 'background', 'html': 'HTML element', 'defs': 'element of defs', 'canvases': 'canvas',
+               'behind': 'background behind the chart'}
 
 
 def drawn_diff(a, b, what='chart as drawn'):
@@ -395,7 +419,7 @@ def drawn_diff(a, b, what='chart as drawn'):
         return [f'{what}: base {clip(a)} / head {clip(b)}']
     out = []
     for part, name in DRAWN_PARTS.items():
-        ia, ib = a[part], b[part]
+        ia, ib = a.get(part) or [], b.get(part) or []
         i = next((i for i, (x, y) in enumerate(zip(ia, ib)) if x != y), None)
         if i is not None:
             x, y = ia[i], ib[i]

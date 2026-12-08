@@ -541,15 +541,21 @@ def repo_key(repo: dict, cfg: dict) -> str:
     return repo["name"] if repo.get("owner", cfg["owner"]) == cfg["owner"] else f"{repo['owner']}/{repo['name']}"
 
 
-def annotate(prs: list[dict], notes: dict) -> None:
-    """Add each pull request's group, note and rank; drop those annotated "hidden" (a roadmap that
-    also touches the repository's README, say, which the file rule cannot tell from infrastructure)."""
-    prs[:] = [p for p in prs if not (notes.get("prs", {}).get(p["id"]) or {}).get("hidden")]
+def annotate(prs: list[dict], notes: dict) -> list[dict]:
+    """Add each pull request's group, note and rank. Those annotated "hidden" (a roadmap that also
+    touches the repository's README, say, which the file rule cannot tell from infrastructure) are
+    taken out of `prs` and returned: still open, not shown, and named in the snapshot so that a hide
+    is not mistaken for a closure and can be corrected."""
+    placed = notes.get("prs", {})
+    hidden = [{"id": p["id"], "repo": p["repo"], "number": p["number"], "title": p["title"], "url": p["url"], "author": p["author"],
+               "why": placed[p["id"]].get("why")} for p in prs if (placed.get(p["id"]) or {}).get("hidden")]
+    prs[:] = [p for p in prs if not (placed.get(p["id"]) or {}).get("hidden")]
     for pr in prs:
-        note = notes.get("prs", {}).get(pr["id"]) or {}
+        note = placed.get(pr["id"]) or {}
         pr["group"] = note.get("group")
         pr["note"] = note.get("note")
         pr["rank"] = note.get("rank")
+    return hidden
 
 
 def build(cfg: dict, notes: dict, cache: dict) -> dict:
@@ -593,18 +599,21 @@ def build(cfg: dict, notes: dict, cache: dict) -> dict:
             log(f"::warning::{name} failed: {e}")
             failures.append(name)
             prs += [p for p in cache.get("prs", []) if p["repo"] == name]
-    annotate(prs, notes)
+    # The cache keeps every open row, hidden ones too: a repository that cannot be read next time is
+    # stood in for by these, and a hidden pull request must stay known to be open.
+    cache.update(resolved=list(resolved.values()), prs=list(prs))
+    hidden = annotate(prs, notes)
     for pr in prs:
         pr["action"] = action(pr)
     known = {p["id"] for p in prs}
     for pr in prs:
         pr["stacked_on"] = [d for d in pr["stacked_on"] if d in known]
-    cache.update(resolved=list(resolved.values()), prs=prs)
     cache.pop("open", None)
     return {"schema": 1, "generated_at": now, "owner": cfg["owner"], "repos": [repo_key(r, cfg) for r in cfg["repos"]],
             "mixed": [repo_key(r, cfg) for r in cfg["repos"] if "outside" in r], "refresh_hours": cfg.get("refresh_hours", 3),
             "failed": failures, "collected": {k: v for k, v in collected.items() if k in [repo_key(r, cfg) for r in cfg["repos"]]},
             "groups": notes.get("groups", []), "prs": sorted(prs, key=lambda p: (p["repo"], -p["number"])),
+            "hidden": sorted(hidden, key=lambda p: p["id"]),
             "resolved": sorted(resolved.values(), key=lambda r: r["at"], reverse=True), "resolved_days": cfg.get("resolved_days", 3)}
 
 
@@ -621,7 +630,8 @@ def main() -> int:
     cache = json.loads(cache_file.read_text()) if cache_file.exists() else {}
     result = build(cfg, notes, cache)
     args.out.mkdir(parents=True, exist_ok=True)
-    (args.out / "infra-prs.json").write_text(json.dumps(result, separators=(",", ":")))
+    # allow_nan=False: Python would write Infinity or NaN, which no browser's JSON.parse accepts.
+    (args.out / "infra-prs.json").write_text(json.dumps(result, separators=(",", ":"), allow_nan=False))
     write_queues(args.out, result, cfg.get("site", "https://taucetiproject.org/"))
     args.cache.mkdir(parents=True, exist_ok=True)
     cache_file.write_text(json.dumps(cache, separators=(",", ":")))

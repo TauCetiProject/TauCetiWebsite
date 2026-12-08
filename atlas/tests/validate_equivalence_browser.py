@@ -173,7 +173,7 @@ DRAWN_OF = """(root, box) => { const r1 = v => Math.round(v * 10) / 10;
   const at = b => [r1(b.left - box.left), r1(b.top - box.top), r1(b.width), r1(b.height)];
   // Inside defs: geometry from the attributes that hold it, paint from computed style (a stop's colour set by a
   // stylesheet counts, and one written as an attribute or in CSS alike is the same).
-  const keep = e => { const cs = getComputedStyle(e);
+  const keep = e => { if (inert.has(e.localName)) return; const cs = getComputedStyle(e);
     defs.push([e.localName, e.id, ...drawing.filter(a => e.hasAttribute(a)).map(a => a + '=' + e.getAttribute(a)),
       ...['stopColor', 'stopOpacity', 'fill', 'fillOpacity', 'stroke', 'strokeOpacity', 'strokeWidth', 'opacity', 'display', 'visibility', 'vectorEffect', 'transform'].map(k => k + ':' + cs[k])]);
     for (const c of e.children) keep(c); };

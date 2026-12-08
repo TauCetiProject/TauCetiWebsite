@@ -108,6 +108,8 @@ jobs:
             || echo "::warning::some data sources failed; their previous files are kept"
 
       # infra.html: every repository's open infrastructure pull requests and whose turn each is.
+      # This is the copy the page falls back to; the "Tracker live data" workflow publishes a fresher
+      # one on the branch tracker-live between builds.
       - name: List the open infrastructure pull requests
         env:
           GH_TOKEN: ${{ github.token }}

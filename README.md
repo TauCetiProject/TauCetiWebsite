@@ -52,6 +52,14 @@ the review app's tests pass against the data repository (`REVIEW_DATA_REPO`).
   For agents it also writes `data/infra/LOGIN.json` and `.md` (what waits on each person, with the next
   action and a link to what changed since their last review) and `data/infra/unreviewed.*`;
   `src/agent/infra.md`, served at `/infra.md`, is their guide.
+  The site's build makes these every few hours, and a deploy can wait hours more, so the page and
+  agents read a fresher copy first: `scripts/tracker_live.sh` runs the generator incrementally
+  (`--incremental`: it lists the pull requests and reads again only those whose listing changed, in
+  about half a minute where a full read takes one and a half to four) and force-pushes the files, with
+  the cache the next run needs, as the only commit of the branch `tracker-live`. The "Tracker live
+  data" workflow runs it on a ten-minute schedule that GitHub does not keep in this organization;
+  `gh workflow run tracker-live.yml`, or the script itself from a cron job on any machine with push
+  access, is a clock that does. The page falls back to the build's copy and says how old its data is.
 - `scripts/build_data.py` generates the rest, into `data/`:
   - `library-loc.json`: lines under `TauCeti/` by day, from TauCeti's git history.
   - `mathlib-baseline.json`: source line count at TauCeti's exact Mathlib pin, used as a fixed

@@ -17,10 +17,20 @@ name: Atlas checks
 #    - Nightly, and when started by hand: main as it was a day earlier against main now, every sequence (the base
 #      can be given when started by hand). The base is built in full, never taken from the cache; on main, the head's
 #      site and data checkout are then saved to the cache under a new key for the pull requests.
-#    A pull request meant to change what the Atlas shows says so with the text [atlas-visible-change] in its
-#    description: the check still runs and uploads its report (artifact atlas-equivalence-report), but pages that
-#    differ (exit status 1) do not fail it, and the comparison does not stop at the first sequence that differs; a
-#    check that could not run (exit status 3) still fails. The marker counts only on a line of its own, outside an HTML
+#    A pull request meant to change what the Atlas shows, or how its DOM is built, says so with the text
+#    [atlas-visible-change] in its description: the check still runs and uploads its report (artifact
+#    atlas-equivalence-report), but pages that differ do not fail it, and the comparison does not stop at the first
+#    sequence that differs. It then runs with --past-structure. Structure is the chart's DOM as written (elements and
+#    attributes), the exported file's text, and which of an object's elements takes the pointer; behaviour is
+#    everything else the check records: state, debugState(), tab order, the object the pointer reaches on a 48 px
+#    grid, the chart as drawn (each mark that shows in the chart, from computed style and geometry: its box on screen,
+#    colours, opacities, stroke, text and font; the backgrounds; the canvas's pixels when it is shown), what the
+#    exported file draws (read the same way from the file alone), page errors, and what the sequences read to choose
+#    their input; the checker's docstring lists what neither record sees. A step at which only the
+#    structure differs does not end its sequence, and behaviour is still compared at every step after it. The step's
+#    notice says which it was: only the structure differed (exit status 5), or behaviour differed (exit status 1; a
+#    warning, which still does not fail the check, since the marker says the change is intended). A check that could
+#    not run (exit status 3) fails, with an error notice. The marker counts only on a line of its own, outside an HTML
 #    comment. The description is read from GitHub when the comparison starts, not from the event: after editing it,
 #    re-run the check. When no commit reached main in the day, the nightly run has nothing to compare and says so.
 #
@@ -206,7 +216,8 @@ jobs:
           path: ${{ runner.temp }}/site-cache
           key: atlas-site-v1-${{ github.run_id }}-${{ github.run_attempt }}
       # On a pull request the comparison stops at the first sequence that differs, unless the description says
-      # [atlas-visible-change]: the full report is wanted then. The description is read now, not from the event, and
+      # [atlas-visible-change]: the full report is wanted then, each sequence taken past its differences in structure
+      # (--past-structure, see the top of this file). The description is read now, not from the event, and
       # reaches the matcher only through a pipe: the marker counts on a line of its own (spaces around it allowed),
       # not inside an HTML comment, which GitHub does not show.
       - name: Compare the base and the head in the browser
@@ -221,13 +232,21 @@ jobs:
           if [ -n "$PR" ] && gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.body // ""' | python -c 'import re, sys
           body = re.sub(r"<!--.*?(?:-->|\Z)", "", sys.stdin.read().replace("\r\n", "\n"), flags=re.S)
           sys.exit(not re.search(r"^[ \t]*\[atlas-visible-change\][ \t]*$", body, re.M))'; then visible=true; fi
-          failfast=; [ -n "$PR" ] && [ "$visible" = false ] && failfast=--fail-fast
+          mode=; [ -n "$PR" ] && [ "$visible" = false ] && mode=--fail-fast
+          [ "$visible" = true ] && mode=--past-structure
           status=0
-          python tools/atlas/tests/validate_equivalence_browser.py --base "$RUNNER_TEMP/sites/base" --head "$RUNNER_TEMP/sites/head" $QUICK $failfast \
+          python tools/atlas/tests/validate_equivalence_browser.py --base "$RUNNER_TEMP/sites/base" --head "$RUNNER_TEMP/sites/head" $QUICK $mode \
             --report "$RUNNER_TEMP/report/equivalence.json" > "$RUNNER_TEMP/report/equivalence.log" 2>&1 || status=$?
           cat "$RUNNER_TEMP/report/equivalence.log"
-          if [ "$status" -eq 1 ] && [ "$visible" = true ]; then
-            echo "::notice::The Atlas differs from the base; the description says [atlas-visible-change], so that does not fail the check. See the atlas-equivalence-report artifact."
+          if [ "$visible" = true ]; then
+            said="the description says [atlas-visible-change], so this does not fail the check. See the atlas-equivalence-report artifact."
+            case "$status" in
+              0) echo "::notice::The Atlas is the same as the base at every step, in structure and behaviour." ;;
+              5) echo "::notice::Only the structure differs from the base (the chart's DOM as written, the export's text, which element of an object takes the pointer); behaviour (state, debugState(), tab order, the object the pointer reaches, the chart as drawn, what the export draws) is the same at every step compared. $said" ;;
+              1) echo "::warning::BEHAVIOUR differs from the base (state, debugState(), tab order, the object the pointer reaches, the chart as drawn or what the export draws; the log's FAIL lines say which and where), not only the structure. $said" ;;
+              *) echo "::error::The comparison could not run as it should (exit status $status; the log's ERROR line says why), so it says nothing of the change; this fails the check." ;;
+            esac
+            [ "$status" -eq 0 ] || [ "$status" -eq 1 ] || [ "$status" -eq 5 ] || exit "$status"
             exit 0
           fi
           exit "$status"

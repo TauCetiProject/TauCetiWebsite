@@ -112,7 +112,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python3 scripts/pr_tracker.py \
+          # The topic groups are data on the branch tracker-data (the "Tracker annotations" workflow
+          # writes them); before that branch exists, the seed on main stands in.
+          git fetch --quiet --depth=1 origin tracker-data \
+            && git show FETCH_HEAD:annotations.json > "$RUNNER_TEMP/annotations.json" \
+            || cp tracker/annotations.json "$RUNNER_TEMP/annotations.json"
+          python3 scripts/pr_tracker.py --annotations "$RUNNER_TEMP/annotations.json" \
             || echo "::warning::some repositories could not be read; their previous pull requests are kept"
 
       - name: Count theorems and definitions

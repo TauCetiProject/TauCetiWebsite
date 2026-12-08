@@ -38,13 +38,17 @@ the review app's tests pass against the data repository (`REVIEW_DATA_REPO`).
 - `scripts/pr_tracker.py` generates `data/infra-prs.json` for `infra.html`: the open infrastructure
   pull requests of the repositories `tracker/config.json` lists (all of the worker's, the tools' and so
   on; in TauCeti and TauCetiRoadmap, those that change a file outside the library or the roadmaps),
-  each with who it waits on, and what was merged or closed in the last days. `tracker/annotations.json`
-  gives a pull request its topic group, a note and its place in the group; edit it by hand or have an
-  agent propose changes. A pull request it does not name is listed under "Not yet placed".
+  each with who it waits on, and what was merged or closed in the last days. The annotations give a
+  pull request its topic group, a note and its place in the group; a pull request they do not name is
+  listed under "Not yet placed". They are data, not reviewed source: `annotations.json` on the branch
+  `tracker-data`, which the build reads (`tracker/annotations.json` on main is only what that branch
+  starts from).
   `scripts/tracker_annotate.py` is how they get placed: `prepare` prints the pull requests not yet in
   a group, with their descriptions and links; an agent following `src/agent/infra-annotate.md` (served at
-  `/infra-annotate.md`) writes a proposal; `apply` checks it and merges it into `tracker/annotations.json`,
-  to go up as a pull request for a person to accept.
+  `/infra-annotate.md`) writes a proposal; the "Tracker annotations" workflow, run by anyone with write
+  access (`gh workflow run tracker-annotate.yml -f proposal=…`), checks it with `apply` and commits the
+  result to `tracker-data`. There is no pull request and no review: the checks, the one-line limits and
+  the branch's history are what guard it.
   For agents it also writes `data/infra/LOGIN.json` and `.md` (what waits on each person, with the next
   action and a link to what changed since their last review) and `data/infra/unreviewed.*`;
   `src/agent/infra.md`, served at `/infra.md`, is their guide.

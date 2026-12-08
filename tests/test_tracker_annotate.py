@@ -38,6 +38,92 @@ class Prepare(unittest.TestCase):
         self.assertNotIn("TauCetiFleet#3", [p["id"] for p in work["to_place"]])
 
 
+class FromTheSnapshot(unittest.TestCase):
+    def test_the_snapshot_carries_enough_to_prepare_and_check(self):
+        data = dict(DATA, groups=[{"id": "repair", "title": "Wasted repair rounds", "scope": "s"}],
+                    prs=[row("TauCetiWorker#1", group="repair", note="n", rank=1), row("TauCetiWorker#2", group=None, note=None, rank=None)])
+        notes = annotate.notes_from_data(data)
+        self.assertEqual(notes, {"groups": [{"id": "repair", "title": "Wasted repair rounds", "scope": "s"}],
+                                 "prs": {"TauCetiWorker#1": {"group": "repair", "note": "n", "rank": 1}}})
+        work = annotate.prepare(data, notes, describe=lambda prs, owner: {})
+        self.assertEqual([p["id"] for p in work["to_place"]], ["TauCetiWorker#2"])
+
+
+class Publish(unittest.TestCase):
+    """scripts/tracker_publish.sh against a bare repository standing in for GitHub."""
+
+    def setUp(self):
+        import subprocess, tempfile
+        self.tmp = tempfile.TemporaryDirectory()
+        t = Path(self.tmp.name)
+        self.run = lambda *a, **k: subprocess.run(a, capture_output=True, text=True, **k)
+        self.run("git", "init", "-q", "--bare", str(t / "origin.git"))
+        self.clone = t / "clone"
+        self.run("git", "clone", "-q", str(t / "origin.git"), str(self.clone))
+        (self.clone / "scripts").mkdir()
+        (self.clone / "tracker").mkdir()
+        for f in ("scripts/tracker_annotate.py", "scripts/tracker_publish.sh"):
+            (self.clone / f).write_bytes((ROOT / f).read_bytes())
+        (self.clone / "scripts/tracker_publish.sh").chmod(0o755)
+        (self.clone / "tracker/annotations.json").write_text(json.dumps(NOTES))
+        git = ["git", "-C", str(self.clone), "-c", "user.name=t", "-c", "user.email=t@example.org"]
+        self.run(*git, "add", "-A")
+        self.run(*git, "commit", "-qm", "seed")
+        self.run(*git, "push", "-q", "origin", "HEAD:main")
+        self.data = t / "data.json"
+        self.data.write_text(json.dumps(DATA))
+        self.t = t
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def origin(self, *args):
+        return self.run("git", "-C", str(self.t / "origin.git"), *args)
+
+    def publish(self, proposal, why="test"):
+        p = self.t / "proposal.json"
+        p.write_text(json.dumps(proposal))
+        return self.run("scripts/tracker_publish.sh", str(p), str(self.data), "alice", why, cwd=self.clone)
+
+    def published(self):
+        out = self.origin("show", "tracker-data:annotations.json")
+        return json.loads(out.stdout) if out.returncode == 0 else None
+
+    def test_the_first_run_starts_the_branch_from_the_seed_and_later_runs_build_on_it(self):
+        self.assertIsNone(self.published())
+        r = self.publish({"prs": {"TauCetiFleet#3": {"group": "docs", "note": "A note"}}}, "First pass")
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        first = self.published()
+        self.assertEqual(first["prs"]["TauCetiFleet#3"], {"group": "docs", "note": "A note"})
+        self.assertEqual(first["prs"]["TauCetiWorker#1"], {"group": "repair", "rank": 1}, "the seed's placements are kept")
+        self.assertNotIn("TauCetiWorker#99", first["prs"], "a closed pull request's entry is dropped")
+        log = self.origin("log", "--format=%s%n%b", "tracker-data").stdout
+        self.assertIn("Annotations: First pass", log)
+        self.assertIn("Published by alice.", log)
+        r = self.publish({"prs": {"TauCetiWorker#2": {"group": "repair", "rank": 2}}}, "Second pass")
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        second = self.published()
+        self.assertEqual((second["prs"]["TauCetiWorker#2"], second["prs"]["TauCetiFleet#3"]), ({"group": "repair", "rank": 2}, {"group": "docs", "note": "A note"}))
+        self.assertEqual(self.origin("rev-list", "--count", "tracker-data").stdout.strip(), "2")
+        self.assertEqual(self.origin("ls-tree", "--name-only", "tracker-data").stdout.split(), ["README.md", "annotations.json"],
+                         "the data branch holds the data and nothing of main")
+
+    def test_a_refused_proposal_publishes_nothing(self):
+        self.publish({"prs": {"TauCetiFleet#3": {"group": "docs"}}})
+        before = self.published()
+        r = self.publish({"prs": {"TauCetiFleet#3": {"group": "nowhere"}}})
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("is not a group", r.stderr + r.stdout)
+        self.assertEqual(self.published(), before)
+
+    def test_a_proposal_that_changes_nothing_is_not_a_commit(self):
+        self.publish({"prs": {"TauCetiFleet#3": {"group": "docs"}}})
+        r = self.publish({"prs": {"TauCetiFleet#3": {"group": "docs"}}})
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertIn("changes nothing", r.stdout)
+        self.assertEqual(self.origin("rev-list", "--count", "tracker-data").stdout.strip(), "1")
+
+
 class Check(unittest.TestCase):
     def check(self, proposal):
         return annotate.check(proposal, DATA, NOTES)

@@ -15,10 +15,16 @@ following src/agent/infra-annotate.md.
 
 Usage:
   python3 scripts/tracker_annotate.py prepare [--data FILE_OR_URL] > work.json
-  python3 scripts/tracker_annotate.py apply proposal.json [--data FILE_OR_URL] [--check] [--keep-closed]
+  python3 scripts/tracker_annotate.py apply proposal.json [--data FILE_OR_URL] [--annotations FILE] [--check] [--keep-closed]
 
 --data is the tracker's data/infra-prs.json (default: the published one). `prepare` needs GH_TOKEN or
 an authenticated `gh` to read the descriptions.
+
+The annotations themselves are not in the reviewed tree: they are annotations.json on the branch
+`tracker-data`, which the "Tracker annotations" workflow rewrites with `apply` when someone with
+write access runs it with a proposal (scripts/tracker_publish.sh). tracker/annotations.json on main
+is only what that branch starts from. Without --annotations, both commands work from the groups and
+placements the snapshot itself carries, which is all `prepare` and `apply --check` need.
 
 A proposal:
 
@@ -192,6 +198,16 @@ def check(proposal: dict, data: dict, notes: dict, warnings: list[str] | None = 
     return errors, result
 
 
+def notes_from_data(data: dict) -> dict:
+    """The annotations as the snapshot shows them: its groups, and each open pull request's place.
+    (What is hidden is not in a snapshot, and need not be: it is not offered for placing either.)"""
+    prs = {}
+    for p in data["prs"]:
+        if p.get("group"):
+            prs[p["id"]] = {k: p[k] for k in ("group", "note", "rank") if p.get(k) is not None}
+    return {"groups": [dict(g) for g in data.get("groups", [])], "prs": prs}
+
+
 def prune(result: dict, data: dict) -> list[str]:
     """Drop the annotations of pull requests that are no longer open; return their ids."""
     open_ids = {p["id"] for p in data["prs"]}
@@ -212,14 +228,14 @@ def main() -> int:
     for name in ("prepare", "apply"):
         p = sub.add_parser(name)
         p.add_argument("--data", default=PUBLISHED)
-        p.add_argument("--annotations", type=Path, default=ROOT / "tracker" / "annotations.json")
+        p.add_argument("--annotations", type=Path, help="the annotations file to read (and, for apply, write); default: what the snapshot carries")
         if name == "apply":
             p.add_argument("proposal", type=Path)
             p.add_argument("--check", action="store_true", help="say what is wrong and write nothing")
             p.add_argument("--keep-closed", action="store_true", help="keep the annotations of pull requests that are no longer open")
     args = ap.parse_args()
     data = load_data(args.data)
-    notes = json.loads(args.annotations.read_text())
+    notes = json.loads(args.annotations.read_text()) if args.annotations else notes_from_data(data)
     if data.get("failed"):
         print(f"warning: the snapshot could not read {', '.join(data['failed'])}; their pull requests may be missing", file=sys.stderr)
     if args.cmd == "prepare":
@@ -246,6 +262,10 @@ def main() -> int:
           f"After it: {sum(1 for n in result['prs'].values() if n.get('group'))} placed in all, {left} not yet placed.\n"
           f"Dropped, no longer open: {', '.join(gone) or 'none'}.{' (Check only; nothing written.)' if args.check else ''}", file=sys.stderr)
     if not args.check:
+        if not args.annotations:
+            print("nothing written: name the file with --annotations, or publish the proposal with the "
+                  "\"Tracker annotations\" workflow (see src/agent/infra-annotate.md)", file=sys.stderr)
+            return 2
         write(args.annotations, result)
     return 0
 

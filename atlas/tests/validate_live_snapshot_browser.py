@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""Browser check of the live stars read from a snapshot (src/live.js, scripts/live_stars.mjs): the Tau Ceti build
+(tauceti/index.html) is served with its live settings given a snapshot address; the snapshot and GitHub's search are
+stand-ins (Playwright routes), and the page's clock is moved on by hand. The stars show within 2 s of the snapshot's
+arrival, while the first search is held unanswered, and then there is one search a look, for what changed.
+
+  python3 validate_live_snapshot_browser.py [PATH/TO/tauceti/index.html]"""
+import json
+import re
+import sys
+import threading
+from datetime import datetime, timedelta, timezone
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+REPO = Path(__file__).resolve().parents[1]
+PAGE = Path(next((arg for arg in sys.argv[1:] if not arg.startswith('--')), REPO / 'tauceti' / 'index.html')).resolve()
+SNAPSHOT = 'https://snapshot.invalid/open-prs.json'
+checks, errors, timings = [], [], {}
+
+
+def record(name, ok, detail=None):
+    checks.append(name)
+    if not ok:
+        print(json.dumps({'failedCheck': name, 'detail': detail, 'checks': checks, 'pageErrors': errors}, indent=2))
+        raise AssertionError(name)
+
+
+class Quiet(SimpleHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+
+html = PAGE.read_text(encoding='utf-8')
+data = json.loads(re.search(r'<script id="atlas-data" type="application/json">(.*?)</script>', html, re.S).group(1))
+live = data['live']
+labels = [live['labelPrefix'] + r['id'][len(live['idPrefix']):] for r in data['roadmaps'] if r['id'].startswith(live['idPrefix'])]
+record('the build has Tau Ceti roadmaps to put stars beside', len(labels) > 5, len(labels))
+OPEN = 1500
+
+
+def snapshot(now):
+    return {'generated': (now - timedelta(seconds=40)).strftime('%Y-%m-%dT%H:%M:%SZ'), 'repo': live['repo'], 'count': OPEN,
+            'prs': [{'number': 40000 + n, 'title': f'Pull request {n}', 'user': f'user{n % 9}', 'created': '2026-11-01T10:00:00Z',
+                     'labels': [labels[n % len(labels)]]} for n in range(OPEN)], 'recent': []}
+
+
+def patched(mode):
+    settings = {**live, 'snapshot': SNAPSHOT}
+    text, count = re.subn(r'"live":\{[^{}]*\}', lambda m: '"live":' + json.dumps(settings, separators=(',', ':')), html, count=1)
+    record(f'{mode}: the page\'s live settings take a snapshot address', count == 1)
+    return text
+
+
+server = ThreadingHTTPServer(('127.0.0.1', 0), partial(Quiet, directory=str(PAGE.parent)))
+threading.Thread(target=server.serve_forever, daemon=True).start()
+url = f'http://127.0.0.1:{server.server_address[1]}/{PAGE.name}'
+
+TIMING = """(() => {
+  window.__live = {snapshotAt: null, shownAt: null};
+  const fetch = window.fetch;
+  window.fetch = function (url, init) {
+    const answer = fetch.apply(this, arguments);
+    if (String(url).startsWith('%s')) answer.then(() => { if (window.__live.snapshotAt === null) window.__live.snapshotAt = performance.now(); });
+    return answer;
+  };
+  new MutationObserver(() => {
+    const b = document.querySelector('#live-status b');
+    if (window.__live.shownAt === null && b && /\\d/.test(b.textContent) && !document.getElementById('live-status').hidden) window.__live.shownAt = performance.now();
+  }).observe(document, {subtree: true, childList: true, characterData: true, attributes: true});
+})();""" % SNAPSHOT
+
+with sync_playwright() as p:
+    browser = p.chromium.launch()
+    try:
+        for mode in ('search',):
+            page = browser.new_page(viewport={'width': 1440, 'height': 900})
+            page.on('pageerror', lambda error: errors.append(str(error)))
+            asked = {'snapshot': 0, 'search': [], 'other': []}
+            held = []                     # search answers kept back until the stars have shown
+            page_text = patched(mode)
+            start = datetime.now(timezone.utc).replace(microsecond=0)
+            page.clock.install(time=start)
+            page.add_init_script(TIMING)
+            page.route(url, lambda route: route.fulfill(status=200, content_type='text/html; charset=utf-8', body=page_text))
+
+            def answer_snapshot(route):
+                asked['snapshot'] += 1
+                route.fulfill(status=200, content_type='application/json', headers={'Access-Control-Allow-Origin': '*'},
+                              body=json.dumps(snapshot(start)))
+
+            def answer_search(route):
+                route.fulfill(status=200, content_type='application/json', headers={'Access-Control-Allow-Origin': '*'},
+                              body=json.dumps({'total_count': 0, 'incomplete_results': False, 'items': []}))
+
+            def answer_github(route):
+                if '/search/issues' in route.request.url:
+                    asked['search'].append(route.request.url)
+                    if held is not None:
+                        held.append(route)
+                    else:
+                        answer_search(route)
+                else:
+                    asked['other'].append(route.request.url)
+                    route.abort()
+
+            page.route(SNAPSHOT, answer_snapshot)
+            page.route('https://api.github.com/**', answer_github)
+            page.route(re.compile(r'^https://(?!snapshot\.invalid|api\.github\.com).*'), lambda route: route.abort())
+            page.goto(url)
+            page.wait_for_function('window.TauExplorer')
+            page.wait_for_function('window.__live.shownAt !== null', timeout=15000)
+            timing = page.evaluate('window.__live')
+            shown = page.evaluate("document.querySelector('#live-status b').textContent")
+            timings[mode] = {'snapshotArrivedMs': round(timing['snapshotAt']), 'starsShownMs': round(timing['shownAt'])}
+            record(f'{mode}: the stars show at once from the snapshot (within 2 s of its arrival)',
+                   timing['snapshotAt'] is not None and timing['shownAt'] - timing['snapshotAt'] < 2000, timing)
+            record(f'{mode}: every pull request in the snapshot is a star', shown.replace(',', '') == str(OPEN), shown)
+            record(f'{mode}: the stars are drawn', page.evaluate("""() => { const c = document.querySelector('canvas.tau-live-canvas');
+              if (!c || !c.width) return false; const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+              for (let i = 3; i < d.length; i += 4) if (d[i]) return true; return false; }"""))
+            record(f'{mode}: the stars show while the first search is still unanswered', len(held) == 1 and len(asked['search']) == 1,
+                   asked['search'])
+            for route in held:
+                answer_search(route)
+            held = None
+            page.wait_for_timeout(300)
+            searches_at_start = len(asked['search'])
+            for _ in range(4):
+                page.clock.fast_forward(91000)
+                page.wait_for_timeout(300)
+            record('search: one search at the start, after the snapshot', searches_at_start == 1, asked['search'])
+            record('search: then exactly one search a look, each for what changed since',
+                   len(asked['search']) == 5 and all('updated%3A%3E%3D' in u and 'is%3Aopen' not in u for u in asked['search']),
+                   asked['search'])
+            timings[mode].update(snapshotReads=asked['snapshot'], searches=len(asked['search']))
+            record(f'{mode}: no page errors', not errors, errors)
+            page.close()
+    finally:
+        browser.close()
+        server.shutdown()
+print(json.dumps({'passed': len(checks), 'checks': checks, 'timings': timings}, indent=2))

@@ -295,8 +295,12 @@ def build(output: Path, blueprints: Path | None = None, variant: str | None = No
         # The Tau Ceti build: only the roadmaps Tau Ceti's Progress page reports.
         atlas = tauceti_only(atlas)
         # The live galaxy (src/live.js): the page asks GitHub for Tau Ceti's open pull requests and shows
-        # each beside the roadmaps its `roadmap/<Name>` labels name.
-        atlas["live"] = {"repo": "TauCetiProject/TauCeti", "labelPrefix": "roadmap/", "idPrefix": "tauceti:TauCetiRoadmap/"}
+        # each beside the roadmaps its `roadmap/<Name>` labels name. "snapshot" is the address of the file of every
+        # open pull request that .github/workflows/live-stars.yml publishes, once that runs:
+        # https://raw.githubusercontent.com/TauCetiProject/TauCetiWebsite/live-stars-data/open-prs.json.
+        # Empty, the page pages through search as before.
+        atlas["live"] = {"repo": "TauCetiProject/TauCeti", "labelPrefix": "roadmap/", "idPrefix": "tauceti:TauCetiRoadmap/",
+                         "snapshot": ""}
     if variant is None:
         # The atlas (since 2026-10-21): Tau Ceti's roadmaps and every roadmap an open pull request to TauCetiRoadmap
         # proposes, whoever opened it. The explorer's own planned roadmaps are the "campaign" build, not published.

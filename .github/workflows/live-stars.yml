@@ -1,0 +1,87 @@
+name: Live stars snapshot
+
+# The Atlas's open pull-request snapshot (scripts/live_stars.mjs): every five minutes the generator reads Tau Ceti's
+# open pull requests with this workflow's own token (which can read public repositories) and force-pushes
+# open-prs.json as the only commit of the branch live-stars-data. The Atlas reads it from
+#   https://raw.githubusercontent.com/TauCetiProject/TauCetiWebsite/live-stars-data/open-prs.json
+# (atlas/scripts/build.py, atlas["live"]["snapshot"]), which answers any site (Access-Control-Allow-Origin: *) and
+# is cached for five minutes (Cache-Control: max-age=300). GitHub often starts scheduled runs 10-20 minutes late, so
+# the page may see a file 5-25 minutes old; it catches up from it with search (src/live.js) and trusts one up to 60
+# minutes old.
+#
+# A push to that branch starts no other workflow: pages.yml and website-tests.yml build on main only, and a push made
+# with GITHUB_TOKEN triggers no workflow anyway. A run that cannot read the whole list, or reads none or under half
+# of the last file's count, pushes nothing (LIVE_STARS_ALLOW_DROP: "1" in the generator step's env publishes such a
+# list once, for a genuine mass closing). A branch
+# ruleset or protection covering live-stars-data (or all branches) would refuse the force-push; and GitHub pauses
+# scheduled workflows in a public repository after 60 days without activity in it, until one is re-enabled.
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: live-stars
+  cancel-in-progress: false
+
+jobs:
+  snapshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5  # v4.3.1
+        with:
+          sparse-checkout: scripts/live_stars.mjs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
+        with:
+          node-version: '22'
+
+      # A run that writes nothing leaves a warning while the published file is still fresh, not a failed run (which
+      # would mail the maintainers every five minutes for one bad read). It fails when there is no usable published
+      # file, or it is 60 minutes old or more (the age at which the page stops trusting it): every such run fails
+      # until one succeeds, as failing only once would need state kept between runs.
+      - name: Read the open pull requests
+        id: read
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          previous="$RUNNER_TEMP/previous.json"
+          git fetch -q --depth=1 origin live-stars-data 2>/dev/null && git show FETCH_HEAD:open-prs.json > "$previous" || rm -f "$previous"
+          if node scripts/live_stars.mjs "$RUNNER_TEMP/open-prs.json" --previous "$previous"; then
+            echo "written=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "::warning title=Live stars::No snapshot this run; the published one stays (the reason is in the log above)."
+          age=$(node -e 'try { const g = Date.parse(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).generated);
+                           console.log(Number.isFinite(g) ? Math.floor((Date.now() - g) / 60000) : "none") } catch (e) { console.log("none") }' "$previous")
+          if [ "$age" = none ]; then
+            echo "::error title=Live stars::No snapshot is published, or the published one cannot be read."
+            exit 1
+          fi
+          if [ "$age" -ge 60 ]; then
+            echo "::error title=Live stars::The published snapshot is $age minutes old: no run has refreshed it for an hour."
+            exit 1
+          fi
+
+      - name: Publish them on the live-stars-data branch
+        if: steps.read.outputs.written == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir "$RUNNER_TEMP/publish" && cd "$RUNNER_TEMP/publish"
+          git init -q -b live-stars-data
+          cp "$RUNNER_TEMP/open-prs.json" .
+          git add open-prs.json
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -q -m "Open pull requests, $(date -u +%Y-%m-%dT%H:%MZ)"
+          # The token goes in a header given through git's environment, not in the address or a command line.
+          auth=$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
+            git push -q --force "https://github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/live-stars-data

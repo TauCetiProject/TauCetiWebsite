@@ -601,9 +601,11 @@ const startLive=()=>{if(!DATA.live||!window.TauLive)return;const button=$('live-
   if(legend){legend.hidden=!!s.paused;legend.title=`${s.shown.toLocaleString()} open pull requests on ${s.roadmaps} roadmaps`;}
   if(!button)return;
   // Nothing to count yet (a first look refused, nothing remembered): no button, rather than "0 open PRs".
-  button.hidden=!!s.error&&!s.shown&&!s.paused;if(button.hidden)return;button.setAttribute('aria-pressed',String(!s.paused));button.classList.toggle('paused',!!s.paused);button.classList.toggle('stale',!!s.error);
+  button.hidden=!!s.error&&!s.shown&&!s.paused;if(button.hidden)return;button.setAttribute('aria-pressed',String(!s.paused));button.classList.toggle('paused',!!s.paused);button.classList.toggle('stale',!!s.error||!!s.limited);
   count.textContent=s.paused?'Paused':s.shown.toLocaleString();
-  button.title=s.paused?'Pull requests are not shown. Click to show them again.':`${s.error?s.error+'. ':''}${s.shown.toLocaleString()} open pull requests on ${s.roadmaps} roadmaps twinkle beside them until they merge${s.updated?' (updated '+s.updated.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})+')':''}. Click to hide them.`;}});
+  // With a snapshot address: no whole list for over an hour, so some pull requests may be missing or long gone.
+  const limited=s.limited?`Complete list unavailable${s.complete?' since '+s.complete.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):''}; some pull requests may be out of date. `:'';
+  button.title=s.paused?'Pull requests are not shown. Click to show them again.':`${s.error?s.error+'. ':''}${limited}${s.shown.toLocaleString()} open pull requests on ${s.roadmaps} roadmaps twinkle beside them until they merge${s.updated?' (updated '+s.updated.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})+')':''}. Click to hide them.`;}});
  if(button)button.addEventListener('click',()=>live.setPaused(!live.status().paused));live.start();};
 state=readRoute();render();startLive();
 // After the first frame, the rest of the text is read in the background, unless the reader asked to save data.

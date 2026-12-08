@@ -429,7 +429,8 @@
         if (this.destroyed || !window.matchMedia) return;
         const ratio = window.devicePixelRatio || 1, low = ratio - .005, high = ratio + .005;
         const query = window.matchMedia(`(min-resolution: ${low}dppx) and (max-resolution: ${high}dppx), (-webkit-min-device-pixel-ratio: ${low}) and (-webkit-max-device-pixel-ratio: ${high})`);
-        // The overscan's size is in device pixels (fitOverscan): fitted again at the next render.
+        // The overscan's size is in device pixels (fitOverscan): fitted again at the next render. Until then, for a frame,
+        // a wide scene's raster can be over OVERSCAN_AREA.
         const changed = () => { listen(query, changed, false); this.starsChanged(); this.scheduleRender(); watchRatio(); };
         listen(query, changed, true); this.unwatchRatio = () => listen(query, changed, false);
       };
@@ -1067,21 +1068,22 @@
       else if (this.containerOverflow[0]) style.setProperty('overflow', this.containerOverflow[0], this.containerOverflow[1]); else style.removeProperty('overflow');
       this.fitOverscan();
     }
-    fitOverscan() {
+    // The margins of a wide scene at the present camera (left, right, top, bottom, in pixels), whether each reaches past the
+    // map (whole), and whether the box's own raster is over OVERSCAN_AREA (boxOver: then every margin is 0).
+    overscanMargins() {
       const W = this.width, H = this.height;
-      let m = null;
-      if (this.overscanOn && this.wide) {
-        // A box whose own raster is over OVERSCAN_AREA has no margin: such a drag draws every frame, as without the overscan.
-        const ratio = window.devicePixelRatio || 1, side = OVERSCAN_SIDE / ratio, area = OVERSCAN_AREA / (ratio * ratio);
-        const f = Math.max(0, Math.min((Math.sqrt(OVERSCAN_BUDGET) - 1) / 2, (side / W - 1) / 2, (side / H - 1) / 2, (Math.sqrt(area / (W * H)) - 1) / 2)), cap = [Math.floor(W * f), Math.floor(W * f), Math.floor(H * f), Math.floor(H * f)];
-        // How far the map reaches beyond each side of the box (left, right, top, bottom), in pixels.
-        const e = this.mapExtent(), t = this.transform, k = t.k, pad = 64;
-        // Rounded up to 128 pixels, so that a zoom does not resize the SVGs at every step.
-        const need = e ? [-(e.x0 * k + t.x), e.x1 * k + t.x - W, -(e.y0 * k + t.y), e.y1 * k + t.y - H].map(v => Math.max(0, Math.ceil((v + pad) / 128) * 128)) : null;
-        const sw = need ? W + need[0] + need[1] : Infinity, sh = need ? H + need[2] + need[3] : Infinity;
-        const sides = need && sw <= side && sh <= side && sw * sh <= OVERSCAN_BUDGET * W * H && sw * sh <= area ? need : cap.map((c, i) => need ? Math.min(c, need[i]) : c);
-        m = { left: sides[0], right: sides[1], top: sides[2], bottom: sides[3], whole: sides.map((s, i) => !!need && s >= need[i]) };
-      }
+      const ratio = window.devicePixelRatio || 1, side = OVERSCAN_SIDE / ratio, area = OVERSCAN_AREA / (ratio * ratio);
+      const f = Math.max(0, Math.min((Math.sqrt(OVERSCAN_BUDGET) - 1) / 2, (side / W - 1) / 2, (side / H - 1) / 2, (Math.sqrt(area / (W * H)) - 1) / 2)), cap = [Math.floor(W * f), Math.floor(W * f), Math.floor(H * f), Math.floor(H * f)];
+      // How far the map reaches beyond each side of the box (left, right, top, bottom), in pixels.
+      const e = this.mapExtent(), t = this.transform, k = t.k, pad = 64;
+      // Rounded up to 128 pixels, so that a zoom does not resize the SVGs at every step.
+      const need = e ? [-(e.x0 * k + t.x), e.x1 * k + t.x - W, -(e.y0 * k + t.y), e.y1 * k + t.y - H].map(v => Math.max(0, Math.ceil((v + pad) / 128) * 128)) : null;
+      const sw = need ? W + need[0] + need[1] : Infinity, sh = need ? H + need[2] + need[3] : Infinity;
+      const sides = need && sw <= side && sh <= side && sw * sh <= OVERSCAN_BUDGET * W * H && sw * sh <= area ? need : cap.map((c, i) => need ? Math.min(c, need[i]) : c);
+      return { left: sides[0], right: sides[1], top: sides[2], bottom: sides[3], whole: sides.map((s, i) => !!need && s >= need[i]), boxOver: W * H > area };
+    }
+    fitOverscan() {
+      const W = this.width, H = this.height, m = this.overscanOn && this.wide ? this.overscanMargins() : null;
       this.overscan = m;
       const key = [W, H].concat(m ? [m.left, m.right, m.top, m.bottom] : []).join(), drawn = this.overscanKey;
       if (key === drawn) return;
@@ -1159,6 +1161,10 @@
         // and is never wide, so its end draws nothing more. Past that distance from where it began, the drag goes wide.
         const at = this.pressAt;
         if (!written || t.k !== written.k || (t.x === written.x && t.y === written.y) || !at || t.k !== at.k || Math.hypot(t.x - at.x, t.y - at.y) <= this.zoom.clickDistance()) return false;
+        // Nor does it go wide where it could not slide: a box whose own raster is over OVERSCAN_AREA (no margin, and no
+        // layer), or no side with a margin or past the map. Such a drag draws every frame, as without the overscan.
+        const fit = this.overscanMargins();
+        if (fit.boxOver || !(fit.left || fit.right || fit.top || fit.bottom || fit.whole.some(Boolean))) return false;
         this.wide = true; this.panStats.wide++;
         this.rebase(sourceEvent); this.renderDue = false; this.render();
         return true;

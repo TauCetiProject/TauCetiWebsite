@@ -274,6 +274,23 @@ class WhoseTurn(unittest.TestCase):
         t = tracker.whose_turn(pr(history=history, reviews={"nodes": [later, early]}), CFG)
         self.assertEqual((t["who"], t["on"], t.get("code_only")), ("reviewer", ["bob"], True), "the finding stands; the author pushed since")
 
+    def test_amending_a_cleanly_reviewed_commit_does_not_bring_its_finding_back(self):
+        # An AI review from the author's account: a finding on A, then a clean review of C. The author
+        # then appends a commit, amends C, or rewrites both: in each case the finding stays settled.
+        A, C = "a" * 40, "c" * 40
+        mark = "<!--tauceti-rubric:correctness--> "
+        finding = review("alice", "2026-12-01T06:00:00Z", "COMMENTED", A, mark + "### 🟡 correctness — request_changes\nThe retry loses the request.")
+        clean = review("alice", "2026-12-01T20:00:00Z", "COMMENTED", C, mark + "### ✅ correctness — approve\nBoth previous findings are resolved. No actionable issues found.")
+        for name, commits in (("appended", (A, C, HEAD)), ("amended", (A, HEAD)), ("rewritten", (HEAD,))):
+            p = pr(history={"nodes": [{"commit": {"oid": o}} for o in commits]}, reviews={"nodes": [finding, clean]})
+            s = tracker.summarize("TauCetiWorker", p, CFG)
+            self.assertEqual((s["turn"]["who"], s["turn"]["on"], tracker.action(s)["do"]), ("review", [], "first_review"), name)
+        # while a clean review of a commit that is still there, and earlier than the finding's, settles nothing
+        early = review("alice", "2026-12-01T20:00:00Z", "COMMENTED", A, mark + "No actionable issues found.")
+        late = review("alice", "2026-12-01T06:00:00Z", "COMMENTED", C, mark + "### 🟡 correctness — request_changes\nThe retry loses the request.")
+        p = pr(history={"nodes": [{"commit": {"oid": o}} for o in (A, C, HEAD)]}, reviews={"nodes": [late, early]})
+        self.assertNotEqual(tracker.action(tracker.summarize("TauCetiWorker", p, CFG))["do"], "first_review")
+
     def test_a_clean_review_of_an_earlier_head_goes_back_to_its_reviewer(self):
         # Bob found nothing at A and has not looked since the author pushed the head: like a stale approval
         s = tracker.summarize("TauCetiWorker", pr(reviews={"nodes": [review("bob", "2026-12-01T18:00:00Z", "COMMENTED", "a" * 40, "No actionable issues found.")]}), CFG)
@@ -306,6 +323,26 @@ class WhoseTurn(unittest.TestCase):
         # with no suite read, a review of the head still bounds the push from above
         del commits["nodes"][0]["commit"]["checkSuites"]
         self.assertEqual(tracker.pushed_at(p), "2026-12-07T19:16:08Z")
+
+    def test_a_finding_on_the_head_stays_when_it_is_what_bounds_the_push_time(self):
+        # The head was committed at 19:09; Bob's finding on it came at 19:16; the first check started at 20:02;
+        # Carol approved at 20:04. The push is dated by Bob's review, to the second: he must not vanish.
+        def history(suite=None):
+            commit = {"committedDate": "2026-12-07T19:09:49Z", "statusCheckRollup": {"contexts": {"nodes": [
+                {"__typename": "CheckRun", "name": "test", "conclusion": "SUCCESS", "status": "COMPLETED", "startedAt": "2026-12-07T20:02:31Z"}]}}}
+            if suite:
+                commit["checkSuites"] = {"nodes": [{"createdAt": suite}]}
+            return {"nodes": [{"commit": commit}]}
+        bob = review("bob", "2026-12-07T19:16:08Z", "COMMENTED", HEAD, "[P2] The retry drops the request.")
+        carol = review("carol", "2026-12-07T20:04:00Z", "APPROVED", HEAD)
+        for suite in (None, "2026-12-07T20:01:00Z", "2026-12-07T19:10:30Z"):
+            p = pr(reviewDecision="APPROVED", commits=history(suite), reviews={"nodes": [bob, carol]})
+            s = tracker.summarize("TauCetiWorker", p, CFG)
+            s["action"] = tracker.action(s)
+            self.assertEqual((s["turn"]["who"], s["turn"]["reason"], s["ready"], s["action"]["do"]), ("author", "review by bob", False, "answer"), suite)
+        # and once the author has replied, it is Bob's again
+        p = pr(reviewDecision="APPROVED", commits=history(), reviews={"nodes": [bob, carol]}, comments={"nodes": [comment("alice", "2026-12-07T21:00:00Z", "Not a bug: see the caller.")]})
+        self.assertEqual((tracker.whose_turn(p, CFG)["who"], tracker.whose_turn(p, CFG)["on"]), ("reviewer", ["bob"]))
 
     def test_a_review_engine_posting_from_the_authors_account_is_not_the_authors_reply(self):
         # TauCeti#50273: sqrt-of-2's rubric findings, the author contests one inline, then the review engine

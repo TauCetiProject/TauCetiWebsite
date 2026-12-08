@@ -386,15 +386,16 @@ def whose_turn(pr: dict, cfg: dict, repo: str | None = None) -> dict:
     def not_older(c, e):
         """Is clean review `c` about the commit `e` was about, or a later one? A clean result for an
         earlier commit, however late it arrives, says nothing about a later one. The head is the
-        latest; otherwise their places in the history decide, and a commit rewritten out of it is the
-        earlier. When either is not known, time is all there is."""
+        latest; otherwise their places in the history decide. A commit no longer in the history was
+        rewritten (amended, rebased): nothing says where it stood, so it is not taken to be the
+        older, and time decides, as it does when either commit is not known."""
         ce, ee = about(c), about(e)
         if ce is None or ee is None or ce in (ee, head):
             return True
         if ee == head:
             return False
         a, b = position.get(ce), position.get(ee)
-        return a > b if a is not None and b is not None else b is None
+        return a > b if a is not None and b is not None else True
     current = [c for c in pr.get("_clean", []) if about(c) == head]
     # An AI review run from the author's own account is the author's tool: someone else's approval of
     # the head, given after it, has looked at what it raised.
@@ -429,7 +430,13 @@ def whose_turn(pr: dict, cfg: dict, repo: str | None = None) -> dict:
                       and approvals.get(c["by"], {}).get("state") not in ("APPROVED", "CHANGES_REQUESTED")})
     base = {"approved_by": approved, "stale_approval": stale, "changes_requested_by": blocking, "reviewed": reviewed, "no_findings": clean}
 
-    if last and last["at"] > max(pushed, replied):
+    def unanswered(e):
+        """Has the author neither replied nor pushed since `e`? A review of the head was made after
+        the head arrived, whatever the estimate of when that was: `pushed` is only bounded by such
+        reviews, and can equal the time of the very review in question."""
+        return e["at"] > replied and (e["at"] > pushed or e.get("commit") == head)
+
+    if last and unanswered(last):
         return {**base, "who": "author", "on": [login(pr)], "reason": said(last), "since": last["at"], "event": last}
     # A draft is its author's, unless the author has answered in writing what someone last asked:
     # then the conversation, not the draft flag, says whose move it is. A push alone does not hand a
@@ -449,7 +456,7 @@ def whose_turn(pr: dict, cfg: dict, repo: str | None = None) -> dict:
     if pr.get("reviewDecision") == "CHANGES_REQUESTED" and not blocking and not asked:
         # GitHub says changes are requested and what was read does not say by whom.
         return {**base, "who": "reviewer", "on": [], "reason": "changes requested (reviewer not found)", "since": max(pushed, replied)}
-    if blocking or stale or (asked and asked[-1]["at"] < max(pushed, replied)):
+    if blocking or stale or (asked and not unanswered(asked[-1])):
         on = blocking or stale or [asked[-1]["by"]]
         reason = "re-review after changes requested" if blocking else "approval is on an earlier commit" if stale else f"answered {asked[-1]['kind']}"
         out = {**base, "who": "reviewer", "on": on, "reason": reason, "since": max(pushed, replied)}

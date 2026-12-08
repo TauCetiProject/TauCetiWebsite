@@ -182,10 +182,10 @@ DRAWN_OF = """(root, box) => { const r1 = v => Math.round(v * 10) / 10;
     if (indirect.has(e.localName)) { keep(e); return; }
     const cs = getComputedStyle(e); if (cs.display === 'none') return;
     const o = opacity * +cs.opacity; if (o <= 0) return;
-    // An element with children and an opacity below 1 is composited as a group: its marks are drawn together, then
+    // An element with children that can draw (not metadata, a title, defs) and an opacity below 1 is composited as a group: its marks are drawn together, then
     // faded, which is not the same picture as each mark faded by that much where they overlap. So the group is part
     // of its marks' context: its opacity, and the count of marks drawn before it, which says which marks share it.
-    const group = +cs.opacity !== 1 && e.children.length ? 'group opacity ' + cs.opacity + ' from mark ' + (items.length + html.length + surfaces.length + canvases.length) : '';
+    const group = +cs.opacity !== 1 && [...e.children].some(c => !inert.has(c.localName) && !indirect.has(c.localName) && getComputedStyle(c).display !== 'none') ? 'group opacity ' + cs.opacity + ' from mark ' + (items.length + html.length + surfaces.length + canvases.length) : '';
     const own = [cs.clipPath, cs.mask, cs.filter].filter(v => v && v !== 'none').concat(cs.mixBlendMode !== 'normal' ? [cs.mixBlendMode] : [], group ? [group] : []).join(' ');
     const ctx = own ? (context ? context + ' | ' : '') + own : context;
     if ((!none(cs.backgroundColor) || cs.backgroundImage !== 'none') && cs.visibility !== 'hidden') { const b = e.getBoundingClientRect();

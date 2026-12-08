@@ -103,7 +103,7 @@ document.addEventListener("DOMContentLoaded", function () {
       var awaited = t.on.indexOf(s.person) >= 0, wrote = pr.author === s.person;
       if (s.role === "waiting" ? !awaited : s.role === "author" ? !wrote : !(awaited || wrote)) return false;
     }
-    if (s.show === "unreviewed") return t.who === "review" && t.reason === "no review yet";
+    if (s.show === "unreviewed") return t.who === "review" && pr.action.do === "first_review";
     if (s.show === "approved") return t.who === "review" && pr.action.do !== "first_review";
     if (s.show === "ready") return pr.ready;
     if (s.show === "conflict") return pr.conflict;
@@ -133,6 +133,9 @@ document.addEventListener("DOMContentLoaded", function () {
     if (pr.turn.stale_approval.length) pill("warning", "approval stale", "Approved by " + pr.turn.stale_approval.join(", ") + " before the last push");
     else if (pr.turn.approved_by.length) pill("good", "approved", "By " + pr.turn.approved_by.join(", "));
     if (pr.turn.code_only) pill("warning", "pushed, no reply");
+    var clean = pr.turn.no_findings || [];
+    if (clean.length) pill("", clean.every(function (c) { return c.ai; }) ? "AI review: no findings" : "reviewed: no findings",
+      "Since the last push, by " + clean.map(function (c) { return c.by + (c.ai ? " (AI review from the author’s account)" : ""); }).join(", ") + ". Not an approval.");
     var now = live && live.changed && live.changed[pr.id];
     if (now) pill(now === "updated" ? "warning" : "critical", now === "updated" ? "changed since" : now + " since", "After this snapshot was taken; the row shows the earlier state");
     return out;
@@ -178,7 +181,7 @@ document.addEventListener("DOMContentLoaded", function () {
       add("Approved, more review required", next("further_review"), "Approved by someone; GitHub still requires another approval or a code owner’s.");
       add("Approved, waiting for checks", next("wait_for_checks"), "Approved on the current head; the checks are still running, or there are none.");
       add("Waiting on their author", prs.filter(function (p) { return p.turn.who === "author" && !p.draft; }));
-      add("Drafts", prs.filter(function (p) { return p.draft; }));
+      add("Drafts", prs.filter(function (p) { return p.draft && p.turn.who === "author"; }));
     } else if (by === "repo") {
       data.repos.forEach(function (r) { add(r, prs.filter(function (p) { return p.repo === r; })); });
     } else {

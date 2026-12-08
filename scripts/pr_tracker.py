@@ -250,6 +250,18 @@ def pushed_at(pr: dict) -> str:
     return max(filter(None, [commit.get("committedDate"), first]), default=pr["createdAt"])
 
 
+def no_findings(body: str, cfg: dict) -> bool:
+    """Does this comment or review report that it found nothing to change? It must say so
+    (`no_findings`: "no actionable issues", "no changes requested", "Verdict: APPROVE") and must not
+    also carry a finding (`findings`: a [P2] tag, "I found one issue", "changes needed"). When in
+    doubt the answer is no, and the comment is taken as asking the author for something."""
+    if not cfg.get("no_findings") or not body:
+        return False
+    if not re.search(cfg["no_findings"], body, re.I):
+        return False
+    return not (cfg.get("findings") and re.search(cfg["findings"], body, re.I | re.M))
+
+
 def events(pr: dict, cfg: dict) -> tuple[list[dict], list[dict]]:
     """(what others said, what the author said), each oldest first. Bots and automated notices are
     left out. A review the author's own account posts on the pull request (an AI review run from that
@@ -258,7 +270,12 @@ def events(pr: dict, cfg: dict) -> tuple[list[dict], list[dict]]:
 
     Every submitted review counts, with or without a summary: a review made only of inline comments
     is still a review. Of an open, current review thread both the comment that opened it and the
-    latest one count, so the reviewer who asked is kept when the author replies."""
+    latest one count, so the reviewer who asked is kept when the author replies.
+
+    A comment or a plain review that reports no findings asks for nothing: it is in neither list,
+    and is kept in `pr["_clean"]` for the page to show. From the author's own account it is not
+    someone else's review either, and the pull request still waits for one."""
+    pr["_clean"] = []
     mine = people(login(pr), cfg)
     bots, notices = set(cfg.get("bots", [])), cfg.get("notices", [])
     self_review = re.compile(cfg["self_review"], re.I) if cfg.get("self_review") else None
@@ -269,10 +286,13 @@ def events(pr: dict, cfg: dict) -> tuple[list[dict], list[dict]]:
             return
         seen.add((who, at, url))  # a thread's opening comment is also its latest until someone replies
         e = {"by": who, "at": at, "kind": kind, "excerpt": re.sub(r"\s+", " ", body or "").strip()[:240], "url": url}
-        if who in mine and not (kind == "comment" and self_review and self_review.search(body or "")):
+        ai = who in mine and kind == "comment" and bool(self_review and self_review.search(body or ""))
+        if who in mine and not ai:
             own.append(e)
+        elif kind in ("comment", "review") and no_findings(body, cfg):
+            pr["_clean"].append({"by": who, "at": at, "url": url, **({"ai": True} if ai else {})})
         else:
-            if who in mine:
+            if ai:
                 e["ai"] = True
             others.append(e)
 
@@ -300,8 +320,10 @@ def _later(iso: str, seconds: int) -> str:
 def whose_turn(pr: dict, cfg: dict, repo: str | None = None) -> dict:
     """Who a pull request waits on: {"who": author | reviewer | review, "on": [logins], "reason", "since", ...}.
 
-    author    a draft; a merge conflict; a failing check; or someone's comment, review or open review
-              thread that is newer than both the author's last push and last reply.
+    author    someone's comment, review or open review thread that is newer than both the author's
+              last push and last reply; a draft (unless the author's written reply to what was last
+              asked is the latest word, which hands it to whoever asked); a merge conflict; a failing
+              check.
               A check that was cancelled or went stale is the author's too: it has to be run again.
     reviewer  the author pushed or replied after a reviewer asked for something: the named reviewers
               are due another look. `code_only` marks a push with no written reply, which the
@@ -329,6 +351,11 @@ def whose_turn(pr: dict, cfg: dict, repo: str | None = None) -> dict:
     # What a reviewer said up to their own standing approval is settled by it (a minute's grace: the
     # inline comments of a review are dated before the review that carries them is submitted).
     settled = {w: _later(r["submittedAt"], 60) for w, r in approvals.items() if r["state"] == "APPROVED"}
+    # So is what they said before their own later review that found nothing: the reviewer (or the AI
+    # review run from the author's account) has looked again and has no more to ask.
+    for c in pr.get("_clean", []):
+        if approvals.get(c["by"], {}).get("state") != "CHANGES_REQUESTED":
+            settled[c["by"]] = max(settled.get(c["by"], ""), c["at"])
     # What still asks for something: an approval asks for nothing, and one reviewer's approval does
     # not settle what another asked.
     asked = [e for e in others if e["kind"] != "approval" and e["at"] > settled.get(e["by"], "")]
@@ -337,12 +364,20 @@ def whose_turn(pr: dict, cfg: dict, repo: str | None = None) -> dict:
     for r in sorted(((pr.get("latestOpinionatedReviews") or {}).get("nodes") or []) + pr["reviews"]["nodes"], key=lambda r: r.get("submittedAt") or ""):
         if (r.get("commit") or {}).get("oid"):
             reviewed[login(r)] = r["commit"]["oid"]  # the commit each reviewer last reviewed
-    base = {"approved_by": approved, "stale_approval": stale, "changes_requested_by": blocking, "reviewed": reviewed}
+    # Reviews that found nothing, made since the last push: by someone else, or (`ai`) run from the
+    # author's own account, which is not a second pair of eyes.
+    clean = [c for c in pr.get("_clean", []) if c["at"] >= pushed]
+    base = {"approved_by": approved, "stale_approval": stale, "changes_requested_by": blocking, "reviewed": reviewed, "no_findings": clean}
 
-    if pr["isDraft"]:
-        return {**base, "who": "author", "on": [login(pr)], "reason": "draft", "since": pr["createdAt"]}
     if last and last["at"] > max(pushed, replied):
         return {**base, "who": "author", "on": [login(pr)], "reason": said(last), "since": last["at"], "event": last}
+    if pr["isDraft"]:
+        # A draft is its author's, unless the author has answered in writing what someone last asked:
+        # then the conversation, not the draft flag, says whose move it is. A push alone does not
+        # hand a draft over; drafts are pushed to all the time.
+        if last and replied > last["at"]:
+            return {**base, "who": "reviewer", "on": [last["by"]], "reason": f"answered {last['kind']} (draft)", "since": replied, "event": last}
+        return {**base, "who": "author", "on": [login(pr)], "reason": "draft", "since": pr["createdAt"]}
     if pr["mergeable"] == "CONFLICTING":
         return {**base, "who": "author", "on": [login(pr)], "reason": "merge conflict", "since": pushed}
     if ci["state"] == "failing":
@@ -368,7 +403,9 @@ def whose_turn(pr: dict, cfg: dict, repo: str | None = None) -> dict:
     if approved and pr.get("reviewDecision") == "REVIEW_REQUIRED":
         # Approved by someone, and GitHub still requires review: a second approval, or a code owner's.
         return {**base, "who": "review", "on": [], "reason": "approved, more review required", "since": pushed}
-    return {**base, "who": "review", "on": [], "reason": "approved, not merged" if approved else "no review yet", "since": pushed}
+    seen = sorted({c["by"] for c in clean if not c.get("ai")})
+    waiting = "approved, not merged" if approved else f"reviewed without findings by {', '.join(seen)}, not approved" if seen else "no review yet"
+    return {**base, "who": "review", "on": [], "reason": waiting, "since": pushed}
 
 
 REF = re.compile(r"(?:TauCetiProject/)?(TauCeti[A-Za-z]*)#(\d+)|github\.com/TauCetiProject/(TauCeti[A-Za-z]*)/pull/(\d+)|(?<![\w/])#(\d+)")

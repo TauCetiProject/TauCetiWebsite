@@ -41,7 +41,9 @@ Every entry has `id` (`TauCetiWorker#673`), `url`, `title`, `author`, `since` (w
 | `answer` | Someone commented or reviewed after your last push and reply. `action.links.event` is where. | the author |
 | `fix_conflict`, `fix_checks`, `finish_draft` | The author's to do before anyone else can act. | the author |
 
-`action.why` is the reason in words. In a pull request's `turn`, `code_only: true` means the author answered a
+`action.why` is the reason in words. `turn.no_findings` lists the reviews since the last push that reported
+nothing to change (`ai: true`: run from the author's own account); they are not approvals, and a pull
+request with only those still needs a review from someone else. In a pull request's `turn`, `code_only: true` means the author answered a
 comment with a push and no written reply.
 
 ## Before you act

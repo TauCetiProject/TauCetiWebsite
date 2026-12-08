@@ -50,6 +50,17 @@ class WhoseTurn(unittest.TestCase):
     def test_a_draft_is_its_authors(self):
         self.assertEqual(self.turn(isDraft=True)["reason"], "draft")
 
+    def test_a_draft_whose_author_answered_waits_on_whoever_asked(self):
+        asked = comment("kim", "2026-12-03T00:00:00Z", "We'd like this narrower; I can push my branch here if it suits you.")
+        t = self.turn(isDraft=True, comments={"nodes": [asked, comment("alice", "2026-12-03T05:00:00Z", "Yes, please push it onto this PR.")]})
+        self.assertEqual((t["who"], t["on"], t["reason"]), ("reviewer", ["kim"], "answered comment (draft)"))
+        # before the answer it is the author's, because of the question and not of the draft
+        t = self.turn(isDraft=True, comments={"nodes": [asked]})
+        self.assertEqual((t["who"], t["reason"]), ("author", "comment by kim"))
+        # a push with no written reply does not hand a draft over
+        t = self.turn(isDraft=True, comments={"nodes": [comment("kim", "2026-12-01T12:00:00Z")]})
+        self.assertEqual((t["who"], t["reason"]), ("author", "draft"))
+
     def test_a_comment_after_the_last_push_is_the_authors_to_answer(self):
         t = self.turn(comments={"nodes": [comment("bob", "2026-12-03T00:00:00Z")]})
         self.assertEqual((t["who"], t["on"], t["reason"]), ("author", ["alice"], "comment by bob"))
@@ -94,6 +105,63 @@ class WhoseTurn(unittest.TestCase):
     def test_a_second_account_of_the_author_replies_for_the_author(self):
         t = tracker.whose_turn(pr(author={"login": "roed-math"}, comments={"nodes": [comment("bob", "2026-12-03T00:00:00Z"), comment("roed314", "2026-12-03T01:00:00Z", "Agreed, done.")]}), CFG)
         self.assertEqual((t["who"], t["on"]), ("reviewer", ["bob"]))
+
+    CLEAN = [
+        "Follow-up review of `ad68`. **Both previous findings are resolved. I found no additional actionable issues in this revision.**",
+        "Reviewed commit `b1d3`. **No changes requested; I found no actionable issues in this PR.** I checked the path.",
+        "🤖 AI-assisted review using ChatGPT, at `8cba`. No actionable issues found; no changes requested.",
+        "Reviewed `c80f` against `469c`. **No blocking correctness findings.** I checked the lock exchange.",
+        "Re-reviewed `86fa`. **All three P2 findings from the last round are fixed. I found no new actionable issues and have no further requested changes.**",
+        "🤖 AI review (claude) of 5efe. Verdict: APPROVE. Reviewed head: 5efe.",
+    ]
+    ASKING = [
+        "Reviewed `9ed9`. I found one issue to address.\n\n### [P2] Mint the signers token after the walk",
+        "🤖 AI-assisted review. Two changes requested:\n\n### 1. [P1] Make the fallback explicit",
+        "Re-reviewed `3c85`. **Seven of the eight previous findings are addressed.** I also found five further issues.",
+        "Reviewed head `1fa1`.\n\n### P2 — Make the new comment link forge-aware before merging",
+        "## Review: CHANGES NEEDED\nThe core filter looks sound. Three issues remain.",
+        "Reviewed `abc`. No blocking findings in the Fleet half, but I found one issue in the Worker half.",
+        "Could this be split so the production parts land first?",
+    ]
+
+    def test_which_reviews_say_they_found_nothing(self):
+        for body in self.CLEAN:
+            self.assertTrue(tracker.no_findings(body, CFG), body)
+        for body in self.ASKING:
+            self.assertFalse(tracker.no_findings(body, CFG), body)
+
+    def test_a_clean_ai_review_from_the_authors_account_asks_nothing_and_is_not_a_review(self):
+        t = self.turn(comments={"nodes": [comment("alice", "2026-12-03T00:00:00Z", self.CLEAN[0])]})
+        self.assertEqual((t["who"], t["reason"]), ("review", "no review yet"), "it still needs someone else's review")
+        self.assertEqual([(c["by"], c.get("ai")) for c in t["no_findings"]], [("alice", True)])
+        p = tracker.summarize("TauCetiWorker", pr(comments={"nodes": [comment("alice", "2026-12-03T00:00:00Z", self.CLEAN[0])]}), CFG)
+        self.assertEqual(tracker.action(p)["do"], "first_review")
+
+    def test_someone_elses_clean_review_is_not_a_question_and_not_an_approval(self):
+        t = self.turn(comments={"nodes": [comment("bob", "2026-12-03T00:00:00Z", self.CLEAN[1])]})
+        self.assertEqual((t["who"], t["on"], t["reason"], t["approved_by"]), ("review", [], "reviewed without findings by bob, not approved", []))
+        # one made before the last push says nothing about the head
+        t = self.turn(comments={"nodes": [comment("bob", "2026-12-01T00:00:00Z", self.CLEAN[1])]})
+        self.assertEqual((t["reason"], t["no_findings"]), ("no review yet", []))
+        # and an earlier unanswered question is not settled by a later clean review from someone else
+        t = self.turn(comments={"nodes": [comment("carol", "2026-12-03T00:00:00Z"), comment("bob", "2026-12-03T01:00:00Z", self.CLEAN[1])]})
+        self.assertEqual((t["who"], t["reason"]), ("author", "comment by carol"))
+
+    def test_a_clean_review_settles_what_the_same_reviewer_asked_before(self):
+        # an AI review from the author's account finds something, the author fixes and replies, the AI review comes back clean
+        history = [comment("alice", "2026-12-03T00:00:00Z", self.ASKING[0]), comment("alice", "2026-12-03T01:00:00Z", "Addressed in abc."),
+                   comment("alice", "2026-12-03T02:00:00Z", self.CLEAN[0])]
+        t = self.turn(comments={"nodes": history})
+        self.assertEqual((t["who"], t["on"], t["reason"]), ("review", [], "no review yet"), "not waiting on the author's own AI review")
+        # the same from another reviewer: their clean second look ends their request, and nobody else's
+        history = [comment("carol", "2026-12-02T12:00:00Z"), comment("bob", "2026-12-03T00:00:00Z", self.ASKING[0]),
+                   comment("alice", "2026-12-03T01:00:00Z", "Addressed in abc."), comment("bob", "2026-12-03T02:00:00Z", self.CLEAN[1])]
+        t = self.turn(comments={"nodes": history})
+        self.assertEqual((t["who"], t["on"]), ("reviewer", ["carol"]))
+
+    def test_a_changes_requested_review_is_never_read_as_clean(self):
+        t = self.turn(reviewDecision="CHANGES_REQUESTED", reviews={"nodes": [review("bob", "2026-12-03T00:00:00Z", "CHANGES_REQUESTED", body="No blocking findings in the first half.")]})
+        self.assertEqual((t["who"], t["reason"]), ("author", "changes requested by bob"))
 
     def test_a_review_posted_from_the_authors_account_asks_the_author(self):
         t = self.turn(comments={"nodes": [comment("alice", "2026-12-03T00:00:00Z", "Reviewed `abc`. I found one issue to address.")]})

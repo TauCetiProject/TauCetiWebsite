@@ -2005,7 +2005,9 @@
           unmeasured.forEach(label => {
             const text = scratch.append('g').attr('class', 'tau-label tau-label-' + label.kind).classed('is-active', !!label.active).classed('is-field', !!label.field).classed('is-landmark', !!label.landmark)
               .attr('transform', `scale(${1 / k})`).append('text').attr('text-anchor', label.anchor).attr('font-size', label.font);
-            label.lines.forEach((line, index) => { if (!widths.has(keyOf(label, line, index))) spans.push([keyOf(label, line, index), text.append('tspan').attr('x', 0).text(line).node()]); });
+            // Every line, in its order, so that each is styled as it is drawn (a card's first line is its heading); only the
+            // lines not measured yet are measured.
+            label.lines.forEach((line, index) => { const span = text.append('tspan').attr('x', 0).text(line).node(); if (!widths.has(keyOf(label, line, index))) spans.push([keyOf(label, line, index), span]); });
           });
           spans.forEach(([key, span]) => { if (!widths.has(key)) { try { widths.set(key, span.getComputedTextLength()); } catch (_) { /* detached */ } } });
           scratch.remove();

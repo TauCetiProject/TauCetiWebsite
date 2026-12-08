@@ -933,6 +933,22 @@ def check_small_chart(browser):
  print('small chart wheel',json.dumps({'scale':[k,k2],'off':off}),flush=True)
  record('A wheel zoom on a chart under 160 px keeps the point under the pointer',k2>k*1.05 and off<=1.5)
  small.close()
+def check_card_widths(page):
+ # The release of a sliding drag measures the names it left out on estimates in one batch (src/graph.js, renderLabels).
+ # A card's first line is its heading, set apart (smaller, in capitals): a body line measured while its heading's width
+ # is already known is measured as a body line, not as a heading. A card out of view is never placed, so it is measured.
+ widths=page.evaluate("""() => { const g=TauExplorer.graph,t=g.transform,k=t.k,heading='target',body='Smooth proper schemes over a field '+Date.now();
+  const headKey='9u|'+heading,bodyKey='9n|'+body,known=g.widthCache.has(headKey); if(!known)g.widthCache.set(headKey,30);
+  const card={id:'card:test-widths',nodeId:'test-widths',kind:'card',x:(-5000-t.x)/k,y:(-5000-t.y)/k,lines:[heading,body],font:9,anchor:'start',above:false,priority:15,active:false};
+  g.settleNames=true;g.renderLabels([card],k);const cached=g.widthCache.get(bodyKey);
+  const text=g.layers.label.append('g').attr('class','tau-label tau-label-card').attr('visibility','hidden').attr('transform','scale('+1/k+')').append('text').attr('font-size',9);
+  const first=text.append('tspan').attr('x',0).text(body).node(),asHeading=first.getComputedTextLength();
+  text.selectAll('tspan').remove();text.append('tspan').attr('x',0).text(heading);const asBody=text.append('tspan').attr('x',0).text(body).node().getComputedTextLength();
+  text.node().parentNode.remove();g.widthCache.delete(bodyKey);if(!known)g.widthCache.delete(headKey);g.scheduleRender();
+  return {cached,asBody,asHeading}; }""")
+ page.wait_for_timeout(300)
+ print('card widths',json.dumps(widths),flush=True)
+ record('A card\'s body line measured after its heading is measured as a body line',widths['cached'] is not None and abs(widths['asBody']-widths['asHeading'])>1 and abs(widths['cached']-widths['asBody'])<.01)
 def run_overview_checks(page,browser):
  global mp
  fit_all(page);page.screenshot(path=str(ROOT/'preview-desktop-universe.png'),animations='disabled')
@@ -1245,7 +1261,7 @@ with sync_playwright() as p:
  svg=page.evaluate('TauExplorer.graph.exportSVG()');svgpath=ROOT/'verified-universe.svg';svgpath.write_text(svg)
  record('SVG export contains the universe and no scripts','tau-galaxy-disc' in svg and '<script' not in svg and 'file:///' not in svg)
  svgp=page.context.new_page();svgp.goto(svgpath.as_uri());record('SVG export opens independently',svgp.locator('svg').count()==1);svgp.close()
- check_small_chart(browser)
+ check_card_widths(page);check_small_chart(browser)
  run_reference_checks(page,browser)
  record('No application exceptions',not errors)
  if url.startswith('file:'):record('No network requests needed',not requests)

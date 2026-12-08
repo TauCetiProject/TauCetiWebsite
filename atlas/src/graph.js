@@ -413,8 +413,9 @@
       this.plainChanged = () => { this.settlePan(true); this.alignTwinkles(); this.starsChanged(); };
       this.beforePrint = () => this.settlePan(true); window.addEventListener('beforeprint', this.beforePrint);
       listen(this.reducedMotion, this.starsChanged, true); listen(this.plainStars, this.plainChanged, true); document.addEventListener('visibilitychange', this.starsChanged);
-      // A tab hidden or a window left in the middle of a drag may never see its release: the slide ends there (settlePan).
-      this.panLost = () => { if (this.slide || this.wide || this.layer) this.settlePan(false); };
+      // A tab hidden or a window left in the middle of a drag may never see its release: the slide ends there (settlePan),
+      // and the names held for the drag are let go and placed afresh, as at a release (letGo; a blur calls it too).
+      this.panLost = () => { this.letGo(); if (this.slide || this.wide || this.layer) this.settlePan(false); };
       window.addEventListener('blur', this.panLost); document.addEventListener('visibilitychange', this.panLost);
       // Tab, anywhere on the page, moves the focus through the map's marks in the order of the settled scene: a released
       // drag's wide scene (which has the margins' marks too) is drawn narrow first, before the browser picks the next one.

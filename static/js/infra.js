@@ -1,5 +1,14 @@
-/* infra.html: data/infra-prs.json (scripts/pr_tracker.py), filtered and grouped in the page. The
-   filters live in the URL's fragment, so a view ("everything waiting on X") can be linked. */
+/* infra.html: infra-prs.json (scripts/pr_tracker.py), filtered and grouped in the page. The
+   filters live in the URL's fragment, so a view ("everything waiting on X") can be linked.
+
+   The snapshot comes from two places. The site's own copy (data/infra-prs.json) is made when the
+   site is built, hours apart, and always renders. The copy on the data branch (its address is the
+   snapshot's `live`) is rewritten every few minutes without a build; the page shows whichever is
+   newer and looks again every five minutes. On top of either, the page asks GitHub directly what
+   has changed since the snapshot, within what GitHub allows a browser that is not signed in: one
+   search each time (its own allowance), and a few questions about single pull requests out of
+   sixty an hour for the reader's address. When that is used up the page says so and shows the
+   snapshot as it is. */
 document.addEventListener("DOMContentLoaded", function () {
   "use strict";
   var TC = window.TC;
@@ -36,9 +45,20 @@ document.addEventListener("DOMContentLoaded", function () {
     var m = Math.round(ms / 60000);
     return m < 60 ? m + " min" : Math.floor(m / 60) + " h " + (m % 60) + " min";
   }
-  var live = null;   // what the live check found: {id: "merged" | "closed" | "updated"}, or an error
+  var live = null;   // what the live check found: {changed: {id: "merged" | "closed" | "updated"}, opened, more}, or {error}
+  var details = {};  // id -> {head, state, draft, at} read from GitHub since the snapshot, or {error}
+  var budget = { remaining: null, reset: 0 };   // GitHub's allowance for this reader's address, as its last answer gave it
+  var sourceNote = "";   // why the copy shown is not the data branch's, when it is not
+  var DETAILS_EACH = 8, KEEP_BACK = 15;   // single pull requests asked about unprompted each round; questions left for the reader's own clicks
+
+  function clock(ms) { return new Date(ms).toISOString().slice(11, 16) + " UTC"; }
+  // How old the snapshot may get before it is called stale: three refreshes it should have had.
+  function due() { return (data.refresh_minutes || data.refresh_hours * 60) * 60000; }
+  function stale() { return Date.now() - new Date(data.generated_at).getTime() > 3 * due(); }
+  function limited() { return budget.reset && budget.remaining === 0 && Date.now() < budget.reset; }
+
   function ageBox() {
-    var s = state(), old = Date.now() - new Date(data.generated_at).getTime(), due = data.refresh_hours * 3600000;
+    var s = state(), old = Date.now() - new Date(data.generated_at).getTime();
     var infra = data.repos.filter(function (r) { return data.mixed.indexOf(r) < 0; });
     var scope = s.repo ? [s.repo] : null;
     function link(text, href) { return TC.el("a", { href: href, text: text }); }
@@ -49,15 +69,19 @@ document.addEventListener("DOMContentLoaded", function () {
         link("open, awaiting " + s.person + "’s review", search(["is:open", "review-requested:" + s.person], scope)),
         link("open, involving " + s.person, search(["is:open", "involves:" + s.person], scope)));
     }
-    var kids = [TC.el("b", { text: "Snapshot from " + data.generated_at.replace("T", " ").slice(0, 16) + " UTC, " + duration(old) + " old." }),
-      document.createTextNode(" The site reads the repositories again about every " + data.refresh_hours + " hours" +
-        (old > 1.5 * due ? "; this one is overdue, so the last rebuild may have failed" : "") + "." +
+    var every = data.refresh_minutes && data.refresh_minutes < 120 ? data.refresh_minutes + " minutes" : data.refresh_hours + " hours";
+    var kids = [TC.el("b", { id: "infra-age-line", text: "Read from GitHub " + duration(old) + " ago, at " + data.generated_at.replace("T", " ").slice(0, 16) + " UTC." }),
+      document.createTextNode(" " + (data.source === "live" ? "This is the frequently refreshed copy, rewritten about every " + every
+        : "This is the copy made when the site was last built, about every " + every + (sourceNote ? " (" + sourceNote + ")" : "")) +
+        (stale() ? ". It is older than it should be: the refresh has not run, and a row may no longer be true. Check a pull request on GitHub before acting on it" : "") + "." +
         (data.failed.length ? " Not read this time: " + data.failed.map(function (r) {
           var at = data.collected && data.collected[r];
           return short(r) + (at ? " (its rows are from " + at.replace("T", " ").slice(0, 16) + " UTC)" : " (no rows)");
         }).join(", ") + "." : ""))];
-    if (live && live.error) kids.push(document.createTextNode(" GitHub could not be asked what has changed since (" + live.error + ")."));
-    else if (live) {
+    if (limited()) kids.push(TC.el("span", { id: "infra-limited", text: " GitHub answers no more questions from your address until " + clock(budget.reset) +
+      " (it allows sixty an hour to a browser that is not signed in), so nothing below is checked against it until then." }));
+    else if (live && live.error) kids.push(document.createTextNode(" GitHub could not be asked what has changed since (" + live.error + ")."));
+    if (live && !live.error) {
       var n = Object.keys(live.changed).length;
       kids.push(document.createTextNode(" Since then, in the infrastructure repositories: " + (n ? n + " of these pull requests changed (marked below)" : "none of these pull requests changed") +
         (live.opened.length ? ", and " + live.opened.length + " opened or reopened" : "") + (live.more ? "; GitHub listed only the latest 100 changes" : "") + "."));
@@ -66,8 +90,41 @@ document.addEventListener("DOMContentLoaded", function () {
     var list = TC.el("p", { class: "small" }, [document.createTextNode("Current on GitHub: ")]);
     links.forEach(function (l, i) { if (i) list.append(document.createTextNode(" · ")); list.append(l); });
     var box = TC.$("#infra-age");
-    box.className = "callout" + (old > 1.5 * due ? "" : " teal");
+    box.className = "callout" + (stale() ? " stale" : " teal");
     box.replaceChildren(TC.el("p", null, kids), list);
+    TC.$("#infra").classList.toggle("stale", stale());
+  }
+
+  /* ---------- asking GitHub, within its allowance ---------- */
+  function github(path) {
+    return fetch("https://api.github.com/" + path, { headers: { Accept: "application/vnd.github+json" } }).then(function (r) {
+      var left = r.headers.get("x-ratelimit-remaining"), reset = r.headers.get("x-ratelimit-reset");
+      // The search has an allowance of its own; only the other questions draw on the sixty an hour.
+      if (r.headers.get("x-ratelimit-resource") !== "search" && left !== null && reset) budget = { remaining: Number(left), reset: Number(reset) * 1000 };
+      if (r.status === 403 || r.status === 429) {
+        if (r.headers.get("x-ratelimit-resource") !== "search") budget = { remaining: 0, reset: reset ? Number(reset) * 1000 : Date.now() + 600000 };
+        throw new Error("its limit for anonymous questions is used up; try again " + (reset ? "after " + clock(Number(reset) * 1000) : "in a minute"));
+      }
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      return r.json();
+    });
+  }
+  // One pull request as it is now: has it new commits, is it still open. One question of the sixty.
+  function detail(pr) {
+    return github("repos/" + slug(pr.repo) + "/pulls/" + pr.number).then(function (now) {
+      details[pr.id] = { head: now.head && now.head.sha, state: now.merged_at ? "merged" : now.state, draft: !!now.draft, at: Date.now(), updated: now.updated_at };
+    }).catch(function (e) { details[pr.id] = { error: e.message || String(e), at: Date.now() }; });
+  }
+  // Of the pull requests the search says changed, ask about those on screen first, and only a few:
+  // the rest keep "changed since", which is true of them.
+  function refine() {
+    if (!live || live.error) return Promise.resolve();
+    var s = state();
+    var want = data.prs.filter(function (p) { return live.changed[p.id] === "updated" && !details[p.id]; })
+      .sort(function (a, b) { return matches(b, s) - matches(a, s); }).slice(0, DETAILS_EACH);
+    return want.reduce(function (chain, pr) {
+      return chain.then(function () { return limited() || (budget.remaining !== null && budget.remaining <= KEEP_BACK) ? null : detail(pr); });
+    }, Promise.resolve());
   }
 
   // One unauthenticated search: what changed in the infrastructure repositories since the snapshot.
@@ -75,8 +132,7 @@ document.addEventListener("DOMContentLoaded", function () {
   function liveCheck() {
     var infra = data.repos.filter(function (r) { return data.mixed.indexOf(r) < 0; });
     var q = ["is:pr", "updated:>" + data.generated_at].concat(infra.map(function (r) { return "repo:" + slug(r); })).join(" ");
-    return fetch("https://api.github.com/search/issues?per_page=100&sort=updated&q=" + encodeURIComponent(q), { headers: { Accept: "application/vnd.github+json" } })
-      .then(function (r) { if (!r.ok) throw new Error(r.status === 403 || r.status === 429 ? "its limit for anonymous questions is used up; try again in a minute" : "HTTP " + r.status); return r.json(); })
+    return github("search/issues?per_page=100&sort=updated&q=" + encodeURIComponent(q))
       .then(function (res) {
         var known = {}, hidden = {}, out = { changed: {}, opened: [], more: res.total_count > res.items.length };
         data.prs.forEach(function (p) { known[p.id] = p; });
@@ -111,6 +167,8 @@ document.addEventListener("DOMContentLoaded", function () {
     if (s.show === "ready") return pr.ready;
     if (s.show === "conflict") return pr.conflict;
     if (s.show === "failing") return pr.ci.state === "failing" || pr.ci.state === "incomplete";
+    if (s.show === "threads") return (pr.threads || {}).unanswered > 0;
+    if (s.show === "behind") return (pr.behind || []).length > 0;
     if (s.show === "code_only") return !!t.code_only;
     if (s.show === "nodraft") return !pr.draft;
     return true;
@@ -118,7 +176,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
   function waitsOn(pr) {
     var t = pr.turn;
-    if (t.who === "review") return { merge: "a merge", wait_for_checks: "its checks", further_review: "a further review",
+    if (t.who === "review") return { merge: "a merge", wait_for_checks: "its checks", further_review: "a further review", approve_run: "a maintainer to let its checks run",
       maintainer_approval: "a maintainer’s approval", approve: "an approval" }[pr.action.do] || "a first review";
     return t.on.join(", ") || "a reviewer";
   }
@@ -139,9 +197,43 @@ document.addEventListener("DOMContentLoaded", function () {
     var clean = pr.turn.no_findings || [];
     if (clean.length) pill("", clean.every(function (c) { return c.ai; }) ? "AI review: no findings" : "reviewed: no findings",
       "Since the last push, by " + clean.map(function (c) { return c.by + (c.ai ? " (AI review from the author’s account)" : ""); }).join(", ") + ". Not an approval.");
-    var now = live && live.changed && live.changed[pr.id];
-    if (now) pill(now === "updated" ? "warning" : "critical", now === "updated" ? "changed since" : now + " since", "After this snapshot was taken; the row shows the earlier state");
+    if (pr.ci.state === "awaiting_approval") pill("warning", "checks not run", "From a fork: a maintainer has to let its workflows run (" + (pr.ci.unapproved || []).join(", ") + ")");
+    var also = pr.ci.also_failing || {};
+    if (Object.keys(also).length) pill("", "also red elsewhere", Object.keys(also).map(function (n) {
+      return n + " is failing on " + also[n] + " other open pull request" + (also[n] > 1 ? "s" : "") + " of this repository right now"; }).join("; ") + ". That is seldom each one’s fault; nothing here can tell.");
+    var th = pr.threads || {};
+    if (th.unanswered) pill("warning", th.unanswered + " thread" + (th.unanswered > 1 ? "s" : "") + " unanswered", "Review threads whose last word is a reviewer’s, on unchanged lines, with no push since." + threadsNote(th));
+    else if (th.open) pill("", th.open + " thread" + (th.open > 1 ? "s" : "") + " unresolved", "None waits for the author." + threadsNote(th));
+    if ((pr.behind || []).length) pill("warning", "behind its base", pr.behind.map(short).join(", ") + " has commits this one does not contain: it needs them merged in");
+    if (pr.force_pushed && pr.force_pushed.after_review) pill("", "force-pushed", "By " + pr.force_pushed.by + " at " + pr.force_pushed.at.replace("T", " ").slice(0, 16) + " UTC, after a review: the commits that review saw may be gone");
+    var now = live && live.changed && live.changed[pr.id], d = details[pr.id];
+    if (d && !d.error) {
+      var when = "Asked of GitHub at " + clock(d.at) + "; the row shows the snapshot’s state";
+      if (d.state !== "open") pill("critical", d.state + " since", when);
+      else if (d.head && pr.head && d.head !== pr.head) pill("warning", "new commits since", when);
+      else if (d.updated > data.generated_at) pill("warning", "changed since", "No new commits: a comment, a review, a label or an edit. " + when);
+      else pill("good", "unchanged", when);
+    } else if (now) pill(now === "updated" ? "warning" : "critical", now === "updated" ? "changed since" : now + " since", "After this snapshot was taken; the row shows the earlier state");
+    else if (d && d.error) pill("", "not checked", "GitHub could not be asked (" + d.error + ")");
     return out;
+  }
+
+  function threadsNote(th) {
+    var parts = [];
+    if (th.replied) parts.push(th.replied + " where the author has the last word");
+    if (th.pushed_since) parts.push(th.pushed_since + " the author pushed after without replying");
+    if (th.outdated) parts.push(th.outdated + " on lines that have changed since");
+    return parts.length ? " Unresolved besides: " + parts.join(", ") + "." : "";
+  }
+
+  // "Check now": one question to GitHub about this pull request, when the reader wants to be sure.
+  function checker(pr) {
+    var b = TC.el("button", { type: "button", class: "check-now", text: "check now", title: "Ask GitHub whether this pull request has changed since the snapshot" });
+    b.addEventListener("click", function () {
+      b.disabled = true; b.textContent = "asking…";
+      (limited() ? Promise.resolve(details[pr.id] = { error: "its limit is used up until " + clock(budget.reset), at: Date.now() }) : detail(pr)).then(render);
+    });
+    return b;
   }
 
   function row(pr) {
@@ -150,11 +242,13 @@ document.addEventListener("DOMContentLoaded", function () {
     var title = [TC.el("a", { href: pr.url, text: short(pr.repo) + "#" + pr.number, class: "pr-id" }), document.createTextNode(" " + pr.title)];
     if (pr.note) title.push(TC.el("div", { class: "muted small", text: pr.note }));
     if (pr.stacked_on.length) title.push(TC.el("div", { class: "muted small", text: "Stacked on " + pr.stacked_on.map(function (d) { return short(d); }).join(", ") }));
-    return TC.el("tr", null, [
+    if ((pr.dependents || []).length) title.push(TC.el("div", { class: "muted small", text: "Stacked on it: " + pr.dependents.map(function (d) { return short(d); }).join(", ") }));
+    var d = details[pr.id], moved = (live && live.changed && live.changed[pr.id]) || (d && !d.error && (d.state !== "open" || d.head !== pr.head || d.updated > data.generated_at));
+    return TC.el("tr", { class: moved ? "moved" : null }, [
       TC.el("td", null, title),
       TC.el("td", { class: "who", text: pr.author }),
       TC.el("td", { class: "turn-" + t.who }, [TC.el("b", { text: waitsOn(pr) }), TC.el("div", { class: "muted small" }, [why, document.createTextNode(", " + age(t.since))])]),
-      TC.el("td", null, [TC.el("div", { class: "pills" }, pills(pr))]),
+      TC.el("td", null, [TC.el("div", { class: "pills" }, pills(pr).concat([checker(pr)]))]),
     ]);
   }
 
@@ -184,6 +278,7 @@ document.addEventListener("DOMContentLoaded", function () {
       add("Waiting for a maintainer’s approval", next("maintainer_approval"), "Nothing is failing; the repository merges a change to a human-owned path only on a maintainer’s approval.");
       add("Approved, more review required", next("further_review"), "Approved by someone; GitHub still requires another approval or a code owner’s.");
       add("Approved, waiting for checks", next("wait_for_checks"), "Approved on the current head; the checks are still running, or there are none.");
+      add("Approved, checks not allowed to run yet", next("approve_run"), "From a fork: its workflows run only once a maintainer lets them.");
       add("Waiting on their author", prs.filter(function (p) { return p.turn.who === "author" && !p.draft; }));
       add("Drafts", prs.filter(function (p) { return p.draft && p.turn.who === "author"; }));
     } else if (by === "repo") {
@@ -227,25 +322,72 @@ document.addEventListener("DOMContentLoaded", function () {
       TC.el("h3", { text: "Merged (" + merged.length + ")" }), TC.el("ul", { class: "resolved" }, merged.map(item)));
   }
 
-  TC.local("infra-prs.json").then(function (d) {
+  // Show a snapshot: the first one, or a newer one that replaces it.
+  var wired = false;
+  function use(d) {
     data = d;
-    var prs = d.prs, people = {};
+    var prs = d.prs, people = {}, chosen = wired ? state() : null;
     prs.forEach(function (p) { people[p.author] = 1; p.turn.on.forEach(function (w) { people[w] = 1; }); });
-    Object.keys(people).sort(function (a, b) { return a.toLowerCase() < b.toLowerCase() ? -1 : 1; }).forEach(function (w) { TC.$("#f-person").append(TC.el("option", { value: w, text: w })); });
-    d.repos.forEach(function (r) { TC.$("#f-repo").append(TC.el("option", { value: r, text: short(r) })); });
+    function options(sel, first, values, text) {
+      sel.replaceChildren.apply(sel, [sel.options[0]].concat(values.map(function (v) { return TC.el("option", { value: v, text: text ? text(v) : v }); })));
+    }
+    options(TC.$("#f-person"), null, Object.keys(people).sort(function (a, b) { return a.toLowerCase() < b.toLowerCase() ? -1 : 1; }));
+    options(TC.$("#f-repo"), null, d.repos, short);
+    // The same filters as before the newer snapshot came, where they still exist.
+    if (chosen) FILTERS.forEach(function (k) { var el = TC.$("#f-" + k); if (Array.prototype.some.call(el.options, function (o) { return o.value === chosen[k]; })) el.value = chosen[k]; });
     function count(f) { return prs.filter(f).length; }
     TC.set("open", TC.fmt(prs.length), count(function (p) { return p.draft; }) + " drafts · " + count(function (p) { return p.conflict; }) + " with conflicts");
     TC.set("ready", TC.fmt(count(function (p) { return p.ready; })), count(function (p) { return p.ready && p.turn.approved_by.length && !p.turn.stale_approval.length; }) + " of them approved");
     TC.set("author", TC.fmt(count(function (p) { return p.turn.who === "author" && !p.draft; })), "not counting drafts");
     TC.set("reviewer", TC.fmt(count(function (p) { return p.turn.who === "reviewer"; })), count(function (p) { return p.turn.code_only; }) + " pushed without a reply");
     TC.set("resolved", TC.fmt(d.resolved.length), "in the last " + d.resolved_days + " days");
-    readHash();
+    if (!wired) readHash();
+    live = null; details = {};   // what GitHub said was about the snapshot before
     render();
     resolved();
-    liveCheck().then(render);
-    setInterval(ageBox, 60000);
+    wired = true;
+  }
+  // What has changed since the snapshot shown, as far as GitHub will say.
+  function ask() { return limited() ? Promise.resolve(ageBox()) : liveCheck().then(render).then(refine).then(render); }
+
+  // The data branch's copy, if it can be read in a few seconds and is newer than what is shown.
+  function fresher() {
+    if (!data.live) return Promise.resolve(false);
+    var stop = new AbortController(), timer = setTimeout(function () { stop.abort(); }, 8000);
+    return fetch(data.live + "infra-prs.json", { cache: "no-cache", signal: stop.signal })
+      .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+      .then(function (d) {
+        clearTimeout(timer);
+        if (d.schema !== data.schema || !Array.isArray(d.prs) || !d.generated_at) throw new Error("not a snapshot this page can read");
+        if (d.generated_at <= data.generated_at) { if (data.source !== "live") sourceNote = "the frequently refreshed copy is older still"; return false; }
+        d.live = d.live || data.live;
+        sourceNote = "";
+        use(d);
+        return true;
+      }).catch(function (e) {
+        clearTimeout(timer);
+        if (data.source !== "live") sourceNote = "the frequently refreshed copy could not be read";
+        ageBox();
+        return false;
+      });
+  }
+  var looked = Date.now();
+  function again() {
+    looked = Date.now();
+    return fresher().then(ask);
+  }
+
+  TC.local("infra-prs.json").then(function (d) {
+    use(d);
     FILTERS.forEach(function (k) { TC.$("#f-" + k).addEventListener("change", function () { writeHash(); render(); }); });
     window.addEventListener("hashchange", function () { readHash(); render(); });
-    window.TCInfra = { live: function () { return live; } };
+    window.TCInfra = { live: function () { return live; }, details: function () { return details; }, data: function () { return data; },
+      budget: function () { return budget; }, again: again };
+    setInterval(ageBox, 60000);
+    // Every five minutes while the page is looked at, and when it is looked at again after longer.
+    setInterval(function () { if (!document.hidden) again(); }, 300000);
+    document.addEventListener("visibilitychange", function () { if (!document.hidden && Date.now() - looked > 300000) again(); });
+    // The site's copy is on screen; GitHub is asked only about the copy that stays.
+    return fresher().then(ask);
   }).catch(function (e) { TC.fail("#infra", e); TC.fail("#resolved", e); });
 });

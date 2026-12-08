@@ -1,5 +1,6 @@
-// infra.html against a fixture snapshot, with GitHub's search answered by a fixture: what the page
-// says changed since the snapshot.
+// infra.html against a fixture snapshot, with GitHub answered by fixtures: what the page says changed
+// since the snapshot, which of its two copies it shows, and what it does when the snapshot is stale or
+// GitHub will answer no more.
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -17,13 +18,13 @@ fs.mkdirSync(data);
 const SNAPSHOT = '2026-12-07T12:00:00Z';
 const row = (number, title, over = {}) => ({
   id: 'TauCetiWorker#' + number, repo: 'TauCetiWorker', number, title, url: 'https://github.com/TauCetiProject/TauCetiWorker/pull/' + number,
-  author: 'alice', draft: false, created: '2026-12-01T00:00:00Z', updated: '2026-12-02T00:00:00Z', pushed: '2026-12-02T00:00:00Z',
+  author: 'alice', draft: false, head: 'a'.repeat(40), created: '2026-12-01T00:00:00Z', updated: '2026-12-02T00:00:00Z', pushed: '2026-12-02T00:00:00Z',
   conflict: false, mergeable: 'MERGEABLE', ci: {state: 'green', failing: [], incomplete: [], flaky: []}, decision: null, labels: [],
   threads: {open: 0, current: 0}, ready: true, stacked_on: [], refs: [], group: null, note: null, rank: null,
   turn: {who: 'review', on: [], reason: 'no review yet', since: '2026-12-02T00:00:00Z', approved_by: [], stale_approval: [], changes_requested_by: [], reviewed: {}},
   action: {do: 'first_review', why: 'no review yet', links: {}}, ...over,
 });
-fs.writeFileSync(path.join(data, 'infra-prs.json'), JSON.stringify({
+const snapshot = (over = {}) => ({
   schema: 1, generated_at: SNAPSHOT, owner: 'TauCetiProject', repos: ['TauCeti', 'TauCetiWorker'], mixed: ['TauCeti'], refresh_hours: 3,
   failed: [], collected: {}, groups: [], resolved: [], resolved_days: 3,
   prs: [row(1, 'Shown and untouched'), row(2, 'Shown and updated'), row(3, 'Shown and merged'),
@@ -36,7 +37,9 @@ fs.writeFileSync(path.join(data, 'infra-prs.json'), JSON.stringify({
       since: '2026-12-02T00:00:00Z', approved_by: [], stale_approval: [], changes_requested_by: [], reviewed: {}},
       action: {do: 'approve', why: 'reviewed without findings by bob, not approved', links: {}}})],
   hidden: [{id: 'TauCetiWorker#4', repo: 'TauCetiWorker', number: 4, title: 'Hidden and updated', url: 'u', author: 'alice', why: 'Not infrastructure'}],
-}));
+  ...over,
+});
+fs.writeFileSync(path.join(data, 'infra-prs.json'), JSON.stringify(snapshot()));
 // What GitHub would answer to "updated since the snapshot" in the infrastructure repositories.
 const item = (number, title, over = {}) => ({
   number, title, state: 'open', html_url: 'https://github.com/TauCetiProject/TauCetiWorker/pull/' + number, created_at: '2026-12-01T00:00:00Z',
@@ -68,13 +71,25 @@ try {
   const page = await browser.newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(String(error)));
-  let asked = null;
+  let asked = null, singles = [], left = 50, refuse = false;
+  const cors = {'access-control-allow-origin': '*', 'access-control-expose-headers': 'X-RateLimit-Remaining, X-RateLimit-Reset, X-RateLimit-Resource'};
   await page.route('https://api.github.com/**', route => {
-    asked = new URL(route.request().url()).searchParams.get('q');
-    return route.fulfill({contentType: 'application/json', headers: {'access-control-allow-origin': '*'}, body: JSON.stringify(search)});
+    const at = new URL(route.request().url());
+    if (at.pathname === '/search/issues') {
+      asked = at.searchParams.get('q');
+      return route.fulfill({contentType: 'application/json', headers: {...cors, 'x-ratelimit-resource': 'search', 'x-ratelimit-remaining': '9', 'x-ratelimit-reset': '1'}, body: JSON.stringify(search)});
+    }
+    // One pull request: #2 has a new head, every other one is as the snapshot has it.
+    const number = Number(at.pathname.split('/').pop());
+    singles.push(number);
+    const limits = {...cors, 'x-ratelimit-resource': 'core', 'x-ratelimit-remaining': String(refuse ? 0 : --left), 'x-ratelimit-reset': String(Math.floor(Date.now() / 1000) + 1800)};
+    if (refuse) return route.fulfill({status: 403, contentType: 'application/json', headers: limits, body: '{"message":"API rate limit exceeded"}'});
+    return route.fulfill({contentType: 'application/json', headers: limits, body: JSON.stringify({
+      number, state: 'open', merged_at: null, draft: false, updated_at: number === 2 ? '2026-12-07T13:00:00Z' : '2026-12-02T00:00:00Z',
+      head: {sha: (number === 2 ? 'b' : 'a').repeat(40)}})});
   });
   await page.goto(url + '/infra.html');
-  await page.waitForFunction(() => window.TCInfra && window.TCInfra.live() !== null);
+  await page.waitForFunction(() => window.TCInfra && window.TCInfra.live() !== null && window.TCInfra.details()['TauCetiWorker#2']);
   const live = await page.evaluate(() => window.TCInfra.live());
 
   // The one question covers the infrastructure repositories only, since the snapshot.
@@ -95,7 +110,20 @@ try {
 
   const pills = await page.$$eval('table.infra tbody tr', rows => rows.map(r => [r.querySelector('.pr-id').textContent,
     [...r.querySelectorAll('.status-pill')].map(p => p.textContent).filter(t => /since/.test(t))]));
-  assert.deepEqual(pills.sort(), [['Worker#1', []], ['Worker#2', ['changed since']], ['Worker#3', ['merged since']], ['Worker#7', []], ['Worker#8', []], ['Worker#9', []]]);
+  // Of the changed ones, the open one is asked about by itself: it has new commits. The merged one needs no question.
+  assert.deepEqual(pills.sort(), [['Worker#1', []], ['Worker#2', ['new commits since']], ['Worker#3', ['merged since']], ['Worker#7', []], ['Worker#8', []], ['Worker#9', []]]);
+  assert.deepEqual(singles, [2]);
+  assert.equal(await page.$$eval('table.infra tr.moved .pr-id', ids => ids.map(i => i.textContent).sort().join()), 'Worker#2,Worker#3');
+  // The snapshot is days old and there is no fresher copy: the page says so, and still shows every row.
+  assert.match(box, /Read from GitHub .* ago, at 2026-12-07 12:00 UTC/);
+  assert.match(box, /copy made when the site was last built/);
+  assert.match(box, /older than it should be/);
+  assert.equal(await page.$eval('#infra-age', b => b.className), 'callout stale');
+  // "check now" asks about one pull request, in any repository.
+  await page.click('table.infra tr:has(.pr-id:text-is("Worker#1")) button.check-now');
+  await page.waitForFunction(() => window.TCInfra.details()['TauCetiWorker#1']);
+  assert.deepEqual(singles, [2, 1]);
+  assert.equal(await page.$eval('table.infra tr:has(.pr-id:text-is("Worker#1")) .pills', p => [...p.querySelectorAll('.status-pill')].map(x => x.textContent).join()), 'ready,unchanged');
   const waits = await page.$$eval('table.infra tbody tr', rows => rows.map(r => [r.querySelector('.pr-id').textContent, r.querySelector('td.turn-review b')?.textContent]));
   assert.deepEqual(waits.find(w => w[0] === 'Worker#9'), ['Worker#9', 'an approval']);
   // "no review yet" leaves out a pull request someone has reviewed without findings.
@@ -109,6 +137,64 @@ try {
   await page.waitForSelector('#infra .panel, #infra p');
   const approved = await page.$$eval('table.infra tbody tr .pr-id', ids => ids.map(i => i.textContent));
   assert.deepEqual(approved, ['Worker#7']);
+
+  // ----- the frequently refreshed copy: read from the address the site's copy names, shown when newer -----
+  const site = path.join(output, 'data', 'infra-prs.json'), branch = path.join(output, 'live');
+  fs.mkdirSync(branch);
+  const minutesAgo = m => new Date(Date.now() - m * 60000).toISOString().replace(/\.\d+Z$/, 'Z');
+  const fresh = snapshot({generated_at: minutesAgo(4), source: 'live', refresh_minutes: 10});
+  fresh.prs = [row(1, 'Shown and untouched'), row(11, 'Opened since the site was built', {
+    threads: {open: 5, current: 2, unanswered: 2, replied: 2, pushed_since: 1, outdated: 0}, stacked_on: ['TauCetiWorker#1'], behind: ['TauCetiWorker#1'], dependents: [],
+    ci: {state: 'awaiting_approval', failing: [], incomplete: [], flaky: [], unapproved: ['CI']}, ready: false})];
+  fresh.prs[0].dependents = ['TauCetiWorker#11'];
+  fs.writeFileSync(path.join(branch, 'infra-prs.json'), JSON.stringify(fresh));
+  fs.writeFileSync(site, JSON.stringify(snapshot({live: url + '/live/', source: 'site', refresh_minutes: 180})));
+  search.items = []; search.total_count = 0; singles = [];
+  await page.goto(url + '/infra.html');
+  await page.reload();
+  await page.waitForFunction(() => window.TCInfra && window.TCInfra.data().source === 'live' && window.TCInfra.live() !== null);
+  assert.deepEqual((await page.$$eval('table.infra tbody tr .pr-id', ids => ids.map(i => i.textContent))).sort(), ['Worker#1', 'Worker#11']);
+  const freshBox = await page.innerText('#infra-age');
+  assert.match(freshBox, /Read from GitHub [3-5] min ago/);
+  assert.match(freshBox, /frequently refreshed copy, rewritten about every 10 minutes/);
+  assert.doesNotMatch(freshBox, /older than it should be/);
+  assert.equal(await page.$eval('#infra-age', b => b.className), 'callout teal');
+  assert.match(asked, new RegExp('updated:>' + fresh.generated_at), 'GitHub is asked about the copy that is shown');
+  const eleven = await page.$eval('table.infra tr:has(.pr-id:text-is("Worker#11"))', r => r.innerText);
+  assert.match(eleven, /2 threads unanswered/);
+  assert.match(eleven, /behind its base/);
+  assert.match(eleven, /checks not run/);
+  assert.match(eleven, /Stacked on Worker#1/);
+  assert.match(await page.$eval('table.infra tr:has(.pr-id:text-is("Worker#1"))', r => r.innerText), /Stacked on it: Worker#11/);
+  await page.goto(url + '/infra.html#show=threads');
+  await page.reload();
+  await page.waitForFunction(() => window.TCInfra && window.TCInfra.data().source === 'live');
+  assert.deepEqual(await page.$$eval('table.infra tbody tr .pr-id', ids => ids.map(i => i.textContent)), ['Worker#11']);
+
+  // A fresher copy that is older than the site's, or cannot be read, leaves the site's copy up and says why.
+  fs.writeFileSync(path.join(branch, 'infra-prs.json'), JSON.stringify(snapshot({generated_at: '2026-12-01T00:00:00Z', source: 'live'})));
+  await page.goto(url + '/infra.html');
+  await page.reload();
+  await page.waitForFunction(() => window.TCInfra && window.TCInfra.live() !== null);
+  assert.match(await page.innerText('#infra-age'), /site was last built, about every 3 hours \(the frequently refreshed copy is older still\)/);
+  fs.unlinkSync(path.join(branch, 'infra-prs.json'));
+  await page.reload();
+  await page.waitForFunction(() => window.TCInfra && window.TCInfra.live() !== null);
+  assert.match(await page.innerText('#infra-age'), /\(the frequently refreshed copy could not be read\)/);
+  assert.equal((await page.$$('table.infra tbody tr')).length, 6, 'the site\'s snapshot is all there');
+
+  // ----- GitHub answers no more: the page says until when, and the rows stay -----
+  refuse = true;
+  await page.click('table.infra tr:has(.pr-id:text-is("Worker#7")) button.check-now');
+  await page.waitForSelector('#infra-limited');
+  assert.match(await page.innerText('#infra-limited'), /GitHub answers no more questions from your address until \d\d:\d\d UTC/);
+  assert.equal(await page.$eval('table.infra tr:has(.pr-id:text-is("Worker#7")) .pills', p => [...p.querySelectorAll('.status-pill')].map(x => x.textContent).join()), 'ready,approved,not checked');
+  assert.equal((await page.$$('table.infra tbody tr')).length, 6);
+  // and it does not go on asking
+  const before = singles.length;
+  await page.click('table.infra tr:has(.pr-id:text-is("Worker#8")) button.check-now');
+  await page.waitForFunction(() => window.TCInfra.details()['TauCetiWorker#8']);
+  assert.equal(singles.length, before, 'no question is sent while GitHub refuses them');
   assert.deepEqual(errors, []);
   console.log('infra-browser: ok');
 } finally {

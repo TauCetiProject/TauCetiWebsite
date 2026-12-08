@@ -300,7 +300,7 @@
       this.overlay = this.above.append('g').attr('class', 'tau-overlay').style('pointer-events', 'auto');
       this.selectedLinkId = null; this.hoveredLinkId = null;
       this.slide = null; this.slid = false; this.layer = false; this.wide = false; this.written = null; this.highlightDeferred = false;  // sliding pan (slideTo)
-      this.released = false; this.cover = null; this.idleTimer = 0; this.releaseDue = false;  // a released drag's wide scene (releasePan)
+      this.released = false; this.cover = null; this.idleTimer = 0; this.releaseDue = false; this.pressAt = null;  // a released drag's wide scene (releasePan)
       this.panStats = { slides: 0, rebases: 0, maxOffset: 0, wide: 0, released: 0, idle: 0 };
       // The universe spans thousands of times in scale, so a wheel or trackpad
       // step must move the camera a long way; a pinch keeps a gentler gain.
@@ -310,7 +310,8 @@
         // A pan at an unchanged scale, by a gesture, slides the two SVGs by a CSS translate within their overscan
         // (slideTo): nothing is written into them and nothing is drawn. Anything else rebases first, in the same event.
         // A press (or a wheel) keeps a released drag's wide scene from being drawn narrow while it lasts (releasePan).
-        .on('start.pan', () => { clearTimeout(this.idleTimer); this.idleTimer = 0; })
+        // Where the gesture began (pressAt): a drag goes wide only once it has moved past the click distance (slideTo).
+        .on('start.pan', () => { clearTimeout(this.idleTimer); this.idleTimer = 0; const t = d3.event.transform; this.pressAt = { x: t.x, y: t.y, k: t.k }; })
         .on('end.pan', () => this.releasePan())
         .on('zoom', () => { this.transform = d3.event.transform; const source = d3.event.sourceEvent; if (!source) this.fallbackSpots = null; else if (source.type === 'mousemove' || source.type === 'touchmove') this.holding = true; this.mirrorZoom();
           if (this.slideTo(this.transform, source)) { this.scheduleFocus(); this.queueStars(); return; }
@@ -1151,7 +1152,10 @@
       const base = this.slide, m = this.overscan, written = this.written;
       if (!sourceEvent || sourceEvent.type === 'wheel' || !this.overscanOn || this.selectedLinkId != null || (sourceEvent.touches && sourceEvent.touches.length > 1)) { this.endWide(); return false; }
       if (!this.wide) {
-        if (!written || t.k !== written.k || (t.x === written.x && t.y === written.y)) return false;
+        // A press that moves a few pixels is a click (d3's clickDistance): it draws each frame as without the sliding pan,
+        // and is never wide, so its end draws nothing more. Past that distance from where it began, the drag goes wide.
+        const at = this.pressAt;
+        if (!written || t.k !== written.k || (t.x === written.x && t.y === written.y) || !at || t.k !== at.k || Math.hypot(t.x - at.x, t.y - at.y) <= this.zoom.clickDistance()) return false;
         this.wide = true; this.panStats.wide++;
         this.rebase(sourceEvent); this.renderDue = false; this.render();
         return true;

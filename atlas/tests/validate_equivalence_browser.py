@@ -156,6 +156,8 @@ HITS = """(step) => { const box = TauExplorer.graph.container.getBoundingClientR
 #   - focus: the focused element's outline (style, width, colour, offset) when it is in root and has one.
 # Colours are computed values, so currentColor and CSS variables count as what they resolve to; ancestors' transforms
 # count through each mark's box and its stroke's scale, ancestors' opacity through the effective opacity.
+# An ancestor with an opacity below 1 is also named in its marks' context (its opacity and the first mark it holds):
+# a group faded as one is not the same picture as its marks each faded by as much. One at opacity 1 is not named.
 # Not covered: a shape's course inside an unchanged box (a path's d), changes below a tenth of a pixel, the cursor,
 # the page outside root but for the backgrounds behind it (DRAWN: its panels, the site bar), and CSS animations (the
 # steps wait for none to run).
@@ -180,7 +182,11 @@ DRAWN_OF = """(root, box) => { const r1 = v => Math.round(v * 10) / 10;
     if (indirect.has(e.localName)) { keep(e); return; }
     const cs = getComputedStyle(e); if (cs.display === 'none') return;
     const o = opacity * +cs.opacity; if (o <= 0) return;
-    const own = [cs.clipPath, cs.mask, cs.filter].filter(v => v && v !== 'none').concat(cs.mixBlendMode !== 'normal' ? [cs.mixBlendMode] : []).join(' ');
+    // An element with children and an opacity below 1 is composited as a group: its marks are drawn together, then
+    // faded, which is not the same picture as each mark faded by that much where they overlap. So the group is part
+    // of its marks' context: its opacity, and the count of marks drawn before it, which says which marks share it.
+    const group = +cs.opacity !== 1 && e.children.length ? 'group opacity ' + cs.opacity + ' from mark ' + (items.length + html.length + surfaces.length + canvases.length) : '';
+    const own = [cs.clipPath, cs.mask, cs.filter].filter(v => v && v !== 'none').concat(cs.mixBlendMode !== 'normal' ? [cs.mixBlendMode] : [], group ? [group] : []).join(' ');
     const ctx = own ? (context ? context + ' | ' : '') + own : context;
     if ((!none(cs.backgroundColor) || cs.backgroundImage !== 'none') && cs.visibility !== 'hidden') { const b = e.getBoundingClientRect();
       if (b.width && b.height && meets(b, 0)) surfaces.push([e.localName, owner(e), ...at(b), cs.backgroundColor, cs.backgroundImage, r1(o * 1000) / 1000]); }
@@ -403,10 +409,10 @@ def both_at(x, y, n=300, around=120):
 
 DRAWN_COLUMNS = {
     'items': ['tag', 'object', 'x', 'y', 'width', 'height', 'fill', 'fill-opacity', 'stroke', 'stroke-opacity', 'stroke-width',
-              'vector-effect', 'stroke width on screen', 'stroke-dasharray', 'stroke-linecap', 'stroke-linejoin', 'opacity', 'clip, mask, filter, blend, markers', 'text and font, or href'],
+              'vector-effect', 'stroke width on screen', 'stroke-dasharray', 'stroke-linecap', 'stroke-linejoin', 'opacity', 'clip, mask, filter, blend, group opacity, markers', 'text and font, or href'],
     'surfaces': ['tag', 'object', 'x', 'y', 'width', 'height', 'background-color', 'background-image', 'opacity'],
-    'html': ['tag', 'object', 'x', 'y', 'width', 'height', 'color', 'border', 'outline', 'font-size', 'font-weight', 'opacity', 'clip, mask, filter, blend', 'text', '::before and ::after'],
-    'canvases': ['width', 'height', 'opacity', 'clip, mask, filter, blend', 'pixels'],
+    'html': ['tag', 'object', 'x', 'y', 'width', 'height', 'color', 'border', 'outline', 'font-size', 'font-weight', 'opacity', 'clip, mask, filter, blend, group opacity', 'text', '::before and ::after'],
+    'canvases': ['width', 'height', 'opacity', 'clip, mask, filter, blend, group opacity', 'pixels'],
     'behind': ['background-color', 'background-image', 'opacity'],
 }
 DRAWN_PARTS = {'items': 'mark', 'surfaces': 'background', 'html': 'HTML element', 'defs': 'element of defs', 'canvases': 'canvas',

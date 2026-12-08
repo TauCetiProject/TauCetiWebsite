@@ -27,6 +27,7 @@ from artefacts import paper_artefacts  # noqa: E402
 from definitions_page import render as definitions_page  # noqa: E402
 from tauceti_progress import add_new_roadmaps as add_new_tauceti_roadmaps, apply as apply_tauceti_progress, fit_to_arxiv  # noqa: E402
 from tauceti_progress import load as load_tauceti_progress, load_readmes as load_tauceti_readmes, tauceti_only  # noqa: E402
+from tauceti_progress import refresh_roadmaps as refresh_tauceti_layers  # noqa: E402
 from tauceti_prs import add_proposed, load as load_tauceti_prs  # noqa: E402
 from tauceti_progress import REPOSITORY as TAUCETI_BLOB, load_arxiv_areas, matches as tauceti_rows  # noqa: E402
 from roadmap_dependencies import add_dependencies, follow_pull_requests  # noqa: E402
@@ -121,11 +122,14 @@ def link_roadmaps(atlas: dict, rows: dict, sources: dict, stale: frozenset = fro
     return dict(counts)
 
 
-def assemble(require_distances: bool = True, blueprints: Path | None = None) -> tuple:
+def assemble(require_distances: bool = True, blueprints: Path | None = None, current_layers: bool = False) -> tuple:
     """The atlas data, checked; and what the build report needs. Raises ValueError on any problem.
 
     require_distances=False lets a roadmap without a measured distance through at a provisional one:
-    promotion tries new work in the build before scripts/measure_distances.py has measured it."""
+    promotion tries new work in the build before scripts/measure_distances.py has measured it.
+    current_layers=True shows a Tau Ceti roadmap rewritten since the snapshot with the layers it has now
+    (tauceti_progress.refresh_roadmaps), as the published pages do; the campaign's own map keeps the
+    snapshot's layers, which its link packets and blueprints refer to."""
     atlas = json.loads(read_text("data/atlas.json"))
     # Retired roadmaps (data/roadmap-retirements.json) leave the atlas with
     # their layers and every link through them; overlays for them are ignored.
@@ -175,17 +179,23 @@ def assemble(require_distances: bool = True, blueprints: Path | None = None) -> 
     # Tau Ceti's own roadmaps take each layer's state from the Tau Ceti site's Progress page
     # (data/tauceti-progress.json, refreshed daily by scripts/tauceti_progress.py --fetch).
     board = load_tauceti_progress()
+    # A Tau Ceti roadmap rewritten since the snapshot (its layers renamed, added, dropped or regrouped) is shown with the
+    # layers it has now, read from the board and its current README; the snapshot's layers leave with everything
+    # recorded of them, and the tables read below leave them out, as they leave out a retired roadmap's.
+    replaced = refresh_tauceti_layers(atlas, board, load_tauceti_readmes()) if board and current_layers else set()
+    removed = retired_stages | replaced
     if board:
         apply_tauceti_progress(atlas, board)
     # The reviewed library audit marks layers that Mathlib or Tau Ceti already contain.
     coverage = load_coverage(ROOT)
     tauceti_roadmaps = {roadmap["id"] for roadmap in atlas["roadmaps"] if roadmap.get("origin") == "tauceti"}
     atlas["libraryStatuses"] = coverage_statuses(coverage, atlas["progress"]["stages"],
-                                                 {stage["id"] for stage in atlas["stages"] if stage.get("owner") in tauceti_roadmaps})
+                                                 {stage["id"] for stage in atlas["stages"] if stage.get("owner") in tauceti_roadmaps} - replaced)
     atlas["progress"]["stages"].update(atlas["libraryStatuses"])
     atlas["libraryCoverage"] = {"reviews": coverage.get("reviews", {}), "pendingReview": coverage.get("pendingReview", []),
-                                "layers": {sid: {"verdict": layer["verdict"], "duplicates": layer.get("duplicates", [])}
-                                           for sid, layer in coverage.get("layers", {}).items() if sid not in retired_stages}}
+                                "layers": {sid: {"verdict": layer["verdict"], "duplicates": [item for item in layer.get("duplicates", [])
+                                                                                            if not isinstance(item, dict) or item.get("layer") not in replaced]}
+                                           for sid, layer in coverage.get("layers", {}).items() if sid not in removed}}
     atlas["roadmapClassification"] = classification
     # Roadmaps are grouped into subject galaxies by the classification of their
     # references; the snapshot's own area assignment is superseded.
@@ -208,7 +218,7 @@ def assemble(require_distances: bool = True, blueprints: Path | None = None) -> 
     atlas["opportunities"]["areas"] = []
     atlas["opportunities"]["groups"] = []
     def keep_stage(key):
-        return key.split("::landmark:")[0] not in retired_stages
+        return key.split("::landmark:")[0] not in removed
     atlas["stagePresentation"] = {k: v for k, v in json.loads(read_text("data/stage-presentation.json")).items() if keep_stage(k)}
     for stage_id, item in dropped.items():
         atlas["stagePresentation"][stage_id] = {**atlas["stagePresentation"].get(stage_id, {}), **item}
@@ -279,7 +289,7 @@ def assemble(require_distances: bool = True, blueprints: Path | None = None) -> 
 
 def build(output: Path, blueprints: Path | None = None, variant: str | None = None, self_contained: bool = False) -> dict:
     # Only the campaign's own map shows the distances of its planned roadmaps; the published pages do not need them.
-    atlas, context = assemble(require_distances=variant == "campaign", blueprints=blueprints)
+    atlas, context = assemble(require_distances=variant == "campaign", blueprints=blueprints, current_layers=variant != "campaign")
     # Roadmaps Tau Ceti has accepted since the snapshot join the map from their READMEs, so each
     # one counts in the layers (and lowers the share complete) from the day the Progress page lists it.
     board, added = load_tauceti_progress(), []
@@ -512,7 +522,8 @@ def build(output: Path, blueprints: Path | None = None, variant: str | None = No
     if atlas.get("taucetiProgress"):
         report["taucetiProgress"] = {"exportedAt": atlas["taucetiProgress"]["exportedAt"], "roadmaps": len(atlas["taucetiProgress"]["roadmaps"]),
                                      "unplaced": len(atlas["taucetiProgress"]["unplaced"]), "layers": atlas["taucetiProgress"]["counts"], "added": added,
-                                     "readmeLayers": atlas["taucetiProgress"]["readmeLayers"]}
+                                     "readmeLayers": atlas["taucetiProgress"]["readmeLayers"],
+                                     "refreshedLayers": atlas["taucetiProgress"]["refreshedLayers"]}
     if atlas.get("proposals"):
         report["proposals"] = {key: atlas["proposals"][key] for key in ("openPulls", "pulls", "layers", "unplaced", "updatedAt")}
         report["proposals"]["roadmaps"] = len(atlas["proposals"]["roadmaps"])

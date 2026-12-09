@@ -225,6 +225,19 @@ try {
     threads: {open: 5, current: 2, unanswered: 2, replied: 2, pushed_since: 1, outdated: 0}, stacked_on: ['TauCetiWorker#1'], behind: ['TauCetiWorker#1'], dependents: [],
     ci: {state: 'awaiting_approval', failing: [], incomplete: [], flaky: [], unapproved: ['CI']}, ready: false})];
   fresh.prs[0].dependents = ['TauCetiWorker#11'];
+  fresh.chores = {declared: [
+    {id: 'progress-pins', text: 'Move the roadmap gate pin, then the worker pin', owner: 'roed-math', state: 'due', since: minutesAgo(90), done_when: [],
+      after: [{id: 'TauCetiProgress#77', state: 'merged', url: 'https://github.com/TauCetiProject/TauCetiProgress/pull/77', at: minutesAgo(90)}]},
+    // GitHub could not be asked about TauCeti#55156 this time: the chore shows its last answer
+    {id: 'backfill', text: 'Dispatch the label backfill', owner: null, state: 'blocked', since: null, done_when: [],
+      after: [{id: 'TauCeti#55156', state: 'open', url: 'https://github.com/TauCetiProject/TauCeti/pull/55156', at: null, last_read: minutesAgo(180)}]}],
+    unread: [{kind: 'pull request', id: 'TauCeti#55156', last_read: minutesAgo(180)}, {kind: 'owner', id: 'cbirkbeck', last_read: null},
+      {kind: 'pin', id: 'progress', last_read: minutesAgo(240)}],
+    pins: [{id: 'progress', name: 'TauCetiProgress in the gate and the worker', pinned: 'TauCetiProgress', branch: 'main', state: 'due', due_days: 0,
+      head: 'b'.repeat(40), head_at: minutesAgo(30), pinned_at: '2026-12-07T16:39:27Z', commits: 2, why: 'Move the gate first.', read_at: minutesAgo(240), last_read: minutesAgo(240),
+      places: [{repo: 'TauCetiRoadmap', path: '.github/workflows/sync-main.yml', values: ['a'.repeat(40)]}, {repo: 'TauCetiWorker', path: 'tauceti_worker/constants.py', values: ['a'.repeat(40)]}]},
+      {id: 'ci-tools', name: 'TauCetiTools in TauCetiCI', pinned: 'TauCetiTools', branch: 'main', state: 'unread', due_days: 30, head: null, head_at: null, commits: null,
+        places: [{repo: 'TauCetiCI', path: '.github/workflows/tests.yml', values: []}]}]};
   fs.writeFileSync(path.join(branch, 'infra-prs.json'), JSON.stringify(fresh));
   fs.writeFileSync(site, JSON.stringify(snapshot({live: url + '/live/', source: 'site', refresh_minutes: 180})));
   search.items = []; search.total_count = 0; singles = [];
@@ -244,6 +257,14 @@ try {
   assert.match(eleven, /checks not run/);
   assert.match(eleven, /Stacked on Worker#1/);
   assert.match(await page.$eval('table.infra tr:has(.pr-id:text-is("Worker#1"))', r => r.innerText), /Stacked on it: Worker#11/);
+  // Chores: what is due, what waits, and the pins.
+  const chores = await page.innerText('#chores');
+  assert.match(chores, /Due now \(1\)[\s\S]*Move the roadmap gate pin, then the worker pin \(roed-math\)[\s\S]*After Progress#77 \(merged\); due for 2 h/);
+  assert.match(chores, /Waiting for a pull request to merge \(1\)[\s\S]*Dispatch the label backfill[\s\S]*Waits for TauCeti#55156 \(open when last read, 3 h ago\)/);
+  assert.match(chores, /Pins to move \(2\)[\s\S]*behind\s+TauCetiProgress in the gate and the worker[\s\S]*GitHub could not be asked on the last read; this is as read 4 h ago\. Pinned at aaaaaaaaaa \(Dec 7\); Progress main is at bbbbbbbbbb, 2 commits later\. In Roadmap\/sync-main\.yml, Worker\/constants\.py\. Move the gate first\./);
+  assert.match(chores, /rule needs mending\s+TauCetiTools in TauCetiCI[\s\S]*the rule matches nothing/);
+  // What the chores could not read is said in their own section, as in the files.
+  assert.match(await page.innerText('#chores-incomplete'), /^Incomplete: GitHub could not be asked about TauCeti#55156 \(as last read, 3 h ago\), how GitHub spells cbirkbeck \(never answered: as declared\), the pin TauCetiProgress in the gate and the worker \(as last read, 4 h ago\) this time/);
   await page.goto(url + '/infra.html#show=threads');
   await page.reload();
   await page.waitForFunction(() => window.TCInfra && window.TCInfra.data().source === 'live');
@@ -274,6 +295,15 @@ try {
   await page.evaluate(() => window.TCInfra.again());
   assert.equal(await page.evaluate(() => window.TCInfra.details()['TauCetiWorker#1']), undefined);
   assert.equal(await pillsOf('Worker#1'), 'ready');
+  // Chores that could not be worked out are not "nothing due", and a repository not read is said in the section too.
+  fs.writeFileSync(path.join(branch, 'infra-prs.json'), JSON.stringify(Object.assign({}, newer, {generated_at: minutesAgo(0), failed: ['TauCetiWorker'],
+    collected: {TauCetiWorker: minutesAgo(120)}, chores: {declared: null, pins: [], unread: []}})));
+  await page.evaluate(() => window.TCInfra.again());
+  await page.waitForFunction(() => window.TCInfra.data().chores && window.TCInfra.data().chores.declared === null);
+  const unworked = await page.innerText('#chores');
+  // The table keeps Worker as the copy before read it; the chores are this copy's, from its older read of Worker.
+  assert.match(unworked, /Incomplete: GitHub could not be asked about the pull requests of Worker \(rows as read 2 h ago; the table above has a later read\)[\s\S]*The declared chores could not be worked out this time\./);
+  assert.doesNotMatch(unworked, /Due now|Nothing declared is due/);
 
   // ----- a closure the page knows is not a reopening -----
   // A run starts; the search sees #12 open after that; it merges and "check now" says so; the run reads
@@ -502,6 +532,8 @@ try {
   await page.waitForFunction(() => window.TCInfra && window.TCInfra.live() !== null);
   assert.match(await page.innerText('#infra-age'), /\(the frequently refreshed copy could not be read\)/);
   assert.equal((await page.$$('table.infra tbody tr')).length, 6, 'the site\'s snapshot is all there');
+  // A snapshot from before chores were tracked says nothing about them, which is not "nothing due".
+  assert.equal(await page.innerText('#chores'), 'This snapshot was made before chores were tracked: it says nothing about them.');
 
   // ----- GitHub answers no more: the page says until when, and the rows stay -----
   refuse = true;

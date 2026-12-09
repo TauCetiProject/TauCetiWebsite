@@ -52,6 +52,10 @@ the review app's tests pass against the data repository (`REVIEW_DATA_REPO`).
   For agents it also writes `data/infra/LOGIN.json` and `.md` (what waits on each person, with the next
   action and a link to what changed since their last review) and `data/infra/unreviewed.*`;
   `src/agent/infra.md`, served at `/infra.md`, is their guide.
+  The snapshot also carries `chores`, work that is nobody's pull request: the follow-ups the
+  annotations declare (`chores`: a line of text, the pull requests it comes `after`, an owner), each
+  blocked until those merge and due after, and the places `tracker/config.json` lists (`pins`) where
+  one repository holds another's commit, each current, behind or due by that pin's own allowance.
   The site's build makes these every few hours, and a deploy can wait hours more, so the page and
   agents read a fresher copy first: `scripts/tracker_live.sh` runs the generator incrementally
   (`--incremental`: it lists the pull requests and reads again only those whose listing changed, in

@@ -1,6 +1,7 @@
 import importlib.util
 import itertools
 import json
+import os
 from pathlib import Path
 import re
 import unittest
@@ -717,7 +718,7 @@ class GitHubStandIn:
         of the run (counting from 1) that fails."""
         calls = [0]
 
-        def graphql(query, owner=None, name=None, after=None):
+        def graphql(query, owner=None, name=None, after=None, **_):
             calls[0] += 1
             if name in fail or calls[0] == fail_call:
                 raise RuntimeError("no answer")
@@ -744,8 +745,8 @@ class GitHubStandIn:
         n["commits"] = dict(n["commits"], totalCount=over.get("commit_count", 1))
         return n
 
-    CFG_ONE = dict(CFG, owner="o", repos=[{"name": "Plain"}])
-    CFG_MIXED = dict(CFG, owner="o", repos=[{"name": "Mixed", "outside": ["Lib/"]}])
+    CFG_ONE = dict(CFG, owner="o", repos=[{"name": "Plain"}], pins=[])
+    CFG_MIXED = dict(CFG, owner="o", repos=[{"name": "Mixed", "outside": ["Lib/"]}], pins=[])
     SOON = "2999-01-01T00:00:00Z"   # after any cutoff
 
 
@@ -1355,6 +1356,31 @@ class Incremental(GitHubStandIn, unittest.TestCase):
         out = self.run_build({"Mixed": [self.listed(3, [".github/ci.yml"], title="progress: a report", updatedAt=self.SOON)]}, cache, cfg, incremental=True)
         self.assertEqual(out["prs"], [])
 
+    def test_a_prerequisite_is_where_github_says_it_is_whether_or_not_it_is_still_infrastructure(self):
+        # The GPT review of a477018: closed with infrastructure changes, reopened with library changes
+        # only, then merged, stayed `check`. Every history of three runs, read incrementally and in full:
+        # each run, a chore after it is blocked while it is open, looked at once closed, due once merged.
+        notes = {"chores": {"after": {"text": "After it", "after": ["Mixed#3"]}, "until": {"text": "Until it", "done_when": ["Mixed#3"]}}}
+        kinds = [(state, files) for state in ("OPEN", "CLOSED", "MERGED") for files in ("infra", "lib")]
+        want = {"OPEN": ("blocked", "due"), "CLOSED": ("check", "due"), "MERGED": ("due", "done")}
+        histories = 0
+        for repo, cfg in (("Mixed", self.CFG_MIXED), ("Plain", self.CFG_ONE)):
+            ask = {k: dict(v, **{w: [f"{repo}#3"] for w in ("after", "done_when") if w in v}) for k, v in notes["chores"].items()}
+            for incremental in (True, False):
+                for history in itertools.product(kinds, repeat=3):
+                    if any(a[0] == "MERGED" and b[0] != "MERGED" for a, b in zip(history, history[1:])):
+                        continue   # a merge is final
+                    cache = {}
+                    for i, (state, files) in enumerate(history):
+                        at = f"2999-01-0{i + 1}T00:00:00Z"
+                        node = self.listed(3, [".github/ci.yml"] if files == "infra" else ["Lib/A.lean"], headRefOid=("e" if files == "infra" else "f") * 40,
+                                           state=state, updatedAt=at, closedAt=None if state == "OPEN" else at, mergedAt=at if state == "MERGED" else None)
+                        out = self.run_build({repo: [node]}, cache, cfg, notes={"chores": ask}, incremental=incremental)
+                        got = {c["id"]: c["state"] for c in out["chores"]["declared"]}
+                        self.assertEqual((got["after"], got["until"]), want[state], (repo, incremental, history[:i + 1]))
+                    histories += 1
+        self.assertEqual(histories, 2 * 2 * (4 * 4 * 6 + 4 * 2 * 2 + 2 * 2 * 2))
+
     def test_a_pull_request_that_closed_between_runs_moves_to_the_resolved(self):
         cache, asked = {}, []
         self.run_build({"Plain": [self.listed(3), self.listed(4)]}, cache, self.CFG_ONE, incremental=True)
@@ -1426,7 +1452,7 @@ class Incremental(GitHubStandIn, unittest.TestCase):
             tracker.pages = real
 
     def test_after_a_repository_fails_only_it_is_read_whole(self):
-        cfg = dict(CFG, owner="o", repos=[{"name": "Plain"}, {"name": "Other"}])
+        cfg = dict(CFG, owner="o", repos=[{"name": "Plain"}, {"name": "Other"}], pins=[])
         repos = {"Plain": [self.listed(3)], "Other": [self.listed(8), self.listed(9)]}
         cache, asked = {}, []
         out = self.run_build(repos, cache, cfg, fail=["Other"], incremental=True)
@@ -1434,10 +1460,21 @@ class Incremental(GitHubStandIn, unittest.TestCase):
         out = self.run_build(repos, cache, cfg, asked=asked, incremental=True)
         self.assertEqual((sorted(asked), out["failed"], len(out["prs"])), ([8, 9], [], 3))
 
+    def test_the_snapshot_carries_the_chores_and_keeps_the_pins_between_full_runs(self):
+        real, reads = tracker.pins, []
+        tracker.pins = lambda cfg, now, earlier=None: reads.append(now) or [{"id": "p", "state": "current"}]
+        try:
+            cache = {}
+            first = self.run_build({"Plain": [self.listed(3)]}, cache, self.CFG_ONE, incremental=True)
+            second = self.run_build({"Plain": [self.listed(3)]}, cache, self.CFG_ONE, incremental=True)
+        finally:
+            tracker.pins = real
+        self.assertEqual((len(reads), first["chores"], second["chores"]), (1, {"declared": [], "pins": [{"id": "p", "state": "current"}], "unread": []}, first["chores"]))
+
     def test_a_rule_whose_first_read_failed_is_read_whole_when_it_succeeds(self):
         # The review's case: a cache warmed under one rule, the rule changed, the mixed repository's
         # first read under it fails while another succeeds, and the next run succeeds.
-        under = lambda outside: dict(CFG, owner="o", repos=[{"name": "Mixed", "outside": outside}, {"name": "Plain"}])
+        under = lambda outside: dict(CFG, owner="o", repos=[{"name": "Mixed", "outside": outside}, {"name": "Plain"}], pins=[])
         repos, cache = {"Mixed": [self.listed(3, ["Lib/A.lean"])], "Plain": [self.listed(8)]}, {}
         self.assertEqual([p["id"] for p in self.run_build(repos, cache, under(["Lib/"]), incremental=True)["prs"]], ["Plain#8"])
         out = self.run_build(repos, cache, under(["Other/"]), fail=["Mixed"], incremental=True)
@@ -1457,8 +1494,8 @@ class Incremental(GitHubStandIn, unittest.TestCase):
         import random
         rng = random.Random(7)
         T = lambda m: f"2999-01-01T00:{m:02d}:00Z"
-        rules = {"Lib": dict(CFG, owner="o", repos=[{"name": "Mixed", "outside": ["Lib/"]}, {"name": "Plain"}]),
-                 "Other": dict(CFG, owner="o", repos=[{"name": "Mixed", "outside": ["Other/"]}, {"name": "Plain"}])}
+        rules = {"Lib": dict(CFG, owner="o", repos=[{"name": "Mixed", "outside": ["Lib/"]}, {"name": "Plain"}], pins=[]),
+                 "Other": dict(CFG, owner="o", repos=[{"name": "Mixed", "outside": ["Other/"]}, {"name": "Plain"}], pins=[])}
 
         def github(step):
             """Both repositories after `step` minutes of changes."""
@@ -1525,6 +1562,496 @@ class Incremental(GitHubStandIn, unittest.TestCase):
         self.assertEqual((out["source"], out["refresh_minutes"], out["live"]), ("live", CFG["live"]["refresh_minutes"], CFG["live"]["url"]))
         out = self.run_build({"Plain": []}, {}, self.CFG_ONE)
         self.assertEqual((out["source"], out["refresh_minutes"]), ("site", 180))
+
+
+class Chores(unittest.TestCase):
+    """Follow-ups carried in handoff notes on 2026-12-08, and the pins they were about."""
+    NOTES = {"chores": {
+        "progress-pins": {"text": "Move the roadmap gate's TauCetiProgress pin, then the worker's", "after": ["TauCetiProgress#77"], "owner": "roed-math"},
+        "label-backfill": {"text": "Dispatch the label backfill for the 505 listed pull requests", "after": ["TauCeti#55156"]},
+        "auto-bump": {"text": "Land the auto-bump workflow", "after": ["TauCetiRoadmap#3514"], "done_when": ["TauCetiRoadmap#4999"]},
+        "now": {"text": "Delete the committed egg-info in TauCetiReview"}}}
+
+    def work(self, open_ids=(), resolved=(), elsewhere=None, memo=None):
+        prs = [{"id": i, "url": "u/" + i} for i in open_ids]
+        asked = []
+
+        def lookup(ids, cfg):
+            asked.extend(ids)
+            return {i: s for i, s in (elsewhere or {}).items() if i in ids}
+        out = tracker.chores(self.NOTES, prs, list(resolved), CFG, {} if memo is None else memo, lookup)
+        return {c["id"]: c for c in out}, asked
+
+    def test_a_chore_is_blocked_until_what_it_comes_after_has_merged(self):
+        merged = {"id": "TauCetiProgress#77", "outcome": "merged", "url": "u", "at": "2026-12-08T22:28:00Z"}
+        by, asked = self.work(open_ids=["TauCeti#55156", "TauCetiRoadmap#3514"], resolved=[merged])
+        self.assertEqual({i: c["state"] for i, c in by.items()}, {"progress-pins": "due", "label-backfill": "blocked", "auto-bump": "blocked", "now": "due"})
+        self.assertEqual((by["progress-pins"]["since"], by["progress-pins"]["owner"], by["now"]["since"]), ("2026-12-08T22:28:00Z", "roed-math", None))
+        self.assertEqual(asked, ["TauCetiRoadmap#4999"], "only what is neither open nor lately closed is asked after")
+
+    def test_one_closed_without_merging_or_not_found_wants_a_look(self):
+        closed = {"id": "TauCetiProgress#77", "outcome": "closed", "url": "u", "at": "2026-12-08T22:28:00Z"}
+        by, _ = self.work(open_ids=["TauCetiRoadmap#3514"], resolved=[closed])
+        self.assertEqual((by["progress-pins"]["state"], by["label-backfill"]["state"]), ("check", "check"))
+        self.assertEqual(by["label-backfill"]["after"], [{"id": "TauCeti#55156", "state": "unknown", "url": None, "at": None}])
+
+    def test_done_when_finishes_it_and_merged_ones_are_asked_after_once(self):
+        memo = {}
+        old = {"TauCetiRoadmap#3514": {"state": "merged", "at": "2026-12-01T00:00:00Z", "url": "u"}, "TauCetiRoadmap#4999": {"state": "open", "at": None, "url": "u"},
+               "TauCetiProgress#77": {"state": "merged", "at": "2026-12-08T22:28:00Z", "url": "u"}, "TauCeti#55156": {"state": "merged", "at": "2026-12-09T00:00:00Z", "url": "u"}}
+        by, asked = self.work(elsewhere=old, memo=memo)
+        self.assertEqual((by["auto-bump"]["state"], by["auto-bump"]["since"], len(asked)), ("due", "2026-12-01T00:00:00Z", 4))
+        old["TauCetiRoadmap#4999"] = {"state": "merged", "at": "2026-12-10T00:00:00Z", "url": "u"}
+        by, asked = self.work(elsewhere=old, memo=memo)
+        self.assertEqual((by["auto-bump"]["state"], asked), ("done", ["TauCetiRoadmap#4999"]))
+
+    def test_one_closed_without_merging_is_asked_after_again_since_it_can_reopen(self):
+        memo, seen = {}, []
+        later = {"TauCetiRoadmap#3514": {"state": "merged", "at": "2026-12-01T00:00:00Z", "url": "u"}, "TauCetiRoadmap#4999": {"state": "open", "at": None, "url": "u"},
+                 "TauCeti#55156": {"state": "merged", "at": "2026-12-01T00:00:00Z", "url": "u"}}
+        for state, at in (("closed", "2026-12-08T00:00:00Z"), ("open", None), ("merged", "2026-12-10T00:00:00Z")):
+            by, asked = self.work(elsewhere=dict(later, **{"TauCetiProgress#77": {"state": state, "at": at, "url": "u"}}), memo=memo)
+            seen.append((by["progress-pins"]["state"], "TauCetiProgress#77" in asked))
+        self.assertEqual(seen, [("check", True), ("blocked", True), ("due", True)])
+        by, asked = self.work(elsewhere=later, memo=memo)
+        self.assertEqual((by["progress-pins"]["state"], "TauCetiProgress#77" in asked), ("due", False), "a merge is final: not asked after again")
+        # a closed one remembered by an earlier version of the cache is asked after again too, and
+        # the cache then holds the new answer, which stands in only if GitHub cannot be asked
+        memo = {"TauCetiProgress#77": {"state": "closed", "at": "2026-12-08T00:00:00Z", "url": "u"}}
+        by, asked = self.work(elsewhere=dict(later, **{"TauCetiProgress#77": {"state": "open", "at": None, "url": "u"}}), memo=memo)
+        self.assertEqual((by["progress-pins"]["state"], "TauCetiProgress#77" in asked, memo["TauCetiProgress#77"]["state"]), ("blocked", True, "open"))
+
+    PIN = {"id": "progress", "name": "TauCetiProgress in the gate and the worker", "pinned": "TauCetiProgress", "due_days": 0, "places": [
+        {"repo": "TauCetiRoadmap", "path": ".github/workflows/sync-main.yml", "pattern": next(p for p in CFG["pins"] if p["id"] == "progress")["places"][0]["pattern"]},
+        {"repo": "TauCetiWorker", "path": "tauceti_worker/constants.py", "pattern": next(p for p in CFG["pins"] if p["id"] == "progress")["places"][-1]["pattern"]}]}
+    A, B = "21674b78fff75fe4f9cf14d219ccf4b74fc6028c", "b" * 40
+
+    def pins(self, gate, ref, worker, head, pinned_at="2026-12-07T16:39:27Z", due_days=0, now="2026-12-08T23:00:00Z"):
+        files = {"TauCetiRoadmap": ("    uses: TauCetiProject/TauCetiProgress/.github/workflows/merge.yml@%s\n    with:\n      progress_ref: %s\n" % (gate, ref)) if gate else None,
+                 "TauCetiWorker": 'PROGRESS_REF = os.environ.get("TAUCETI_PROGRESS_REF", "%s")\n' % worker}
+
+        def read(query, owner=None, name=None, **_):
+            if "HEAD:" in query:
+                return {"repository": {"f0": {"text": files[name]} if files[name] else None}}
+            if "history(" in query:
+                return {"repository": {"ref": {"target": {"history": {"totalCount": 2}}}}}
+            return {"repository": {"ref": {"target": {"oid": head, "committedDate": "2026-12-08T22:28:17Z"}}, "c0": {"committedDate": pinned_at}, "c1": {"committedDate": "2026-12-08T00:00:00Z"}}}
+        return tracker.pins(dict(CFG, pins=[dict(self.PIN, due_days=due_days)]), now, read)[0]
+
+    def test_a_pin_is_current_behind_due_or_in_disagreement(self):
+        self.assertEqual(self.pins(self.A, self.A, self.A, self.A)["state"], "current")
+        # TauCetiProgress main moved two commits past the pin on 2026-12-08: due at once, for a pin with no allowance
+        p = self.pins(self.A, self.A, self.A, self.B)
+        self.assertEqual((p["state"], p["commits"], p["head"], [x["values"] for x in p["places"]]), ("due", 2, self.B, [[self.A], [self.A]]))
+        # the same a day into a week's allowance is only behind
+        self.assertEqual(self.pins(self.A, self.A, self.A, self.B, due_days=7)["state"], "behind")
+        self.assertEqual(self.pins(self.A, self.A, self.A, self.B, due_days=7, now="2026-12-20T00:00:00Z")["state"], "due")
+        # the gate moved and the worker did not, or the workflow and its own input disagree
+        self.assertEqual(self.pins(self.B, self.B, self.A, self.B)["state"], "differs")
+        self.assertEqual(self.pins(self.B, self.A, self.B, self.B)["state"], "differs")
+
+    def test_a_file_the_rule_no_longer_matches_is_said_not_guessed(self):
+        p = self.pins(None, None, self.A, self.A)
+        self.assertEqual((p["state"], [x["values"] for x in p["places"]]), ("unread", [[], [self.A]]))
+
+    def test_the_rules_match_the_lines_as_they_stand_in_the_repositories(self):
+        lines = {"worker-review": '    "tauceti-review @ git+https://github.com/TauCetiProject/TauCetiReview@692f602ea622a137a6371c6aa6e392e020343503",',
+                 "worker-tools-ci": 'tools-rev = "7c2ee974b3fe357424d07f6acdc9afd9f92a4e6f"',
+                 "roadmap-tauceti": '      "rev": "2fd255d997f47c0b5d834ee416c7015d55444ce5",\n      "name": "TauCeti",\n      "rev": "1b1ccf4b088b32fa3f23f2de1127433254a81e1e",\n      "name": "mathlib",',
+                 "progress-tools": 'dependencies = ["tauceti-tools @ git+https://github.com/TauCetiProject/TauCetiTools@2177f5f0362dadd878c3892c8398c5efac86da16"]',
+                 "ci-tools": "          repository: TauCetiProject/TauCetiTools\n          ref: a8b16c3dd0c0730a1963052cb520808e161222ef\n          path: .tauceti-tools"}
+        for pin in CFG["pins"]:
+            if pin["id"] in lines:
+                found = re.findall(pin["places"][0]["pattern"], lines[pin["id"]])
+                self.assertEqual(len(found), 1, pin["id"])
+                self.assertRegex(found[0], r"^[0-9a-f]{40}$")
+
+    def test_the_files_for_agents_carry_the_chores(self):
+        import tempfile
+        declared = [{"id": "progress-pins", "text": "Move the pins", "owner": "alice", "state": "due", "since": "2026-12-08T22:28:00Z",
+                     "after": [{"id": "TauCetiProgress#77", "state": "merged", "url": "https://example.org/77", "at": "2026-12-08T22:28:00Z"}], "done_when": []},
+                    {"id": "later", "text": "Dispatch the backfill", "owner": "alice", "state": "blocked", "since": None,
+                     "after": [{"id": "TauCeti#55156", "state": "open", "url": "https://example.org/55156", "at": None}], "done_when": []}]
+        s = tracker.summarize("TauCetiWorker", pr(), CFG)
+        s["group"] = None
+        s["action"] = tracker.action(s)
+        result = {"generated_at": "2026-12-09T00:00:00Z", "refresh_hours": 3, "failed": [], "collected": {}, "prs": [s],
+                  "chores": {"declared": declared, "pins": [self.pins(self.A, self.A, self.A, self.B)]}}
+        with tempfile.TemporaryDirectory() as d:
+            tracker.write_queues(Path(d), result, "https://example.org/")
+            mine = (Path(d) / "infra/alice.md").read_text()
+            self.assertIn("## Chores of yours that are due (1)", mine)
+            self.assertIn("- `due` Move the pins (for alice): after [TauCetiProgress#77](https://example.org/77) merged; due since 2026-12-08T22:28Z", mine)
+            self.assertNotIn("Dispatch the backfill", mine)
+            everything = (Path(d) / "infra/chores.md").read_text()
+            self.assertIn("## Waiting for a pull request to merge (1)", everything)
+            self.assertIn("- `due` TauCetiProgress in the gate and the worker: TauCetiProgress main is at bbbbbbbbbbbb, 2 commits later.", everything)
+            self.assertEqual([c["id"] for c in json.loads((Path(d) / "infra/alice.json").read_text())["chores"]], ["progress-pins"])
+            self.assertEqual(json.loads((Path(d) / "infra/chores.json").read_text())["pins"][0]["state"], "due")
+
+    class FakeGitHub:
+        """`gh api graphql` as it answers: a reference that does not exist is an error for the whole
+        request (exit 1) that still carries the data of the others."""
+        PRS = {"TauCetiProgress": {12: "MERGED", 13: "OPEN", 14: "CLOSED"}, "TauCetiTools": {5: "MERGED"}}
+
+        def __init__(self, broken=()):
+            self.broken, self.calls = set(broken), 0
+
+        def __call__(self, args, capture_output=True, text=True):
+            import subprocess
+            self.calls += 1
+            query = next(a for a in args if a.startswith("query="))
+            name = next((a[5:] for a in args if a.startswith("name=")), None)
+            data, errors = {}, []
+            if name in self.broken or (name is None and "users" in self.broken):
+                return subprocess.CompletedProcess(args, 1, json.dumps({"data": None, "errors": [{"type": "INTERNAL", "message": "Something went wrong"}]}), "gh: Something went wrong")
+            if name is not None and name not in self.PRS:
+                data, errors = {"repository": None}, [{"type": "NOT_FOUND", "path": ["repository"], "message": "Could not resolve to a Repository"}]
+            elif name is not None:
+                data = {"repository": {}}
+                for alias, n in re.findall(r"(p\d+): pullRequest\(number: (\d+)\)", query):
+                    state = self.PRS[name].get(int(n))
+                    data["repository"][alias] = {"number": int(n), "state": state, "title": "t", "url": f"u/{n}", "mergedAt": "2026-12-08T00:00:00Z" if state == "MERGED" else None,
+                                                 "closedAt": None if state == "OPEN" else "2026-12-08T00:00:00Z"} if state else None
+                    if not state:
+                        errors.append({"type": "NOT_FOUND", "path": ["repository", alias], "message": f"Could not resolve to a PullRequest with the number of {n}."})
+            else:
+                for alias, who in re.findall(r'(u\d+): user\(login: "([^"]+)"\)', query):
+                    known = {"cbirkbeck": "CBirkbeck", "roed-math": "roed-math"}.get(who.lower())
+                    data[alias] = {"login": known} if known else None
+                    if not known:
+                        errors.append({"type": "NOT_FOUND", "path": [alias], "message": f"Could not resolve to a User with the login of '{who}'."})
+            body = json.dumps({"data": data, **({"errors": errors} if errors else {})})
+            return subprocess.CompletedProcess(args, 1 if errors else 0, body, "gh: " + errors[0]["message"] if errors else "")
+
+    def declared(self, notes, github, prs=()):
+        real = tracker.subprocess.run
+        tracker.subprocess.run = github
+        try:
+            return {c["id"]: c for c in tracker.chores(notes, list(prs), [], CFG, {})}
+        finally:
+            tracker.subprocess.run = real
+
+    def test_a_reference_that_does_not_exist_changes_only_the_chores_that_name_it(self):
+        # The GPT review of a477018: TauCetiProgress#12 merged, and a typo TauCetiProgress#999999999 beside it.
+        notes = {"chores": {"after": {"text": "a", "after": ["TauCetiProgress#12"]}, "until": {"text": "b", "done_when": ["TauCetiProgress#12"]},
+                            "typo": {"text": "c", "after": ["TauCetiProgress#999999999"]}}}
+        github = self.FakeGitHub()
+        by = self.declared(notes, github)
+        self.assertEqual({i: c["state"] for i, c in by.items()}, {"after": "due", "until": "done", "typo": "check"})
+        self.assertEqual(github.calls, 1, "a missing number is an answer, not a failure to retry")
+        # Every set of references, each in a chore of its own: a chore's state is the one it has alone.
+        refs = ["TauCetiProgress#12", "TauCetiProgress#13", "TauCetiProgress#14", "TauCetiProgress#999999999", "TauCetiTools#5", "TauCetiTools#77", "TauCetiNope#1"]
+        alone = {r: self.declared({"chores": {"x": {"text": "x", "after": [r]}}}, self.FakeGitHub())["x"]["state"] for r in refs}
+        self.assertEqual(alone, {"TauCetiProgress#12": "due", "TauCetiProgress#13": "blocked", "TauCetiProgress#14": "check", "TauCetiProgress#999999999": "check",
+                                 "TauCetiTools#5": "due", "TauCetiTools#77": "check", "TauCetiNope#1": "check"})
+        for k in range(2, len(refs) + 1):
+            for chosen in itertools.combinations(refs, k):
+                by = self.declared({"chores": {f"c{i}": {"text": r, "after": [r]} for i, r in enumerate(chosen)}}, self.FakeGitHub())
+                self.assertEqual({c["text"]: c["state"] for c in by.values()}, {r: alone[r] for r in chosen}, chosen)
+        # Any other error still fails the repository's request, and only that one.
+        by = self.declared({"chores": {f"c{i}": {"text": r, "after": [r]} for i, r in enumerate(refs)}}, self.FakeGitHub(broken={"TauCetiTools"}))
+        self.assertEqual({c["text"]: c["state"] for c in by.values()}, dict(alone, **{"TauCetiTools#5": "check"}))
+        # and a failed request is not GitHub saying that there is no such pull request
+        self.assertEqual({c["text"]: c["after"][0]["state"] for c in by.values() if c["text"].startswith("TauCetiTools") or "999" in c["text"]},
+                         {"TauCetiTools#5": "unread", "TauCetiTools#77": "unread", "TauCetiProgress#999999999": "unknown"})
+
+    def test_an_owner_is_one_account_whatever_the_case_it_is_written_in(self):
+        # The GPT review of a477018: a pull request by CBirkbeck and a chore for "cbirkbeck" made two feeds.
+        import tempfile
+        s = tracker.summarize("TauCetiWorker", pr(author={"login": "CBirkbeck"}), CFG)
+        s["group"] = None
+        s["action"] = tracker.action(s)
+        # alice pushed after CBirkbeck asked for changes: it waits on CBirkbeck
+        awaited = tracker.summarize("TauCetiWorker", pr(number=8, reviews={"nodes": [review("CBirkbeck", "2026-12-01T12:00:00Z", "CHANGES_REQUESTED", "9" * 40, "Please fix.")]}), CFG)
+        awaited["group"], awaited["action"] = None, tracker.action(awaited)
+        self.assertEqual(awaited["turn"]["on"], ["CBirkbeck"])
+        for rows in ([s], [awaited], []):
+            for spellings in (["cbirkbeck"], ["CBIRKBECK", "CBirkbeck"], ["cbirkbeck", "CBirkbeck", "cBiRkBeCk"]):
+                notes = {"chores": {f"c{i}": {"text": f"Chore {i}", "owner": w} for i, w in enumerate(spellings)}}
+                declared = list(self.declared(notes, self.FakeGitHub(), rows).values())
+                self.assertEqual({c["owner"] for c in declared}, {"CBirkbeck"}, (rows, spellings))
+                result = {"generated_at": "2026-12-09T00:00:00Z", "refresh_hours": 3, "failed": [], "collected": {}, "prs": rows, "chores": {"declared": declared, "pins": []}}
+                with tempfile.TemporaryDirectory() as d:
+                    tracker.write_queues(Path(d), result, "https://example.org/")
+                    people = json.loads((Path(d) / "infra/index.json").read_text())["people"]
+                    self.assertEqual([p for p in people if p.lower() == "cbirkbeck"], ["CBirkbeck"], (rows, spellings))
+                    mine = json.loads((Path(d) / "infra/CBirkbeck.json").read_text())
+                    self.assertEqual(len(mine["chores"]), len(spellings))
+                    self.assertEqual(len(mine["waiting_on_you"]) + len(mine["yours_waiting_on_others"]), len(rows))
+                    self.assertEqual(sorted(f.name for f in (Path(d) / "infra").glob("*irk*")), ["CBirkbeck.json", "CBirkbeck.md"])
+        # An owner GitHub does not know keeps the spelling declared, and still has one feed.
+        notes = {"chores": {"a": {"text": "a", "owner": "Nobody-Here"}, "b": {"text": "b", "owner": "nobody-here"}}}
+        declared = list(self.declared(notes, self.FakeGitHub()).values())
+        result = {"generated_at": "2026-12-09T00:00:00Z", "refresh_hours": 3, "failed": [], "collected": {}, "prs": [], "chores": {"declared": declared, "pins": []}}
+        with tempfile.TemporaryDirectory() as d:
+            tracker.write_queues(Path(d), result, "https://example.org/")
+            people = json.loads((Path(d) / "infra/index.json").read_text())["people"]
+            self.assertEqual(len(people), 1)
+            self.assertEqual(len(json.loads((Path(d) / f"infra/{people[0]}.json").read_text())["chores"]), 2)
+
+    def test_an_owner_whose_only_work_is_a_chore_has_files(self):
+        import tempfile
+        declared = [{"id": "progress-pins", "text": "Move the pins", "owner": "alice", "state": "due", "since": "2026-12-08T22:28:00Z",
+                     "after": [{"id": "TauCetiProgress#77", "state": "merged", "url": "https://example.org/77", "at": "2026-12-08T22:28:00Z"}], "done_when": []},
+                    {"id": "later", "text": "Dispatch the backfill", "owner": "bob", "state": "blocked", "since": None,
+                     "after": [{"id": "TauCeti#55156", "state": "open", "url": "https://example.org/55156", "at": None}], "done_when": []}]
+        result = {"generated_at": "2026-12-09T00:00:00Z", "refresh_hours": 3, "failed": [], "collected": {}, "prs": [], "chores": {"declared": declared, "pins": []}}
+        with tempfile.TemporaryDirectory() as d:
+            tracker.write_queues(Path(d), result, "https://example.org/")
+            mine = json.loads((Path(d) / "infra/alice.json").read_text())
+            self.assertEqual((mine["waiting_on_you"], mine["yours_waiting_on_others"], [c["id"] for c in mine["chores"]]), ([], [], ["progress-pins"]))
+            self.assertIn("## Chores of yours that are due (1)", (Path(d) / "infra/alice.md").read_text())
+            # a chore that is not yet due is not work: bob has no file, and the index says the snapshot is complete
+            self.assertEqual(json.loads((Path(d) / "infra/index.json").read_text())["people"], ["alice"])
+
+
+class FailedReads(GitHubStandIn, unittest.TestCase):
+    """What the chores read of GitHub (the pull requests they name, how an owner's login is spelled,
+    the pins), and what a failed read does to the files.
+
+    The rule: a request that fails is no answer. It changes nothing that an earlier answer published,
+    and every file that depends on it says that it is incomplete; a Markdown file says what its JSON
+    sibling says. Tested on every set of failing reads, after every set of changes between two runs."""
+    A, B = "a" * 40, "b" * 40
+    PIN = {"id": "tools", "name": "TauCetiTools in the worker", "pinned": "TauCetiTools", "branch": "main", "due_days": 0,
+           "places": [{"repo": "TauCetiWorker", "path": "pyproject.toml", "pattern": "tools@([0-9a-f]{40})"}]}
+    CFG_PIN = dict(CFG, owner="o", repos=[{"name": "Plain"}], pins=[PIN])
+    NOTES = {"chores": {
+        "c-owner": {"text": "After Progress#77, for an owner with no pull request", "after": ["TauCetiProgress#77"], "owner": "cbirkbeck"},
+        "c-now": {"text": "Due now", "owner": "cbirkbeck"},
+        "c-row": {"text": "After alice's Plain#3", "after": ["Plain#3"], "owner": "ALICE"},
+        "c-none": {"text": "Nobody's", "after": ["TauCetiProgress#78"], "done_when": ["TauCetiProgress#79"]}}}
+    BEFORE = {"p77": "OPEN", "p78": "OPEN", "p79": "OPEN", "plain3": "OPEN", "pin": A}
+    AFTER = {"p77": "MERGED", "p78": "CLOSED", "p79": "MERGED", "plain3": "MERGED", "pin": B}
+    READS = ("Plain", "states", "accounts", "pins")
+    # What each output depends on: the repository's rows, the pull requests the chores name, the
+    # owners' spelling, the pins.
+    NEEDS = {"unreviewed": {"Plain"}, "person": {"Plain", "states", "accounts"}, "chores": set(READS)}
+    # Which read each chore's state and the pin's depend on.
+    STATE_NEEDS = {"c-owner": "states", "c-now": None, "c-row": "Plain", "c-none": "states", "tools": "pins"}
+
+    def github(self, world, broken):
+        def graphql(query, owner=None, name=None, after=None, missing=None, **_):
+            if "user(login:" in query:
+                if "accounts" in broken:
+                    raise RuntimeError("no answer")
+                return {a: {"login": {"cbirkbeck": "CBirkbeck", "alice": "alice"}[w.lower()]} for a, w in re.findall(r'(u\d+): user\(login: "([^"]+)"\)', query)}
+            if name in ("TauCetiWorker", "TauCetiTools"):
+                if "pins" in broken:
+                    raise RuntimeError("no answer")
+                if "HEAD:" in query:
+                    return {"repository": {"f0": {"text": f"tools@{self.A}"}}}
+                if "history(" in query:
+                    return {"repository": {"ref": {"target": {"history": {"totalCount": 2}}}}}
+                return {"repository": {"ref": {"target": {"oid": world["pin"], "committedDate": "2026-12-08T00:00:00Z"}}, "c0": {"committedDate": "2026-12-01T00:00:00Z"}}}
+            if name == "TauCetiProgress":
+                if "states" in broken:
+                    raise RuntimeError("no answer")
+                out = {}
+                for n in re.findall(r"p(\d+): pullRequest\(number", query):
+                    state = world[f"p{n}"]
+                    out[f"p{n}"] = {"number": int(n), "state": state, "title": "t", "url": f"https://example.org/{n}",
+                                    "mergedAt": self.SOON if state == "MERGED" else None, "closedAt": None if state == "OPEN" else self.SOON}
+                return {"repository": out}
+            if name == "Plain" and "Plain" in broken:
+                raise RuntimeError("no answer")
+            nodes = [self.listed(3, state=world["plain3"], updatedAt=self.SOON, **({} if world["plain3"] == "OPEN" else {"mergedAt": self.SOON, "closedAt": self.SOON}))]
+            if "pullRequest(number" in query:
+                return {"repository": {f"p{n['number']}": n for n in nodes if f"p{n['number']}:" in query}}
+            want_open = "states: OPEN" in query
+            return {"repository": {"pullRequests": {"pageInfo": {"hasNextPage": False, "endCursor": None},
+                                                    "nodes": [n for n in nodes if (n["state"] == "OPEN") == want_open]}}}
+        return graphql
+
+    def refresh(self, world, broken, cache, out, incremental=False):
+        real = tracker.graphql
+        tracker.graphql = self.github(world, broken)
+        try:
+            result = tracker.build(self.CFG_PIN, self.NOTES, cache, incremental=incremental)
+        finally:
+            tracker.graphql = real
+        tracker.write_queues(out, result, "https://example.org/")
+        return result
+
+    @classmethod
+    def truth(cls, w):
+        return {"c-owner": "due" if w["p77"] == "MERGED" else "blocked", "c-now": "due", "c-row": "due" if w["plain3"] == "MERGED" else "blocked",
+                "c-none": "done" if w["p79"] == "MERGED" else "check" if w["p78"] == "CLOSED" else "blocked", "tools": "due" if w["pin"] == cls.B else "current"}
+
+    @staticmethod
+    def states(result):
+        return dict({c["id"]: c["state"] for c in result["chores"]["declared"]}, tools=result["chores"]["pins"][0]["state"])
+
+    def files(self, out):
+        d = out / "infra"
+        return {f.stem: json.loads(f.read_text()) for f in d.glob("*.json")}, {f.stem: f.read_text() for f in d.glob("*.md")}
+
+    def listed(self, number, files=(), **over):
+        n = self.node(number, files, **over)
+        n["tip"] = n["commits"]
+        return n
+
+    def agree(self, out, broken, why, cold=False):
+        """Every file says it is incomplete exactly when a read it depends on failed, and its Markdown
+        says what its JSON says. `cold`: no earlier run, so a pull request of a repository that could
+        not be read has no row and is asked after on its own, which fails too."""
+        data, text = self.files(out)
+        for stem, head in data.items():
+            kind = stem if stem in ("unreviewed", "chores") else "person"   # index.json goes with the person files
+            self.assertEqual(head["complete"], not (self.NEEDS[kind] & set(broken)), (stem, why))
+            self.assertEqual([f["repo"] for f in head["failed"]], ["Plain"] if "Plain" in broken else [], (stem, why))
+            if kind != "unreviewed":
+                kinds = {u["kind"] for u in head["unread"]}
+                want = {k for k, read in (("pull request", "states"), ("owner", "accounts"), ("pin", "pins")) if read in broken and read in self.NEEDS[kind]}
+                self.assertEqual(kinds, want | ({"pull request"} if cold and "Plain" in broken else set()), (stem, why))
+            if stem in text:
+                self.assertEqual("**Incomplete.**" in text[stem], not head["complete"], (stem, why))
+                for named in [f["repo"] for f in head["failed"]] + [u["id"] for u in head.get("unread", [])]:
+                    self.assertIn(named, text[stem], (stem, why))
+            else:
+                self.assertEqual(stem, "index")
+
+    def test_a_failed_read_changes_nothing_published_and_every_file_that_depends_on_it_says_so(self):
+        import tempfile
+        changes = list(self.BEFORE)
+        cases = 0
+        for incremental in (False, True):
+            for k in range(len(changes) + 1):
+                for changed in itertools.combinations(changes, k):
+                    after = dict(self.BEFORE, **{c: self.AFTER[c] for c in changed})
+                    for n in range(len(self.READS) + 1):
+                        for broken in itertools.combinations(self.READS, n):
+                            why = (incremental, changed, broken)
+                            with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as d:
+                                out, cache = Path(d), {}
+                                first = self.refresh(self.BEFORE, (), cache, out)
+                                self.assertEqual(self.states(first), self.truth(self.BEFORE))
+                                second = self.refresh(after, broken, cache, out, incremental=incremental)
+                                # Each value is the new one if what it depends on was read, the last answer if not.
+                                want = {i: self.truth(self.BEFORE if self.STATE_NEEDS[i] in broken else after)[i] for i in self.STATE_NEEDS}
+                                if incremental:   # pins are read on full runs only: an incremental run keeps them as they were
+                                    want["tools"] = self.truth(self.BEFORE)["tools"]
+                                self.assertEqual(self.states(second), want, why)
+                                self.assertEqual({c["owner"] for c in second["chores"]["declared"] if c["owner"]}, {"CBirkbeck", "alice"}, why)
+                                data, _ = self.files(out)
+                                self.assertEqual(set(data) - {"index", "unreviewed", "chores"}, {"CBirkbeck", "alice"}, why)
+                                self.assertEqual(data["index"]["people"], ["CBirkbeck", "alice"], why)
+                                for c in second["chores"]["declared"]:
+                                    for a in c["after"] + c["done_when"]:
+                                        stale = "states" in broken and a["id"].startswith("TauCetiProgress")
+                                        self.assertEqual(a.get("last_read", "fresh"), first["generated_at"] if stale else "fresh", (why, a))
+                                self.agree(out, broken if not incremental else tuple(b for b in broken if b != "pins"), why)
+                                # The next run that reads everything says everything as it is.
+                                third = self.refresh(after, (), cache, out)
+                                self.assertEqual(self.states(third), self.truth(after), why)
+                                self.agree(out, (), why)
+                            cases += 1
+        self.assertEqual(cases, 2 * 2 ** len(changes) * 2 ** len(self.READS))
+
+    def test_a_read_that_has_never_succeeded_is_said_to_be_unread_never_missing(self):
+        import tempfile
+        for n in range(1, len(self.READS) + 1):
+            for broken in itertools.combinations(self.READS, n):
+                with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as d:
+                    out, cache = Path(d), {}
+                    first = self.refresh(self.BEFORE, broken, cache, out)
+                    for c in first["chores"]["declared"]:
+                        for a in c["after"] + c["done_when"]:
+                            self.assertNotEqual(a["state"], "unknown", (broken, a))   # a failed read is not "there is no such pull request"
+                            if a["state"] == "unread":
+                                self.assertIsNone(a["last_read"])
+                                self.assertIn({"kind": "pull request", "id": a["id"], "last_read": None}, first["chores"]["unread"])
+                    self.assertEqual(first["chores"]["pins"][0]["state"] == "unread", "pins" in broken, broken)
+                    self.agree(out, broken, broken, cold=True)
+                    second = self.refresh(self.BEFORE, (), cache, out)
+                    self.assertEqual(self.states(second), self.truth(self.BEFORE), broken)
+                    self.assertEqual(set(self.files(out)[0]) - {"index", "unreviewed", "chores"}, {"CBirkbeck", "alice"}, broken)
+                    self.agree(out, (), broken)
+
+    def test_a_canonical_feed_survives_a_failed_account_lookup(self):
+        # The GPT review of f20e077, finding 1: the second run's account lookup fails through all
+        # three tries of the real `gh` call; CBirkbeck.json stays, and the index says it is incomplete.
+        import tempfile
+        notes = {"chores": {"due": {"text": "Due now", "owner": "cbirkbeck"}}}
+        github = Chores.FakeGitHub()
+        owners, memo = {}, {}
+
+        def once(broken):
+            real = tracker.subprocess.run
+            github.broken = set(broken)
+            tracker.subprocess.run = github
+            unread = []
+            try:
+                declared = tracker.chores(notes, [], [], CFG, memo, owners=owners, unread=unread, now="2026-12-09T0%d:00:00Z" % len(broken))
+            finally:
+                tracker.subprocess.run = real
+            return {"generated_at": "2026-12-09T00:00:00Z", "refresh_hours": 3, "failed": [], "collected": {}, "prs": [],
+                    "chores": {"declared": declared, "pins": [], "unread": unread}}
+        with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as d:
+            tracker.write_queues(Path(d), once(()), "https://example.org/")
+            self.assertEqual(sorted(f.name for f in (Path(d) / "infra").glob("*irk*")), ["CBirkbeck.json", "CBirkbeck.md"])
+            calls = github.calls
+            tracker.write_queues(Path(d), once(("users",)), "https://example.org/")
+            self.assertEqual(github.calls - calls, 3, "a failed request is tried three times")
+            self.assertEqual(sorted(f.name for f in (Path(d) / "infra").glob("*irk*")), ["CBirkbeck.json", "CBirkbeck.md"])
+            index = json.loads((Path(d) / "infra/index.json").read_text())
+            self.assertEqual((index["people"], index["complete"], index["unread"]),
+                             (["CBirkbeck"], False, [{"kind": "owner", "id": "CBirkbeck", "last_read": "2026-12-09T00:00:00Z"}]))
+            self.assertIn("**Incomplete.** GitHub could not be asked about these this time", (Path(d) / "infra/CBirkbeck.md").read_text())
+        # GitHub's answer that there is no such account is an answer: the declared spelling, and complete.
+        with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as d:
+            notes = {"chores": {"due": {"text": "Due now", "owner": "Nobody-Here"}}}
+            tracker.write_queues(Path(d), once(()), "https://example.org/")
+            index = json.loads((Path(d) / "infra/index.json").read_text())
+            self.assertEqual((index["people"], index["complete"], index["unread"]), (["Nobody-Here"], True, []))
+
+    def test_the_chores_markdown_warns_as_chores_json_does(self):
+        # The GPT review of f20e077, finding 2: a prerequisite read open in Plain, then Plain fails.
+        import tempfile
+        cfg = dict(CFG, owner="o", repos=[{"name": "Plain"}, {"name": "Other"}], pins=[])
+        notes = {"chores": {"after": {"text": "After Plain#3", "after": ["Plain#3"]}}}
+        with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as d:
+            cache = {}
+            first = self.run_build({"Plain": [self.listed(3)], "Other": []}, cache, cfg, notes=notes, incremental=True)
+            self.run_build({"Plain": [self.listed(3)], "Other": []}, cache, cfg, notes=notes, fail=["Plain"], incremental=True)
+            second = self.run_build({"Plain": [self.listed(3)], "Other": []}, cache, cfg, notes=notes, fail=["Plain"], incremental=True)
+            tracker.write_queues(Path(d), second, "https://example.org/")
+            everything, text = json.loads((Path(d) / "infra/chores.json").read_text()), (Path(d) / "infra/chores.md").read_text()
+            self.assertEqual((everything["complete"], everything["failed"]), (False, [{"repo": "Plain", "last_read": first["generated_at"]}]))
+            self.assertIn(f"**Incomplete.** These repositories could not be read this time: Plain (its entries are from {first['generated_at']})", text)
+            self.assertIn("## Waiting for a pull request to merge (1)", text)
+
+    def test_chores_that_cannot_be_worked_out_are_not_no_chores(self):
+        import tempfile
+        out = self.run_build({"Plain": [self.listed(3)]}, {}, self.CFG_ONE, notes={"chores": {"broken": {"owner": "alice"}}})   # no `text`
+        self.assertEqual((out["chores"]["declared"], out["chores"]["unread"]), (None, [{"kind": "chores", "id": None, "last_read": None}]))
+        with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as d:
+            tracker.write_queues(Path(d), out, "https://example.org/")
+            data = {f.stem: json.loads(f.read_text()) for f in (Path(d) / "infra").glob("*.json")}
+            self.assertEqual({k: v["complete"] for k, v in data.items()}, {"alice": False, "index": False, "chores": False, "unreviewed": True})
+            self.assertIsNone(data["alice"]["chores"], "null, not an empty list")
+            for name in ("alice.md", "chores.md"):
+                self.assertIn("**Incomplete.** The declared chores could not be worked out this time", (Path(d) / "infra" / name).read_text())
+            self.assertNotIn("## Due", (Path(d) / "infra/chores.md").read_text())
+
+    def test_a_pin_that_cannot_be_read_keeps_what_it_said_and_one_that_is_not_there_needs_mending(self):
+        earlier = [{"id": "tools", "name": "n", "pinned": "TauCetiTools", "branch": "main", "state": "behind", "due_days": 7, "places": [],
+                    "head": self.B, "head_at": "2026-12-08T00:00:00Z", "pinned_at": "2026-12-01T00:00:00Z", "commits": 2, "read_at": "2026-12-02T00:00:00Z"}]
+        cfg = dict(self.CFG_PIN, pins=[dict(self.PIN, due_days=7)])
+
+        def failing(query, **_):
+            raise RuntimeError("no answer")
+        row = tracker.pins(cfg, "2026-12-03T00:00:00Z", failing, earlier)[0]
+        self.assertEqual((row["state"], row["head"], row["last_read"]), ("behind", self.B, "2026-12-02T00:00:00Z"))
+        # time alone moves it from behind to due: that needs no answer
+        self.assertEqual(tracker.pins(cfg, "2026-12-20T00:00:00Z", failing, earlier)[0]["state"], "due")
+        # never read: unread, and said to be so
+        row = tracker.pins(cfg, "2026-12-03T00:00:00Z", failing, [])[0]
+        self.assertEqual((row["state"], row["last_read"]), ("unread", None))
+        # GitHub answers that the repository is not there: the rule needs mending, whatever was read before
+        row = tracker.pins(cfg, "2026-12-03T00:00:00Z", lambda query, **_: {"repository": None}, earlier)[0]
+        self.assertEqual((row["state"], "last_read" in row), ("unread", False))
 
 
 class Resolution(unittest.TestCase):

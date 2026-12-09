@@ -28,6 +28,7 @@ branch cannot be read at all (404: it has not been started; a network error), us
 | `LIVE/infra/LOGIN.md`, `SITE/infra/LOGIN.md` | What waits on that person, and their own pull requests that wait on someone else, as a list. Start here. |
 | `LIVE/infra/LOGIN.json`, `SITE/infra/LOGIN.json` | The same, structured: `waiting_on_you` and `yours_waiting_on_others`. |
 | `LIVE/infra/unreviewed.md` (`.json`), `SITE/infra/unreviewed.md` | Pull requests with no review yet that nothing blocks, oldest first; ones reviewed without findings and not approved; approved ones that still need another review; ones waiting for a maintainer's approval; approved ones from a fork whose checks a maintainer has to let run; and approved ones not yet merged. |
+| `LIVE/infra/chores.md` (`.json`), `SITE/infra/chores.md` | Work that is nobody's pull request: declared follow-ups that are due or waiting for a pull request to merge, and the pins between repositories that are behind. See "Chores" below. |
 | `LIVE/infra/index.json`, `SITE/infra/index.json` | The logins that have a file. |
 | `LIVE/infra-prs.json`, `SITE/infra-prs.json` | Everything: every open pull request with its checks, reviews, threads, stack and `turn`, and what was merged or closed in the last days. |
 
@@ -39,6 +40,14 @@ Every file starts with `generated_at`, `complete` and `failed`. `failed` lists t
 be read this time, each with `last_read`: its entries in the file are that old, or absent if `last_read` is
 null. When `complete` is false, work may be missing from a list, and an empty list does not mean there is none.
 
+The person files, `index.json` and `chores.*` (and `chores` in `infra-prs.json`) also have `unread`: what the
+chores depend on that GitHub could not be asked about this time, each with a `kind` (`pull request`: one a
+chore names; `owner`: how GitHub spells an owner's login, which names their file; `pin`, listed only where the
+pins are; `chores`: the chores could not be worked out at all) and `last_read`, when GitHub last answered
+(null: never). A failed request changes nothing:
+the files show that last answer, and `complete` is false while `unread` is not empty. Each Markdown file says
+the same as its JSON sibling, in an **Incomplete** paragraph at the top.
+
 The two copies are made by separate runs, and each keeps its own last read of a repository it could not read.
 So a later `generated_at` does not make every entry newer: for a repository in the data branch's `failed`, its
 entries are as old as that `last_read`, and the site's copy may have read it later. You cannot merge the two
@@ -47,7 +56,8 @@ read, fetch the other copy and compare when each read it: `generated_at` if it i
 otherwise its `last_read` there. Use the copy that read it later for that repository's entries, tell your person
 which copy and time you used, and check the pull request on GitHub before acting. Each entry's `group`, and which
 pull requests a file leaves out as hidden, are the annotations as of that copy's `generated_at`: the other copy's
-are newer when its `generated_at` is later.
+are newer when its `generated_at` is later. The chores in a copy are worked out from that copy's own reads, so the
+same holds for them: an entry of `unread` is as old as its `last_read`, and the other copy may have asked later.
 
 A login with nothing waiting on it and no open pull request has no file. A 404 for `LOGIN.json` therefore
 means an empty list only if `index.json` has `"complete": true`; read `index.json` first if you get one.
@@ -109,6 +119,37 @@ on another, hidden ones included, its `stacked_on` and `behind` before anything 
 hidden, closed, or of a repository not listed). The human page uses it to show stacks under annotations newer
 than the copy's. You do not need it: each pull request's own lists are what this copy shows. A copy with
 `schema` 1 was made before `stacking` existed and has none; everything else in it reads the same.
+
+## Chores
+
+`chores.json` (and `chores` in `infra-prs.json`) has two lists, and `unread` (above). `LOGIN.md` ends with the
+declared chores that name that login as `owner` and are due; `LOGIN.json` has them as `chores` (null when the
+chores could not be worked out, which is not "none").
+
+`declared` are follow-ups someone wrote down, each with `text`, `owner` (may be absent; the login as GitHub spells it, which names its file), `after` (the pull
+requests it waits for, each with its `state`: `open`, `merged`, `closed`, `unknown` when GitHub says there is no
+such pull request, or `unread` when GitHub could not be asked and never has been; one it could not be asked
+about this time keeps its last answer and has `last_read`, when that was) and a `state`:
+
+| `state` | Meaning |
+|---|---|
+| `blocked` | A pull request in `after` is still open. Nothing to do yet. |
+| `due` | Every pull request in `after` has merged, `since` when. It can be done now. |
+| `check` | A pull request in `after` was closed without merging, or was not found: the chore may no longer make sense. Tell your person. Or it has never been read (`unread`): look at it on GitHub. |
+| `done` | Its `done_when` pull requests have merged. It disappears at the next annotation pass. |
+
+Nothing verifies that a `due` chore has not already been done, unless it has `done_when`. Before doing one,
+look for the evidence that someone did (a later pull request, the pin's current value), and when you finish
+one, remove it or give it a `done_when` (how: https://taucetiproject.org/infra-annotate.md).
+
+`pins` are the places config lists where one repository holds another's commit. `state` is `current`,
+`behind` (the pinned branch has moved, and the pin is younger than its `due_days`), `due` (behind, and
+older than that), `differs` (files that must hold the same commit do not: fix this first) or `unread` (GitHub
+says a file, a repository or the branch is not there, or the rule matches nothing: the tracker's configuration
+needs mending, not the pin). `read_at` is when a pin was read; one GitHub could not be asked about on the last
+read keeps what it said then and has `last_read` (null: never read, and its state is `unread`). `commits` counts the
+branch's commits dated after the pinned one. A pin's `why` says what depends on it and in what order to
+move several. A bump is a pull request in the pinning repository, like any other change.
 
 ## Before you act
 

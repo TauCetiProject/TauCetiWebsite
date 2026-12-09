@@ -442,6 +442,7 @@ ul.resolved { list-style: none; padding: 0; margin: 0 0 1rem; }
 ul.resolved li { padding: 0.35rem 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 #infra-age p { margin: 0.15rem 0; }
 #infra-age .small { font-size: 0.86rem; }
+ul.chores li { margin-bottom: 0.45rem; }
 .callout.stale { border-left-color: var(--warning); background: var(--partial-bg); }
 #infra.stale table.infra td.turn-author, #infra.stale table.infra td.turn-reviewer, #infra.stale table.infra td.turn-review { color: var(--muted); }
 table.infra tr.moved > td:first-child { box-shadow: inset 3px 0 0 var(--warning); }

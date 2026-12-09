@@ -114,7 +114,8 @@
     }
     const hit = shard && shard.decls && Object.hasOwn(shard.decls, id) ? shard.decls[id] : null;
     return hit && Array.isArray(hit.x) && hit.x.length
-      ? {commit: shard.commit || m.library.commit, n: hit.n || hit.x.length, list: hit.x, targets: Array.isArray(hit.targets) ? hit.targets : []} : null;
+      ? {commit: shard.commit || m.library.commit, n: hit.n || hit.x.length, list: hit.x, targets: Array.isArray(hit.targets) ? hit.targets : [],
+         possible: Array.isArray(hit.possible) ? hit.possible : []} : null;
   }
   /* The roadmaps' tagged Checks (data/checks.json: the build reads them from TauCetiProject/TauCetiRoadmap, its
      scripts/roadmap_checks.py), by target: each Check's tag, where it is, whether an example of the library carries

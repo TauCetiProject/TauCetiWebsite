@@ -635,7 +635,7 @@
     // The library's examples whose statement names it: its tests too, though no record lists them.
     const examples = project ? await TauData.examples(n.id) : null;
     // And the roadmap targets whose tagged Checks its examples carry, with every tagged Check of those targets.
-    if (examples && examples.targets.length) examples.checks = await TauData.checks();
+    if (examples && (examples.targets.length || examples.possible.length)) examples.checks = await TauData.checks();
     if (gen !== generation) return;
     parts.push(reviewCard(meta, name, read, records, e.tests || [], questionWord(n.kind, e.kw), std, examples));
     // The map; then, as lists, how it is proved and what rests on it beyond the map's first level.
@@ -1247,6 +1247,14 @@
         a.title = 'Check ' + x.checks.filter(k => `${k.roadmap} §${k.target}` === where).map(k => k.tag).join(', ');
         line.append(' · ', el('span', 'check', 'roadmap check: '), a);
       });
+      // A Check a model suggested it is, where no tag ties it: said as a suggestion, for a reviewer to confirm, in
+      // other words and another style than a tie, with the Check's text in short.
+      (x.suggested || []).forEach(c => {
+        const note = el('span', 'suggestion'), a = ext(c.url, `${c.roadmap} §${c.target} ↗`);
+        note.title = 'A suggestion made by an AI model and accepted by a second one; nobody has confirmed it.' + (c.reason ? ' Its reason: ' + c.reason : '');
+        note.append(el('span', 'maybe', 'possibly roadmap check: '), a, ' — ' + c.text, el('span', 'unconfirmed', ' (suggested, not confirmed)'));
+        line.append(el('br'), note);
+      });
       row.append(lean, line);
       return row;
     });
@@ -1257,7 +1265,11 @@
                      hint(`Each example of ${meta.library.name} whose statement names this declaration, as it is written, read from the source. They are checked whenever the library builds; no record lists them.`),
                      ...rows, more > 0 ? el('p', 'faint small', `and ${plural(more, 'more example')}, not listed here`) : null);
     d.open = true;
-    const targets = examples.checks ? examples.targets.map(k => examples.checks.targets[k]).filter(Boolean) : [];
+    // The targets of its ties, in full; and those of its suggestions alone, of which only what is suggested is listed.
+    const targets = examples.checks ? [
+      ...examples.targets.map(k => examples.checks.targets[k]).filter(Boolean),
+      ...examples.possible.map(k => examples.checks.targets[k]).filter(t => t && (t.suggested || []).length)
+        .map(t => ({...t, checks: []}))] : [];
     if (!targets.length) return d;
     const frag = document.createDocumentFragment();
     frag.append(d, checkList(targets, at));
@@ -1270,9 +1282,11 @@
      example to it. */
   function checkList(targets, at) {
     const all = targets.flatMap(t => t.checks), passing = all.filter(c => c.state === 'passes').length;
+    const maybe = targets.reduce((n, t) => n + (t.suggested || []).length, 0);
     const words = el('span', 'std-line');
     words.append(el('span', 'group', 'Roadmap Checks'), el('span', 'sep', ' · '),
-                 el('span', 'std-state', `${passing} of ${plural(all.length, 'tagged Check')} ${passing === 1 ? 'has' : 'have'} an example`));
+                 el('span', 'std-state', [all.length ? `${passing} of ${plural(all.length, 'tagged Check')} ${passing === 1 ? 'has' : 'have'} an example` : '',
+                                          maybe ? `${maybe} possibly covered` : ''].filter(Boolean).join(' · ')));
     const body = targets.map(t => {
       const box = el('div', 'target'), head = el('p', 'line');
       head.append(ext(t.url, `${t.roadmap} §${t.target} ↗`));
@@ -1284,10 +1298,21 @@
           `${x.file.split('/').pop()}, ${x.line === x.end ? 'line ' + x.line : `lines ${x.line}–${x.end}`} ↗`)));
         box.append(row);
       });
+      // What a model suggested: a Check, tagged or not, possibly covered by an example. Never a state: a tagged
+      // Check above that is missing stays missing.
+      (t.suggested || []).forEach(c => {
+        const row = el('p', 'line check-row suggestion');
+        row.title = 'A suggestion made by an AI model and accepted by a second one; nobody has confirmed it.';
+        row.append(el('span', 'maybe', 'possibly covered'), ' · ', ext(c.url, c.text), ' · by ');
+        (c.examples || []).forEach((x, i) => row.append(i ? ', ' : '', ext(URLS.source(at, x.file, [x.line, x.end]),
+          `${x.file.split('/').pop()}, ${x.line === x.end ? 'line ' + x.line : `lines ${x.line}–${x.end}`} ↗`)));
+        row.append(el('span', 'unconfirmed', ' (suggested, not confirmed)'));
+        box.append(row);
+      });
       return box;
     });
     const d = twisty('checks-box', [words],
-                     hint('The tagged Checks of the roadmap targets this declaration\'s examples are Checks of. Passes: an example of the library carries the Check\'s tag. Missing: none does. Some are about other declarations of the target; a Check with no tag is not listed.'),
+                     hint('The tagged Checks of the roadmap targets this declaration\'s examples are Checks of. Passes: an example of the library carries the Check\'s tag. Missing: none does. Some are about other declarations of the target. A Check with no tag is listed only where an AI model suggested an example for it: "possibly covered" is a suggestion for a reviewer to confirm, and counts for nothing.'),
                      ...body);
     return d;
   }

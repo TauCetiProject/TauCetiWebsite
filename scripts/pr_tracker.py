@@ -1008,12 +1008,19 @@ def build(cfg: dict, notes: dict, cache: dict, incremental: bool = False, live: 
     heads = cache.setdefault("heads", {})
     collected = cache.setdefault("collected", {})  # when each repository's rows were last read
     fulls = cache.setdefault("full_reads", {})  # name -> {"at", "rule"}: its last whole read that succeeded
+    names = [repo_key(r, cfg) for r in cfg["repos"]]
+    # A repository the configuration no longer lists is forgotten: its closed ones are not published, and
+    # if it is listed again it has not been read (the rows of its last read are no longer in the cache, so
+    # that read cannot be carried for it).
+    for gone in [k for k in collected if k not in names] + [k for k in fulls if k not in names]:
+        collected.pop(gone, None)
+        fulls.pop(gone, None)
     full_every = (cfg.get("live") or {}).get("full_hours", 3) * 3600
     full = not incremental or cache.get("version") != version(cfg) or not cache.get("full_at") or _later(cache["full_at"], full_every) <= now
     if full:
         cache["sigs"] = {}
     sigs = cache.setdefault("sigs", {})
-    prs, resolved, failures = [], {r["id"]: r for r in cache.get("resolved", []) if r["at"] and r["at"] >= cutoff}, []
+    prs, resolved, failures = [], {r["id"]: r for r in cache.get("resolved", []) if r["at"] and r["at"] >= cutoff and r["repo"] in names}, []
     reread = 0
     for repo in cfg["repos"]:
         name, owner = repo_key(repo, cfg), repo.get("owner", cfg["owner"])
@@ -1098,7 +1105,6 @@ def build(cfg: dict, notes: dict, cache: dict, incremental: bool = False, live: 
         for k in ("stacked_on", "dependents", "behind"):
             pr[k] = [d for d in pr[k] if d in shown]
     cache.pop("open", None)
-    names = [repo_key(r, cfg) for r in cfg["repos"]]
     minutes = (cfg.get("live") or {}).get("refresh_minutes", 10) if live else cfg.get("refresh_hours", 3) * 60
     return {"schema": 1, "generated_at": now, "owner": cfg["owner"], "repos": names,
             "mixed": [repo_key(r, cfg) for r in cfg["repos"] if "outside" in r], "refresh_hours": cfg.get("refresh_hours", 3),

@@ -45,7 +45,9 @@ entries are as old as that `last_read`, and the site's copy may have read it lat
 files (a person's file mixes repositories). When the repository you care about is in `failed` in the copy you
 read, fetch the other copy and compare when each read it: `generated_at` if it is not in that copy's `failed`,
 otherwise its `last_read` there. Use the copy that read it later for that repository's entries, tell your person
-which copy and time you used, and check the pull request on GitHub before acting.
+which copy and time you used, and check the pull request on GitHub before acting. Each entry's `group`, and which
+pull requests a file leaves out as hidden, are the annotations as of that copy's `generated_at`: the other copy's
+are newer when its `generated_at` is later.
 
 A login with nothing waiting on it and no open pull request has no file. A 404 for `LOGIN.json` therefore
 means an empty list only if `index.json` has `"complete": true`; read `index.json` first if you get one.

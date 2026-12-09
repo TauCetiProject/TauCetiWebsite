@@ -396,6 +396,61 @@ try {
   assert.deepEqual(await ids(), ['Worker#1', 'Worker#2']);
   assert.equal(await pillsOf('Worker#1'), 'ready,merged since');
   assert.equal(await page.$$eval('table.infra tr.moved .pr-id', x => x.map(i => i.textContent).join()), 'Worker#1');
+  assert.deepEqual(await page.$eval('[data-stat="open"]', t => [t.querySelector('.v').textContent, t.querySelector('.d').textContent]),
+    ['1', '0 drafts · 0 with conflicts · not counting 1 merged or closed since (marked below)'], 'the tiles count what is still open');
+
+  // ----- a closed entry is listed under what its newest word says -----
+  // The site's run began 10 minutes ago; #16 closed; the data branch's run began 9 minutes ago and read it
+  // closed; it was reopened and merged 6 minutes ago, and then the site's run read it. Worker's entries are
+  // the later-begun run's, and #16 is under Merged, marked, with what was read of it when it was closed.
+  const closed16 = (outcome, t) => ({id: 'TauCetiWorker#16', repo: 'TauCetiWorker', number: 16, url: 'u16', author: 'alice', title: 'Closed, reopened and merged', outcome, at: t, updated: t,
+    ...(outcome === 'closed' ? {last_comment: {by: 'bob', at: t, url: 'c', excerpt: 'Not like this'}} : {})});
+  fs.writeFileSync(site, JSON.stringify(snapshot({generated_at: minutesAgo(10), live: url + '/live/', source: 'site', refresh_minutes: 180,
+    prs: [row(2, 'Shown and updated')], resolved: [closed16('merged', minutesAgo(6))]})));
+  fs.writeFileSync(path.join(branch, 'infra-prs.json'), JSON.stringify(snapshot({generated_at: minutesAgo(9), source: 'live', refresh_minutes: 10,
+    prs: [row(2, 'Shown and updated')], resolved: [closed16('closed', minutesAgo(9.5))]})));
+  await page.reload();
+  await page.waitForFunction(() => window.TCInfra && window.TCInfra.live() !== null && window.TCInfra.data().source === 'live');
+  assert.equal(await page.evaluate(() => window.TCInfra.data().resolved[0].outcome), 'closed', 'the entry is the later-begun read\'s');
+  assert.match(await page.innerText('#resolved'), /Closed without merging \(0\)\s*Merged \(1\)\s*Worker#16 Closed, reopened and merged \(alice, closed \d+ minutes ago\) reopened and merged since\s*bob: Not like this/);
+  assert.equal(await page.$eval('[data-stat="resolved"] .v', v => v.textContent), '1');
+  assert.deepEqual(await page.evaluate(() => window.TCInfra.live().opened), []);
+
+  // ----- the newest copy's annotations, whichever copy's rows are shown -----
+  // The site's run read Worker 20 minutes ago, #17 shown. Then #17 was annotated hidden and #2 placed in a
+  // topic; the data branch's run 5 minutes ago could not read Worker and carries the same read. Its rows
+  // are no newer, but its annotations are: #17 is hidden and #2 is in its topic, with its note.
+  const read20 = minutesAgo(20);
+  fs.writeFileSync(site, JSON.stringify(snapshot({generated_at: read20, live: url + '/live/', source: 'site', refresh_minutes: 180,
+    prs: [row(2, 'Shown and updated'), row(17, 'Hidden since by an annotation')], hidden: []})));
+  fs.writeFileSync(path.join(branch, 'infra-prs.json'), JSON.stringify(snapshot({generated_at: minutesAgo(5), source: 'live', refresh_minutes: 10,
+    failed: ['TauCetiWorker'], collected: {TauCetiWorker: read20}, groups: [{id: 'tools', title: 'Tools', scope: 'The tools.'}],
+    prs: [row(2, 'Shown and updated', {group: 'tools', note: 'Placed since', rank: 1})],
+    hidden: [{id: 'TauCetiWorker#17', repo: 'TauCetiWorker', number: 17, title: 'Hidden since by an annotation', url: 'u17', author: 'alice', why: 'Not infrastructure'}]})));
+  await page.reload();
+  await page.waitForFunction(() => window.TCInfra && window.TCInfra.live() !== null && window.TCInfra.data().source === 'live');
+  assert.equal(await page.evaluate(() => window.TCInfra.held().TauCetiWorker.source), 'site', 'Worker\'s rows are the site\'s read');
+  assert.deepEqual(await ids(), ['Worker#2']);
+  assert.deepEqual(await page.evaluate(() => window.TCInfra.data().hidden.map(h => h.id + ': ' + h.why)), ['TauCetiWorker#17: Not infrastructure']);
+  assert.match(await page.innerText('#infra'), /^1\. Tools \(1\)\s*The tools\.[\s\S]*Worker#2 Shown and updated\s*Placed since/);
+
+  // ----- a repository the newest copy no longer lists -----
+  // The site's copy lists Worker with #18 open, and "check now" asks about #18; the data branch's copy,
+  // newer, lists only TauCeti. Nothing of Worker is shown, listed as opened, or offered as a filter.
+  fs.writeFileSync(site, JSON.stringify(snapshot({generated_at: minutesAgo(10), live: url + '/live/', source: 'site', refresh_minutes: 180, prs: [row(18, 'Of a repository dropped since')], hidden: []})));
+  fs.unlinkSync(path.join(branch, 'infra-prs.json'));
+  await page.reload();
+  await page.waitForFunction(() => window.TCInfra && window.TCInfra.live() !== null);
+  await page.click('table.infra tr:has(.pr-id:text-is("Worker#18")) button.check-now');
+  await page.waitForFunction(() => window.TCInfra.details()['TauCetiWorker#18']);
+  fs.writeFileSync(path.join(branch, 'infra-prs.json'), JSON.stringify(snapshot({generated_at: minutesAgo(2), source: 'live', refresh_minutes: 10,
+    repos: ['TauCeti'], collected: {TauCeti: minutesAgo(2)}, prs: [], hidden: []})));
+  await page.evaluate(() => window.TCInfra.again());
+  await page.waitForFunction(() => window.TCInfra.data().repos.join() === 'TauCeti' && window.TCInfra.live() !== null);
+  assert.deepEqual(await page.evaluate(() => window.TCInfra.live().opened), []);
+  assert.doesNotMatch(await page.innerText('#infra-age'), /Worker/);
+  assert.equal(await page.$$eval('#f-repo option', o => o.map(x => x.value).filter(Boolean).join()), 'TauCeti');
+  assert.equal((await page.$$('table.infra tbody tr')).length, 0);
   searchFails = false;
 
   fs.writeFileSync(site, JSON.stringify(snapshot({live: url + '/live/', source: 'site', refresh_minutes: 180})));

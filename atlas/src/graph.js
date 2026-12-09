@@ -34,6 +34,11 @@
   // The canvas's backing store stays within what every browser allocates: iOS Safari limits a canvas's area (to 4096²
   // pixels), the others its sides (to 8192 or more). The halos' pictures come in a few sizes, a quarter octave apart, from
   // 1 to 256 pixels in radius (paintStar).
+  // The sliding pan's overscan (setOverscan): each SVG's raster at most this many times the chart's box, no side over this
+  // and no more device pixels than this (4096², as the stars' canvas: a large box at a high pixel ratio, two such layers).
+  const OVERSCAN_BUDGET = 2.5, OVERSCAN_SIDE = 8192, OVERSCAN_AREA = 4096 * 4096;
+  // How long the map stays as a drag left it (wide, settleIdle) before the scene is drawn again for the view and 15% of it.
+  const PAN_IDLE_MS = 500;
   const LIVE_CANVAS_AREA = 4096 * 4096, LIVE_CANVAS_SIDE = 8192, LIVE_SPRITE_STEPS = 4, LIVE_SPRITE_TOP = 32;
   const TWINKLE = [[0, .55, .86], [.09, 1, 1.08], [.14, .64, .9], [.23, .92, 1], [.35, .46, .82], [.48, .86, 1.02], [.57, .6, .9], [.66, 1, 1.1], [.78, .5, .85], [.89, .82, .97], [1, .55, .86]];
   // The curve's x(t) = 3(.42)t(1-t)² + 3(.58)t²(1-t) + t³ is increasing: Newton's method from t = x, bisection if it stalls.
@@ -283,6 +288,8 @@
       // SVG of the names and the link card. Their groups stay in the map, unseen, for the pointer, their titles and the
       // export. Neither surface takes the pointer itself; the names and the card do, as in the map.
       if (window.getComputedStyle(container).position === 'static') { this.containerPosition = container.style.position; container.style.position = 'relative'; }
+      // The overscan (setOverscan) clips what lies outside the box: the box's own overflow is put back by destroy().
+      this.containerOverflow = [container.style.getPropertyValue('overflow'), container.style.getPropertyPriority('overflow')]; this.overscan = null;
       const surface = selection => selection.style('position', 'absolute').style('left', 0).style('top', 0).style('width', '100%').style('height', '100%').style('pointer-events', 'none');
       this.liveCanvas = surface(d3.select(container).append('canvas').attr('class', 'tau-live-canvas').attr('aria-hidden', 'true').attr('width', 0).attr('height', 0)).style('display', 'none');
       this.above = surface(d3.select(container).append('svg').attr('class', 'tau-above').attr('id', this.id + '-names').attr('role', 'none'));
@@ -293,12 +300,23 @@
       this.layers.label = this.aboveViewport.append('g').attr('class', 'tau-layer-label');
       this.overlay = this.above.append('g').attr('class', 'tau-overlay').style('pointer-events', 'auto');
       this.selectedLinkId = null; this.hoveredLinkId = null;
+      this.slide = null; this.slid = false; this.layer = false; this.wide = false; this.written = null; this.highlightDeferred = false;  // sliding pan (slideTo)
+      this.released = false; this.cover = null; this.idleTimer = 0; this.releaseDue = false; this.settleDue = false; this.pressAt = null;  // a released drag's wide scene (releasePan)
+      this.panStats = { slides: 0, rebases: 0, maxOffset: 0, wide: 0, released: 0, idle: 0 };
       // The universe spans thousands of times in scale, so a wheel or trackpad
       // step must move the camera a long way; a pinch keeps a gentler gain.
       this.zoom = d3.zoom().scaleExtent([.015, 900]).clickDistance(6)
         .wheelDelta(() => -d3.event.deltaY * (d3.event.deltaMode === 1 ? .05 : d3.event.deltaMode ? 1 : .002) * (d3.event.ctrlKey ? 1.6 : 3.2))
         .filter(() => !this.busy && !d3.event.button && (!d3.event.ctrlKey || d3.event.type === 'wheel'))
-        .on('zoom', () => { this.transform = d3.event.transform; const source = d3.event.sourceEvent; if (!source) this.fallbackSpots = null; else if (source.type === 'mousemove' || source.type === 'touchmove') this.holding = true; this.viewport.attr('transform', this.transform); this.aboveViewport.attr('transform', this.transform); this.scheduleRender(); this.scheduleFocus();
+        // A pan at an unchanged scale, by a gesture, slides the two SVGs by a CSS translate within their overscan
+        // (slideTo): nothing is written into them and nothing is drawn. Anything else rebases first, in the same event.
+        // A press (or a wheel) keeps a released drag's wide scene from being drawn narrow while it lasts (releasePan).
+        // Where the gesture began (pressAt): a drag goes wide only once it has moved past the click distance (slideTo).
+        .on('start.pan', () => { clearTimeout(this.idleTimer); this.idleTimer = 0; const t = d3.event.transform; this.pressAt = { x: t.x, y: t.y, k: t.k }; })
+        .on('end.pan', () => this.releasePan())
+        .on('zoom', () => { if (this.destroyed) return; this.transform = d3.event.transform; const source = d3.event.sourceEvent; if (!source) this.fallbackSpots = null; else if (source.type === 'mousemove' || source.type === 'touchmove') this.holding = true; this.mirrorZoom();
+          if (this.slideTo(this.transform, source)) { this.scheduleFocus(); this.queueStars(); return; }
+          this.rebase(source); this.scheduleRender(); this.scheduleFocus();
           // The stars move with the map in the same frame: a gesture's event comes before the frame's callbacks, and a travel's step is one of them.
           if (d3.event.sourceEvent) this.queueStars(); else this.paintStars(); });
       // A drag holds the names lying over points in their spots (renderLabels) from its first move (above: a mouse's or a
@@ -313,16 +331,17 @@
       };
       this.zoom.on('end.hold', this.letGo);
       window.addEventListener('blur', this.letGo);
-      this.svg.call(this.zoom).on('dblclick.zoom', null);
-      // A gesture that starts on a name or the card goes to the zoom behaviour's own listeners on the map's SVG, called
-      // for that SVG: its pointer positions, state and transitions, as when the names were drawn in it. The styles the
-      // zoom behaviour gave that SVG (touch devices) go to this one too.
+      // The zoom behaviour is bound to the chart's box, which never moves: a gesture on the map, a name or the card bubbles
+      // up to it, and its pointer positions are the box's (no padding or border, so the same as the map's SVG's). The
+      // styles it gives the box on touch devices are put back by destroy().
+      this.zoomHost = d3.select(container);
+      this.hostStyles = ['touch-action', '-webkit-tap-highlight-color'].map(name => [name, container.style.getPropertyValue(name), container.style.getPropertyPriority(name)]);
+      this.zoomHost.call(this.zoom).on('dblclick.zoom', null);
+      // Callers from before kept the camera through the map's SVG (graph.svg.call(graph.zoom.transform, ...), translateTo,
+      // scaleBy): each camera is mirrored onto both elements (d3 keeps it in their __zoom), so either one starts the next
+      // change from the present camera. Transitions run on the box: graph.svg.interrupt() no longer stops a travel.
+      this.mirrorZoom = () => { container.__zoom = this.svg.node().__zoom = this.transform; };
       const node = this.svg.node();
-      ['wheel', 'mousedown', 'touchstart', 'touchmove', 'touchend', 'touchcancel'].forEach(type => {
-        const listener = this.svg.on(type + '.zoom');
-        if (listener) this.above.on(type + '.zoom', function () { return listener.apply(node, arguments); });
-      });
-      ['touch-action', '-webkit-tap-highlight-color'].forEach(name => { const value = node.style.getPropertyValue(name); if (value) this.above.style(name, value); });
       this.svg.on('click.background', () => { if (d3.event.target === this.svg.node()) this.select(null, true); });
       // A press on one surface and its release on another, or on a name and the card, is a click on the chart's box or the
       // names' SVG. When the names and the card were drawn in the map, that click went to the map's SVG and cleared the
@@ -370,11 +389,19 @@
       window.addEventListener('scroll', this.chartMoved, { capture: true, passive: true }); window.addEventListener('resize', this.chartMoved, { passive: true });
       this.resize = () => {
         if (this.destroyed) return;
+        this.settlePan(false);
         this.chartBox = null;
         const box = this.container.getBoundingClientRect();
         const previousWidth = this.width, previousHeight = this.height;
         this.width = Math.max(160, box.width || 800); this.height = Math.max(160, box.height || 600); this.box = [box.width, box.height];
-        this.svg.attr('viewBox', '0 0 ' + this.width + ' ' + this.height); this.above.attr('viewBox', '0 0 ' + this.width + ' ' + this.height);
+        const fits = box.width >= 160 && box.height >= 160;
+        this.setOverscan(fits);
+        // A box under 160 pixels either way shows the map's SVG scaled down to it (the viewBox), and d3 reads a pointer on
+        // the box in the box's pixels, not in the map's units as on the SVG: the box borrows the SVG's conversion until it
+        // is 160 pixels again (destroy() puts it back). Its SVG is then neither slid nor enlarged (setOverscan).
+        const container = this.container, map = this.svg.node();
+        if (fits) { delete container.createSVGPoint; delete container.getScreenCTM; }
+        else { container.createSVGPoint = () => map.createSVGPoint(); container.getScreenCTM = () => map.getScreenCTM(); }
         this.zoom.extent([[0, 0], [this.width, this.height]]);
         // Drawn at once: this runs after layout and before the frame is painted, which then shows the stars at the new size.
         this.paintStars();
@@ -392,18 +419,31 @@
       const listen = (query, handler, on) => query && (query.addEventListener ? query[on ? 'addEventListener' : 'removeEventListener']('change', handler) : query[on ? 'addListener' : 'removeListener'](handler));
       this.reducedMotion = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
       this.plainStars = window.matchMedia ? window.matchMedia('(forced-colors: active), print') : null;
-      this.plainChanged = () => { this.alignTwinkles(); this.starsChanged(); };
+      this.plainChanged = () => { this.settlePan(true); this.alignTwinkles(); this.starsChanged(); };
+      this.beforePrint = () => this.settlePan(true); window.addEventListener('beforeprint', this.beforePrint);
       listen(this.reducedMotion, this.starsChanged, true); listen(this.plainStars, this.plainChanged, true); document.addEventListener('visibilitychange', this.starsChanged);
+      // A tab hidden or a window left in the middle of a drag may never see its release: the slide ends there (settlePan),
+      // and the names held for the drag are let go and placed afresh, as at a release (letGo; a blur calls it too).
+      this.panLost = () => { this.letGo(); if (this.slide || this.wide || this.layer) this.settlePan(false); };
+      window.addEventListener('blur', this.panLost); document.addEventListener('visibilitychange', this.panLost);
+      // Tab, anywhere on the page, moves the focus through the map's marks in the order of the settled scene: a released
+      // drag's wide scene (which has the margins' marks too), or one still held, is drawn narrow first, before the browser
+      // picks the next one. A drag still held goes on from there, and goes wide again at its next move.
+      this.tabKey = event => { if (event.key === 'Tab' && this.wide) this.settlePan(true); };
+      document.addEventListener('keydown', this.tabKey, true);
       // A range round the present ratio: an exact one can fail to match a fractional ratio, and then never changes.
       const watchRatio = () => {
         if (this.destroyed || !window.matchMedia) return;
         const ratio = window.devicePixelRatio || 1, low = ratio - .005, high = ratio + .005;
         const query = window.matchMedia(`(min-resolution: ${low}dppx) and (max-resolution: ${high}dppx), (-webkit-min-device-pixel-ratio: ${low}) and (-webkit-max-device-pixel-ratio: ${high})`);
-        const changed = () => { listen(query, changed, false); this.starsChanged(); watchRatio(); };
+        // The overscan's size is in device pixels (fitOverscan): fitted again at the next render. Until then, for a frame,
+        // a wide scene's raster can be over OVERSCAN_AREA.
+        const changed = () => { listen(query, changed, false); this.starsChanged(); this.scheduleRender(); watchRatio(); };
         listen(query, changed, true); this.unwatchRatio = () => listen(query, changed, false);
       };
       watchRatio();
-      this.unlisten = () => { listen(this.reducedMotion, this.starsChanged, false); listen(this.plainStars, this.plainChanged, false); document.removeEventListener('visibilitychange', this.starsChanged); if (this.unwatchRatio) this.unwatchRatio(); };
+      this.unlisten = () => { window.removeEventListener('beforeprint', this.beforePrint); listen(this.reducedMotion, this.starsChanged, false); listen(this.plainStars, this.plainChanged, false); document.removeEventListener('visibilitychange', this.starsChanged);
+        window.removeEventListener('blur', this.panLost); document.removeEventListener('visibilitychange', this.panLost); document.removeEventListener('keydown', this.tabKey, true); if (this.unwatchRatio) this.unwatchRatio(); };
     }
 
     // ----- data -----------------------------------------------------------
@@ -837,7 +877,7 @@
     // After the chart changes shape (a panel opening beside it), the point at its centre stays there, at the same scale.
     keepCentreFrom(before) {
       const t = this.transform, cx = (before.width / 2 - t.x) / t.k, cy = (before.height / 2 - t.y) / t.k;
-      this.svg.call(this.zoom.transform, d3.zoomIdentity.translate(this.width / 2 - cx * t.k, this.height / 2 - cy * t.k).scale(t.k));
+      this.zoomHost.call(this.zoom.transform, d3.zoomIdentity.translate(this.width / 2 - cx * t.k, this.height / 2 - cy * t.k).scale(t.k));
       return this;
     }
 
@@ -1013,12 +1053,209 @@
     // ----- level of detail ---------------------------------------------------
     // One frame callback draws what changed since the last frame: the whole scene (render) when anything but the
     // highlight changed, else only the highlight (paintHighlight). Pointer, focus and link events ask for the second.
-    scheduleRender() { this.renderDue = true; this.queueFrame(); }
+    // The map's SVG and the names' SVG reach a margin (overscan) beyond the chart's box, which clips it. Their viewBox
+    // starts at (-left, -top): user unit (0, 0) stays at the box's top-left corner and every calculation in screen space
+    // still holds. The margins are the largest that keep each SVG's raster within OVERSCAN_BUDGET times the box's device
+    // pixels with no side over OVERSCAN_SIDE device pixels (29% of the box's width and height on each side at 2.5 times),
+    // and within OVERSCAN_AREA device pixels in all.
+    // On a side where the map at this scale ends within that, the margin reaches just past the map, and a slide that
+    // way is not limited: there is nothing more to draw there. When the whole map fits, every side is so, and a pan at
+    // this scale never rebases. The SVGs reach beyond the box only while a drag slides (wide): only then are the marks
+    // culled with the whole surface (sceneRect, cullRect), so that the margins show what lies there; the names keep their
+    // own rules (they are placed on the chart only). Settled, and in any other camera change, the SVGs are the box, as
+    // without the overscan: a margin, even empty, made a wheel zoom's frames slower. The margins follow the camera at
+    // each render (fitOverscan). A box under 160 pixels either way (the fit case) has no overscan, as before; nor has an
+    // engine without overflow: clip.
+    setOverscan(on) {
+      // clip, not hidden: a box that hides its overflow can still be scrolled, and focusing a mark in the margin (Tab) would
+      // scroll it, map and stars and all. Where clip is unknown, the SVGs keep to the box and a pan draws every frame.
+      this.overscanOn = !!on && !!(window.CSS && CSS.supports && CSS.supports('overflow', 'clip'));
+      const style = this.container.style;
+      if (this.overscanOn) style.setProperty('overflow', 'clip');
+      else if (this.containerOverflow[0]) style.setProperty('overflow', this.containerOverflow[0], this.containerOverflow[1]); else style.removeProperty('overflow');
+      this.fitOverscan();
+    }
+    // The margins of a wide scene at the present camera (left, right, top, bottom, in pixels), whether each reaches past the
+    // map (whole), and whether the box's own raster is over OVERSCAN_AREA (boxOver: then every margin is 0).
+    overscanMargins() {
+      const W = this.width, H = this.height;
+      const ratio = window.devicePixelRatio || 1, side = OVERSCAN_SIDE / ratio, area = OVERSCAN_AREA / (ratio * ratio);
+      const f = Math.max(0, Math.min((Math.sqrt(OVERSCAN_BUDGET) - 1) / 2, (side / W - 1) / 2, (side / H - 1) / 2, (Math.sqrt(area / (W * H)) - 1) / 2)), cap = [Math.floor(W * f), Math.floor(W * f), Math.floor(H * f), Math.floor(H * f)];
+      // How far the map reaches beyond each side of the box (left, right, top, bottom), in pixels.
+      const e = this.mapExtent(), t = this.transform, k = t.k, pad = 64;
+      // Rounded up to 128 pixels, so that a zoom does not resize the SVGs at every step.
+      const need = e ? [-(e.x0 * k + t.x), e.x1 * k + t.x - W, -(e.y0 * k + t.y), e.y1 * k + t.y - H].map(v => Math.max(0, Math.ceil((v + pad) / 128) * 128)) : null;
+      const sw = need ? W + need[0] + need[1] : Infinity, sh = need ? H + need[2] + need[3] : Infinity;
+      const sides = need && sw <= side && sh <= side && sw * sh <= OVERSCAN_BUDGET * W * H && sw * sh <= area ? need : cap.map((c, i) => need ? Math.min(c, need[i]) : c);
+      return { left: sides[0], right: sides[1], top: sides[2], bottom: sides[3], whole: sides.map((s, i) => !!need && s >= need[i]), boxOver: W * H > area };
+    }
+    fitOverscan() {
+      const W = this.width, H = this.height, m = this.overscanOn && this.wide ? this.overscanMargins() : null;
+      this.overscan = m;
+      const key = [W, H].concat(m ? [m.left, m.right, m.top, m.bottom] : []).join(), drawn = this.overscanKey;
+      if (key === drawn) return;
+      this.overscanKey = key;
+      const l = m ? m.left : 0, r = m ? m.right : 0, tp = m ? m.top : 0, bt = m ? m.bottom : 0, viewBox = [-l, -tp, W + l + r, H + tp + bt].join(' ');
+      this.svg.attr('viewBox', viewBox); this.above.attr('viewBox', viewBox);
+      [this.svg, this.above].forEach(surface => m
+        ? surface.style('position', 'absolute').style('left', -l + 'px').style('top', -tp + 'px').style('width', W + l + r + 'px').style('height', H + tp + bt + 'px')
+        : surface.style('left', surface === this.svg ? null : 0).style('top', surface === this.svg ? null : 0).style('width', '100%').style('height', '100%'));
+      // Without margins, each SVG's style is what it was before the overscan (the map's had no position, left or top).
+      if (!m) this.svg.style('position', null);
+    }
+    // Where the map has anything to draw, in its own units: the areas as they are culled (their ellipse 1.2 times and
+    // 64 units), the roadmaps, the guides' rings, the disk, Mathlib's corona and the bounds the background is sprinkled in.
+    mapExtent() {
+      const u = this.universe;
+      if (!u) return null;
+      if (this.extentOf === u) return this.extent;
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      const add = (x, y, r) => { if (!Number.isFinite(x) || !Number.isFinite(y)) return; r = r || 0; x0 = Math.min(x0, x - r); x1 = Math.max(x1, x + r); y0 = Math.min(y0, y - r); y1 = Math.max(y1, y + r); };
+      if (u.bounds) { add(u.bounds.x, u.bounds.y); add(u.bounds.x + u.bounds.w, u.bounds.y + u.bounds.h); }
+      u.galaxies.forEach(g => add(g.x, g.y, Math.max(g.rx, g.ry) * 1.2 + 64));
+      u.constellations.forEach(c => add(c.x, c.y, c.r));
+      if (u.guides) add(0, 0, Math.max(u.guides.outer || 0, ...u.guides.rings.map(ring => ring.radius)));
+      if (u.disk) add(0, 0, u.disk.outer);
+      if (u.core) add(u.core.x, u.core.y, u.core.r * 3);
+      this.extentOf = u; this.extent = Number.isFinite(x0) ? { x0, y0, x1, y1 } : null;
+      return this.extent;
+    }
+    // The part of the map the marks are culled with (cullRect): the view and 15% of it on every side; while a drag slides
+    // (wide), the whole surface where its margins reach farther (sceneRect), kept as the scene's cover at each render; once
+    // the drag is released and until the map is idle (releasePan), that same cover, so the marks drawn stay as they are.
+    cullRect() { return !this.wide ? this.visibleRect(.15) : this.released && this.cover ? this.cover : this.sceneRect(); }
+    sceneRect() {
+      const r = this.visibleRect(.15), m = this.overscan;
+      if (!m) return r;
+      const t = this.transform, k = t.k, x0 = Math.min(r.x, (-m.left - t.x) / k), y0 = Math.min(r.y, (-m.top - t.y) / k);
+      return { x: x0, y: y0, w: Math.max(r.x + r.w, (this.width + m.right - t.x) / k) - x0, h: Math.max(r.y + r.h, (this.height + m.bottom - t.y) / k) - y0 };
+    }
+    scheduleRender() { this.renderDue = true; this.settleDue = true; this.queueFrame(); }
+    // A render that keeps a released drag's wide scene (render): the release's own, and a click's frames inside its window.
+    scheduleReleaseRender() { this.renderDue = true; this.releaseDue = true; this.queueFrame(); }
     scheduleHighlight() { this.queueFrame(); }
     queueFrame() {
       if (this.renderScheduled || this.destroyed) return;
       this.renderScheduled = true;
-      requestAnimationFrame(() => { this.renderScheduled = false; const full = this.renderDue; this.renderDue = false; if (full) this.render(); else this.paintHighlight(); });
+      requestAnimationFrame(() => {
+        this.renderScheduled = false; const full = this.renderDue; this.renderDue = false;
+        if (full) { if (this.sliding()) this.rebase(true); this.render(); }
+        else if (this.sliding()) this.highlightDeferred = true;  // drawn when the slide ends (rebase)
+        else { this.highlightDeferred = false; this.paintHighlight(); }  // unslid (back at offset 0): drawn now
+      });
+    }
+
+    // ----- sliding pan ------------------------------------------------------------
+    // The camera the SVGs were last written for (this.slide: x, y, k) and the CSS offset they are slid by since (dx, dy).
+    // A gesture's pan at the same scale slides while the offset stays inside the overscan less a lead for the next step;
+    // otherwise, and at a scale change, a pinch (two fingers down, whatever its scale), a programmatic camera, a link
+    // card open, the gesture's end, a resize, print, debugState() and exportSVG(), the SVGs are rebased: offset cleared,
+    // the camera written, the scene drawn again. A wheel never slides: it always changes the scale.
+    // While a gesture slides, the two SVGs are composited layers (will-change), kept through its rebases and dropped at
+    // its end. A wheel zoom never gets them: a layer is rastered whole, overscan and all, where the page without one is
+    // rastered only where the box shows it.
+    // The margins hold the map only while a drag slides (wide): its first pan at an unchanged scale draws the scene once
+    // with the whole surface, at once, and slides from there; its rebases draw the whole surface too. Released
+    // (releasePan), its scene stays wide until the map has been idle for PAN_IDLE_MS (no press, no wheel, no travel): only
+    // the names are placed again at the release; a drag begun meanwhile slides on from there, without a wide render, as
+    // far as the marks drawn reach (the cover). Then (settlePan) the scene is drawn once more as it was before, for the
+    // view and 15% of it. Settled, and in a wheel zoom, a travel, a key or a pinch, the scene is what it was without the
+    // overscan. A press with no move draws nothing more.
+    sliding() { return !!(this.slide && (this.slide.dx || this.slide.dy)); }
+    slideTo(t, sourceEvent) {
+      const base = this.slide, m = this.overscan, written = this.written;
+      if (!sourceEvent || sourceEvent.type === 'wheel' || !this.overscanOn || this.selectedLinkId != null || (sourceEvent.touches && sourceEvent.touches.length > 1)) { this.endWide(); return false; }
+      if (!this.wide) {
+        // A press that moves a few pixels is a click (d3's clickDistance): it draws each frame as without the sliding pan,
+        // and is never wide, so its end draws nothing more. Past that distance from where it began, the drag goes wide.
+        const at = this.pressAt;
+        if (!written || t.k !== written.k || (t.x === written.x && t.y === written.y) || !at || t.k !== at.k || Math.hypot(t.x - at.x, t.y - at.y) <= this.zoom.clickDistance()) return false;
+        // Nor does it go wide where it could not slide: a box whose own raster is over OVERSCAN_AREA (no margin, and no
+        // layer), or no side with a margin or past the map. Such a drag draws every frame, as without the overscan.
+        const fit = this.overscanMargins();
+        if (fit.boxOver || !(fit.left || fit.right || fit.top || fit.bottom || fit.whole.some(Boolean))) return false;
+        this.wide = true; this.panStats.wide++;
+        this.rebase(sourceEvent); this.renderDue = false; this.render();
+        return true;
+      }
+      // A press inside a released drag's window that stays within the click distance is a click: its frames are drawn
+      // for the camera, the scene kept wide (the marks culled with the cover, as the release drew them), with no slide
+      // and no layers; its end re-arms the idle timer (releasePan). Past that distance it slides on from the cover.
+      const at = this.pressAt;
+      if (this.released && at && t.k === at.k && Math.hypot(t.x - at.x, t.y - at.y) <= this.zoom.clickDistance()) {
+        this.rebase(sourceEvent); if (this.slide) this.slide.loose = true; this.scheduleReleaseRender();
+        return true;
+      }
+      this.released = false;
+      if (!base || !m || t.k !== base.k) { this.endWide(); return false; }
+      const dx = t.x - base.x, dy = t.y - base.y, stepX = Math.abs(dx - base.dx), stepY = Math.abs(dy - base.dy);
+      // A slide to the right shows the left margin, and so on; a margin that reaches past the map has no limit.
+      const fits = (d, step, low, high, lowWhole, highWhole) => { if (!d) return true; const margin = d > 0 ? low : high; return (d > 0 ? lowWhole : highWhole) || Math.abs(d) <= margin - Math.min(margin / 2, 2 * step + 8); };
+      if (!fits(dx, stepX, m.left, m.right, m.whole[0], m.whole[1]) || !fits(dy, stepY, m.top, m.bottom, m.whole[2], m.whole[3])) return false;
+      // From a release's camera (loose: the marks were drawn for an earlier one), the marks drawn must reach as far too:
+      // the cover's edges, in pixels beyond the box at the base camera, are the margins; one past the map has no limit.
+      if (base.loose) {
+        const c = this.cover, e = this.mapExtent(), k = base.k, pad = 64 / k;
+        if (!c) return false;
+        const L = -(c.x * k + base.x), R = (c.x + c.w) * k + base.x - this.width, T = -(c.y * k + base.y), B = (c.y + c.h) * k + base.y - this.height;
+        const past = e ? [c.x <= e.x0 - pad, c.x + c.w >= e.x1 + pad, c.y <= e.y0 - pad, c.y + c.h >= e.y1 + pad] : [false, false, false, false];
+        if (!fits(dx, stepX, L, R, past[0], past[1]) || !fits(dy, stepY, T, B, past[2], past[3])) return false;
+      }
+      // Whole device pixels: no blur while sliding; the error (under half a pixel) goes at the rebase.
+      const ratio = window.devicePixelRatio || 1, ox = Math.round(dx * ratio) / ratio, oy = Math.round(dy * ratio) / ratio, css = `translate3d(${ox}px, ${oy}px, 0)`;
+      this.layered(true);
+      this.svg.node().style.transform = css; this.above.node().style.transform = css; this.slid = true;
+      base.dx = dx; base.dy = dy;
+      const stats = this.panStats; stats.slides++; stats.maxOffset = Math.max(stats.maxOffset, Math.abs(dx), Math.abs(dy));
+      return true;
+    }
+    layered(on) {
+      if (!this.layer === !on) return;
+      this.layer = !!on; [this.svg, this.above].forEach(surface => surface.style('will-change', on ? 'transform' : null));
+    }
+    // The SVGs written for the present camera, unslid. A gesture's camera (not a wheel's) becomes the base for the slides
+    // after it. The caller draws the scene; that also draws a highlight deferred while sliding (true is returned when one was).
+    rebase(gesture) {
+      if (this.sliding()) this.panStats.rebases++;
+      if (this.slid) { this.svg.node().style.transform = ''; this.above.node().style.transform = ''; this.slid = false; }
+      const t = this.transform;
+      this.viewport.attr('transform', t); this.aboveViewport.attr('transform', t); this.written = { x: t.x, y: t.y, k: t.k };
+      this.slide = gesture && gesture.type !== 'wheel' && this.overscanOn ? { x: t.x, y: t.y, k: t.k, dx: 0, dy: 0 } : null;
+      const deferred = this.highlightDeferred; this.highlightDeferred = false;
+      return deferred;
+    }
+    // Ends any slide: rebased, no longer a layer, and drawn at once (now) or in the next frame, for the view and 15% of it
+    // (no longer wide). Drawn at once, the names are placed twice when the first placing measured new text (as the frame
+    // after it would), so that debugState() in the middle of a drag reads what it reads once the drag has ended.
+    settlePan(now) {
+      this.layered(false);
+      const wide = this.wide, released = this.released; this.endWide();
+      if (!this.slide && !wide) return;
+      const moved = this.sliding(), deferred = this.rebase(false);
+      if (!moved && !deferred && !wide && !this.renderDue) return;
+      if (wide && !released) this.settleNames = true;  // the release's render measures the names left out on estimates (renderLabels)
+      if (released) this.panStats.idle++;
+      if (!now) { this.scheduleRender(); return; }
+      this.renderDue = false; this.render(); if (this.labelsDue) this.render();
+    }
+    // Also drops the layers: a wheel or a second finger in the middle of a slide ends it there, before the gesture's end.
+    endWide() { this.layered(false); this.wide = false; this.released = false; this.cover = null; this.releaseDue = false; clearTimeout(this.idleTimer); this.idleTimer = 0; }
+    // A gesture's end (d3's end event, also after a press without a move). A drag that slid wide is released: rebased at
+    // its camera, no longer a layer, the scene still wide (the marks drawn, culled with the cover, stay as they are), and
+    // drawn in the next frame for the names, which are placed for this camera, the ones left out on an estimated width
+    // measured (renderLabels), and for any highlight deferred. Inside the box this is what a settled render shows; only
+    // the margins, unseen, still hold marks. The map's scene is drawn narrow (settlePan) once it has been idle for
+    // PAN_IDLE_MS; sooner by Tab (tabKey), debugState(), exportSVG(), print, a resize, a lost release (panLost), and by any
+    // other full render (render): a wheel, a travel, a pinch, a selection, setUniverse.
+    releasePan() {
+      if (!this.wide || this.destroyed) { this.settlePan(false); return; }
+      this.layered(false);
+      const moved = this.sliding(), deferred = this.rebase({ type: 'release' }), fresh = !this.released;
+      if (this.slide) this.slide.loose = true;
+      this.released = true; this.panStats.released++;
+      if (fresh || moved || deferred || this.renderDue) { this.settleNames = true; this.scheduleReleaseRender(); }
+      clearTimeout(this.idleTimer);
+      this.idleTimer = setTimeout(() => { this.idleTimer = 0; if (this.wide && this.released && !this.destroyed) this.settlePan(false); }, PAN_IDLE_MS);
     }
 
     // What is highlighted: the object pointed at or focused (or, on a touch screen, the one selected), whose name comes
@@ -1042,6 +1279,12 @@
 
     render() {
       if (!this.universe || this.destroyed) return;
+      // Released, a drag's wide scene is drawn again only by the release itself (or a click's frames, slideTo): any other
+      // render is a settled one, also when it falls in the same frame as the release's (a click's selection).
+      const releasing = this.releaseDue && !this.settleDue; this.releaseDue = this.settleDue = false;
+      if (this.wide && this.released && !releasing) { this.panStats.idle++; this.endWide(); this.rebase(false); }
+      this.fitOverscan();
+      if (this.wide && !this.released) this.cover = this.sceneRect();
       const k = this.transform.k, universe = this.universe;
       this.labelsDue = false;
       // What the frames before drew, layer by layer (this.drawn): a layer whose inputs are what they were is not written
@@ -1193,8 +1436,12 @@
     // The objects in view and their names, as render() draws them with `active` highlighted. It changes no element; it
     // marks the objects (resolved, nameVisible, ...) as before.
     collectScene(active) {
-      const k = this.transform.k, rect = this.visibleRect(.15), T = this.thresholds(), universe = this.universe;
-      const intersects = (x, y, r) => x + r > rect.x && x - r < rect.x + rect.w && y + r > rect.y && y - r < rect.y + rect.h;
+      const k = this.transform.k, rect = this.cullRect(), near = this.visibleRect(.15), T = this.thresholds(), universe = this.universe;
+      // The marks are culled with cullRect (while a drag slides, the whole surface the SVGs reach; else the view and 15% of
+      // it); what decides a name, with the view and 15% of it (near), always: an object beyond that has no name on the
+      // chart, so no name, heading or flag of a name changes with the size of the overscan.
+      const within = (box, x, y, r) => x + r > box.x && x - r < box.x + box.w && y + r > box.y && y - r < box.y + box.h;
+      const intersects = (x, y, r) => within(rect, x, y, r), nearby = (x, y, r) => within(near, x, y, r);
       // On the sector map, where a sector's middle line leaves the chart, when the sector reaches that far: a name
       // waits there, at the edge, pointing the way along its sector.
       const edgeSpots = (angle, outer, inner) => {
@@ -1222,7 +1469,7 @@
       const galaxies = universe.galaxies.filter(g => intersects(g.x, g.y, Math.max(g.rx, g.ry) * 1.2 + 64 + 40 / k));
       const constellations = [], stars = [], planets = [], artefacts = [], labels = [];
       // A very short chart leaves the centre unnamed so the nearest subjects keep theirs.
-      if (universe.core && this.height >= 330 && intersects(universe.core.x, universe.core.y, universe.core.r * 3)) {
+      if (universe.core && this.height >= 330 && nearby(universe.core.x, universe.core.y, universe.core.r * 3)) {
         const core = universe.core;
         labels.push({ id: 'core:' + core.id, nodeId: core.id, kind: 'core', x: core.x, y: core.y + core.r * 1.75 + 12 / k, lines: ['Mathlib'], font: T.small ? 11 : 12,
           anchor: 'middle', above: false, priority: 200, active: false, alternatives: [{ x: core.x, y: core.y - core.r * 1.75 - 6 / k, above: true }] });
@@ -1236,7 +1483,7 @@
         field.labelVisible = false;
         // A sector is as wide as its arc where most of its roadmaps lie; its name gives way once that fills the chart.
         const wide = field.labelSpots ? (field.a1 - field.a0) * field.hubRadius * k > this.width * 1.2 : field.w * k > this.width * 1.2;
-        if (wide || (!field.labelSpots && !intersects(field.x, field.y, Math.max(field.w, field.h) / 2))) return;
+        if (wide || (!field.labelSpots && !nearby(field.x, field.y, Math.max(field.w, field.h) / 2))) return;
         field.labelVisible = true;
         const lines = T.small ? [(field.short || field.label).toUpperCase()]
           : field.caption ? field.caption.map(line => line === field.code ? line : line.toUpperCase()) : wrapText(field.label.toUpperCase(), 28, 2);
@@ -1260,7 +1507,7 @@
       // A sector with no roadmaps yet is named faintly along its middle, with its identifier: Mathlib's disk has
       // material there (the Mathlib-only areas), and roadmaps will come.
       (universe.emptySectors || []).forEach(s => {
-        const along = [...edgeSpots((s.a0 + s.a1) / 2, s.spots[0] ? Math.hypot(s.spots[0].x, s.spots[0].y) : 0, 0), ...s.spots].filter(spot => intersects(spot.x, spot.y, 60 / k));
+        const along = [...edgeSpots((s.a0 + s.a1) / 2, s.spots[0] ? Math.hypot(s.spots[0].x, s.spots[0].y) : 0, 0), ...s.spots].filter(spot => nearby(spot.x, spot.y, 60 / k));
         if (!along.length || (s.a1 - s.a0) * Math.hypot(along[0].x, along[0].y) * k < 18) return;
         const lines = T.small ? [(s.short || s.label).toUpperCase()] : [(s.short || s.label).toUpperCase(), ...(s.code ? [s.code] : [])];
         labels.push({ id: 'empty:' + s.id, nodeId: s.id, kind: 'emptysector', x: along[0].x, y: along[0].y, lines, font: T.small ? 9.5 : 10,
@@ -1268,14 +1515,16 @@
       });
       const framed = new Map();
       galaxies.forEach(galaxy => {
+        // A galaxy only the overscan reaches: its marks, none of its names (its flags as they were).
+        const close = nearby(galaxy.x, galaxy.y, Math.max(galaxy.rx, galaxy.ry) * 1.2 + 64 + 40 / k);
         const screenW = galaxy.labelSpots ? (galaxy.a1 - galaxy.a0) * galaxy.hubRadius * k : galaxy.w * k;
         // On the sector map an area of a divided category is named once the camera has opened its category,
         // so that the overview names the categories; the area hovered or selected is named anyway.
         const parent = galaxy.labelSpots && galaxy.fieldId ? universe.byId.get(galaxy.fieldId) : null;
-        if (parent && !framed.has(parent.id)) framed.set(parent.id, k >= this.transformFor(this.footprint(parent.id)).k * .85 && intersects(parent.x, parent.y, 0));
+        if (parent && !framed.has(parent.id)) framed.set(parent.id, k >= this.transformFor(this.footprint(parent.id)).k * .85 && nearby(parent.x, parent.y, 0));
         const opened = !parent || (parent.a1 - parent.a0) * parent.hubRadius * k > this.width * .5 || active === galaxy.id || active === parent.id || framed.get(parent.id);
-        galaxy.headingVisible = opened && screenW < this.width * 1.6 && (galaxy.labelSpots ? galaxy.labelSpots.some(spot => intersects(spot.x, spot.y, 60 / k)) : intersects(galaxy.x, galaxy.y - galaxy.ry, galaxy.rx));
-        if (galaxy.headingVisible) {
+        if (close) galaxy.headingVisible = opened && screenW < this.width * 1.6 && (galaxy.labelSpots ? galaxy.labelSpots.some(spot => nearby(spot.x, spot.y, 60 / k)) : nearby(galaxy.x, galaxy.y - galaxy.ry, galaxy.rx));
+        if (close && galaxy.headingVisible) {
           const compact = galaxy.w * k < 150 || T.small, field = !galaxy.fieldId;
           const named = compact ? [galaxy.short || wrapText(galaxy.label, 16, 1)[0]] : (galaxy.caption || wrapText(galaxy.label, 21, 2));
           // An arXiv identifier keeps its own case (math.NT) under a heading in capitals.
@@ -1298,10 +1547,11 @@
           const c = universe.byId.get(id);
           const screenR = c.r * k;
           if (!intersects(c.x, c.y, c.r + 40 / k)) return;
+          const named = nearby(c.x, c.y, c.r + 40 / k);
           c.resolved = screenR >= T.resolve && !c.unmapped;
-          c.nameVisible = (screenR >= 9 && c.spacing * k >= T.constellationName && screenR < Math.min(this.width, this.height) * 1.1) || active === c.id;
+          if (named) c.nameVisible = (screenR >= 9 && c.spacing * k >= T.constellationName && screenR < Math.min(this.width, this.height) * 1.1) || active === c.id;
           constellations.push(c);
-          if (c.nameVisible) { const top = c.y - (c.resolved ? c.r * 1.05 : Math.max(c.r, 4 / k)) - 5 / k, bottom = c.y + (c.resolved ? c.r * 1.05 : Math.max(c.r, 4 / k)) + 6 / k;
+          if (named && c.nameVisible) { const top = c.y - (c.resolved ? c.r * 1.05 : Math.max(c.r, 4 / k)) - 5 / k, bottom = c.y + (c.resolved ? c.r * 1.05 : Math.max(c.r, 4 / k)) + 6 / k;
             labels.push({ id: 'constellation:' + c.id, nodeId: c.id, kind: 'constellation', x: c.x, y: top, lines: wrapText(c.label, 20, 2), font: 11, anchor: 'middle', above: true, priority: 60 + (active === c.id ? 40 : 0), active: active === c.id, alternatives: [{ x: c.x, y: bottom, above: false }] }); }
           if (!c.resolved) return;
           // The papers built on this roadmap, named once it is large on screen.
@@ -1315,12 +1565,13 @@
           c.starIds.forEach(starId => {
             const s = universe.byId.get(starId);
             if (!intersects(s.x, s.y, s.room + 30 / k)) return;
+            const starNamed = nearby(s.x, s.y, s.room + 30 / k);
             s.systemVisible = s.room * k >= T.system && s.planetIds.length > 0;
             // Whole layers are named before their milestones.
-            s.nameVisible = (s.nearest * k >= T.starName * (s.top === false ? 1 : .7) || active === s.id) && centred(s.x, s.y);
+            if (starNamed) s.nameVisible = (s.nearest * k >= T.starName * (s.top === false ? 1 : .7) || active === s.id) && centred(s.x, s.y);
             stars.push(s);
             const side = (s.systemVisible ? s.room : s.r * 1.6) + 5 / k;
-            if (s.nameVisible) labels.push({ id: 'star:' + s.id, nodeId: s.id, kind: 'star', x: s.x, y: s.systemVisible ? s.y - s.room * 1.02 - 4 / k : s.y + s.r * 1.9 + 11 / k, lines: wrapText(s.label, T.small ? 18 : 24, 2), font: 11, anchor: 'middle', above: s.systemVisible, priority: 40 + (s.top === false ? 0 : 8) + (active === s.id ? 50 : 0), active: active === s.id,
+            if (starNamed && s.nameVisible) labels.push({ id: 'star:' + s.id, nodeId: s.id, kind: 'star', x: s.x, y: s.systemVisible ? s.y - s.room * 1.02 - 4 / k : s.y + s.r * 1.9 + 11 / k, lines: wrapText(s.label, T.small ? 18 : 24, 2), font: 11, anchor: 'middle', above: s.systemVisible, priority: 40 + (s.top === false ? 0 : 8) + (active === s.id ? 50 : 0), active: active === s.id,
               alternatives: [{ x: s.x, y: s.systemVisible ? s.y + s.room * 1.02 + 11 / k : s.y - s.r * 1.9 - 4 / k, above: !s.systemVisible },
                 { x: s.x + side, y: s.y + 3.5 / k, above: false, anchor: 'start' }, { x: s.x - side, y: s.y + 3.5 / k, above: false, anchor: 'end' }] });
             if (!s.systemVisible) return;
@@ -1328,13 +1579,13 @@
               const p = universe.byId.get(planetId), detail = p.r * k;
               // Each planet reveals more as it grows on screen: its name, then
               // its kind and a statement excerpt, then its own structure.
-              p.nameVisible = (detail >= 8 || s.room * k >= T.planetName || active === p.id) && centred(p.x, p.y);
+              if (starNamed) p.nameVisible = (detail >= 8 || s.room * k >= T.planetName || active === p.id) && centred(p.x, p.y);
               p.kindVisible = detail >= 14 && (p.refinement || p.showKind !== false);
               p.cardVisible = detail >= 34 && !!p.summary;
               p.moonsVisible = detail >= 60 && p.moons.length > 0;
               p.moonNamesVisible = detail >= 120;
               planets.push(p);
-              if (p.nameVisible) { const left = p.x < s.x - s.r * .2, right = p.x + p.r * 1.4 + 4 / k, leftX = p.x - p.r * 1.4 - 4 / k, font = detail >= 22 ? 11 : 10, diag = p.r * 1.15 + 3 / k;
+              if (starNamed && p.nameVisible) { const left = p.x < s.x - s.r * .2, right = p.x + p.r * 1.4 + 4 / k, leftX = p.x - p.r * 1.4 - 4 / k, font = detail >= 22 ? 11 : 10, diag = p.r * 1.15 + 3 / k;
                 const nameLines = wrapText(p.label, 26, 2);
                 // Eight places, tried in order: beside the planet on the side
                 // away from its star, the other side, below, above, then the
@@ -1348,7 +1599,7 @@
               if (p.moonsVisible) p.moons.forEach((moon, index) => {
                 const angle = index / p.moons.length * Math.PI * 2 - Math.PI / 2, ring = p.r * 1.55;
                 moon.x = p.x + Math.cos(angle) * ring; moon.y = p.y + Math.sin(angle) * ring; moon.r = p.r * .12; moon.planetId = p.id; moon.id = p.id + '#moon' + index;
-                if (p.moonNamesVisible) { const outward = Math.cos(angle) >= 0; labels.push({ id: 'moon:' + moon.id, nodeId: p.id, ownerId: moon.id, kind: 'moon', x: moon.x + (outward ? 1 : -1) * (moon.r + 3 / k), y: moon.y + 3 / k, lines: [wrapText((moon.kind === 'step' ? moon.index + '. ' : moon.kind === 'check' ? 'check: ' : 'if ') + moon.text, 48, 1)[0]], font: 8.5, anchor: outward ? 'start' : 'end', above: false, priority: 10, active: false }); }
+                if (starNamed && p.moonNamesVisible) { const outward = Math.cos(angle) >= 0; labels.push({ id: 'moon:' + moon.id, nodeId: p.id, ownerId: moon.id, kind: 'moon', x: moon.x + (outward ? 1 : -1) * (moon.r + 3 / k), y: moon.y + 3 / k, lines: [wrapText((moon.kind === 'step' ? moon.index + '. ' : moon.kind === 'check' ? 'check: ' : 'if ') + moon.text, 48, 1)[0]], font: 8.5, anchor: outward ? 'start' : 'end', above: false, priority: 10, active: false }); }
               });
             });
           });
@@ -1646,7 +1897,13 @@
       if (this.holding) this.heldUsed = true;
       const memory = this.holding ? this.fallbackSpots : null, last = memory && memory.k === k && memory.width === this.width && memory.height === this.height ? memory.spots : null;
       const missed = [];
-      labels.forEach(label => {
+      // The release of a sliding drag (settleNames) places the names once more after measuring, in one batch, every name it
+      // left out while a line of it was still an estimate: drawn at every step of the drag, as before the sliding pan, a
+      // name in view on the way had been measured; slid, it may never have been, and an estimate that errs wide would keep
+      // it out for good.
+      const settleNames = this.settleNames; this.settleNames = false;
+      const before = settleNames ? labels.map(label => [label.x, label.y, label.above, label.anchor]) : null;
+      const placeNames = () => labels.forEach(label => {
         // Widths come from measured text where a line has been drawn before;
         // otherwise from an estimate that errs wide. A margin keeps neighbours
         // apart even when the measurement is a frame old.
@@ -1688,7 +1945,8 @@
       // A chart takes one such name for every 90,000 square pixels, and at least three, the largest sectors' first: a
       // phone's three, five or six on a laptop's, a dozen on a large screen's, which names every sector there. More crowd
       // the smaller charts, where every sector meets at Mathlib.
-      let room = Math.max(3, Math.floor(this.width * this.height / 90000));
+      const rooms = Math.max(3, Math.floor(this.width * this.height / 90000));
+      let room = rooms;
       // While the reader drags the map, a name that has lain over points as a fallback is held (this.fallbackSpots: the
       // key of its spot, and the points under it when it was chosen): it keeps that spot, without a search, as long as the
       // spot is in view, clear of the other names, of the other sectors and of anything solid but roadmap points, and
@@ -1705,7 +1963,7 @@
         show(label, spot, at); label.fallback = points > 0; if (label.fallback) room--;
         chosen.set(label.id, { key: spotKey(label, spot), points: since === undefined ? points : since });
       };
-      missed.forEach(entry => {
+      const holdFallbacks = () => missed.forEach(entry => {
         const { label, spots, w, h, held } = entry;
         if (held) {
           const spot = spots.find(candidate => spotKey(label, candidate) === held.key);
@@ -1719,7 +1977,7 @@
         }
         searching.push(entry);
       });
-      searching.forEach(({ label, spots, w, h, held }) => {
+      const searchFallbacks = () => searching.forEach(({ label, spots, w, h, held }) => {
         // With no room left, a held name whose spot was lost may still take a spot clear of points, as in the first pass.
         if (!room && !held) return;
         let best = null, fewest = room ? Infinity : 1;
@@ -1735,6 +1993,29 @@
         }
         if (best) take(label, best.spot, best.at, fewest);
       });
+      // Every name, then the sectors' fallback names, from a clean slate.
+      const placeAll = () => { placed.length = 0; missed.length = 0; searching.length = 0; chosen.clear(); room = rooms; placeNames(); holdFallbacks(); searchFallbacks(); };
+      placeAll();
+      if (settleNames) {
+        const started = performance.now(), widths = this.widthCache, keyOf = (label, line, index) => label.font + (label.kind === 'card' && index === 0 ? 'u' : 'n') + '|' + line;
+        const unmeasured = labels.filter(label => !label.shown && (!label.follows || (byId.get(label.follows) || {}).shown) && label.lines.some((line, index) => !widths.has(keyOf(label, line, index))));
+        if (unmeasured.length) {
+          // Written as the names are (renderLabels below), unseen, all of them before the first is measured: one layout.
+          const scratch = this.layers.label.append('g').attr('visibility', 'hidden'), spans = [];
+          unmeasured.forEach(label => {
+            const text = scratch.append('g').attr('class', 'tau-label tau-label-' + label.kind).classed('is-active', !!label.active).classed('is-field', !!label.field).classed('is-landmark', !!label.landmark)
+              .attr('transform', `scale(${1 / k})`).append('text').attr('text-anchor', label.anchor).attr('font-size', label.font);
+            // Every line, in its order, so that each is styled as it is drawn (a card's first line is its heading); only the
+            // lines not measured yet are measured.
+            label.lines.forEach((line, index) => { const span = text.append('tspan').attr('x', 0).text(line).node(); if (!widths.has(keyOf(label, line, index))) spans.push([keyOf(label, line, index), span]); });
+          });
+          spans.forEach(([key, span]) => { if (!widths.has(key)) { try { widths.set(key, span.getComputedTextLength()); } catch (_) { /* detached */ } } });
+          scratch.remove();
+          labels.forEach((label, index) => { [label.x, label.y, label.above, label.anchor] = before[index]; label.shown = false; label.box = undefined; });
+          placeAll();
+        }
+        const stats = this.panStats; stats.namesMeasured = (stats.namesMeasured || 0) + unmeasured.length; stats.namesMs = (stats.namesMs || 0) + performance.now() - started;
+      }
       const shown = labels.filter(label => label.shown);
       const join = this.layers.label.selectAll('g.tau-label').data(shown, d => d.id);
       join.exit().remove();
@@ -1936,7 +2217,7 @@
       const node = this.hoveredId && this.universe ? this.universe.byId.get(this.hoveredId) : null;
       if (!node || !event || !Number.isFinite(node.x)) return false;
       if (this.chartBoxFor !== this.hoveredId) { this.chartBox = null; this.chartBoxFor = this.hoveredId; }
-      const box = this.chartBox || (this.chartBox = this.svg.node().getBoundingClientRect()), t = this.transform;
+      const box = this.chartBox || (this.chartBox = this.container.getBoundingClientRect()), t = this.transform;
       return Math.hypot(event.clientX - (box.left + node.x * t.k + t.x), event.clientY - (box.top + node.y * t.k + t.y)) <= Math.max((node.r || 0) * t.k, 10) + 2;
     }
 
@@ -1988,12 +2269,12 @@
     }
 
     travel(transform, animate) {
-      this.svg.interrupt();
+      this.zoomHost.interrupt();
       this.pointerAtTravel = this.pointer ? this.pointer.slice() : null;
       if (!this.isCoarse) this.hoveredId = null;
-      if (!animate || (matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches)) { this.svg.call(this.zoom.transform, transform); return this; }
+      if (!animate || (matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches)) { this.zoomHost.call(this.zoom.transform, transform); return this; }
       this.busy = true;
-      this.svg.transition().duration(240).ease(d3.easeCubicOut).call(this.zoom.transform, transform)
+      this.zoomHost.transition().duration(240).ease(d3.easeCubicOut).call(this.zoom.transform, transform)
         .on('end.travel', () => { this.busy = false; this.scheduleFocus(); }).on('interrupt.travel', () => { this.busy = false; });
       return this;
     }
@@ -2040,13 +2321,13 @@
     // Whether the camera shows (about) the whole universe: its scale is at most
     // the given multiple of the scale that fits everything.
     atOverview(factor) { if (!this.universe) return true; return this.transform.k <= this.overviewTransform().k * (factor || 1.25); }
-    zoomIn() { this.svg.transition().duration(140).call(this.zoom.scaleBy, 2.4); return this; }
-    zoomOut() { this.svg.transition().duration(140).call(this.zoom.scaleBy, 1 / 2.4); return this; }
+    zoomIn() { this.zoomHost.transition().duration(140).call(this.zoom.scaleBy, 2.4); return this; }
+    zoomOut() { this.zoomHost.transition().duration(140).call(this.zoom.scaleBy, 1 / 2.4); return this; }
     captureCamera() { return { x: this.transform.x, y: this.transform.y, k: this.transform.k, width: this.width, height: this.height }; }
     restoreCamera(camera) {
       if (!camera || ![camera.x, camera.y, camera.k].every(Number.isFinite) || camera.k <= 0) return this;
       const x = camera.x + (this.width - (camera.width || this.width)) / 2, y = camera.y + (this.height - (camera.height || this.height)) / 2;
-      this.svg.interrupt(); this.svg.call(this.zoom.transform, d3.zoomIdentity.translate(x, y).scale(camera.k));
+      this.zoomHost.interrupt(); this.zoomHost.call(this.zoom.transform, d3.zoomIdentity.translate(x, y).scale(camera.k));
       return this;
     }
 
@@ -2104,6 +2385,7 @@
 
     // ----- export and diagnostics ------------------------------------------------
     exportSVG() {
+      this.settlePan(true);
       const source = this.svg.node(), clone = source.cloneNode(true), names = this.layers.label.node(), card = this.overlay.node();
       // The file is one drawing: the names go back to the top of the map, and the link card after it (the constructor draws
       // them above it). Each is copied on its own, its elements paired with their copies, and laid into the map's copy after.
@@ -2145,6 +2427,7 @@
     }
 
     debugState() {
+      this.settlePan(true);
       const universe = this.universe || { galaxies: [], constellations: [], stars: [], planets: [], routes: [] }, visible = this.visible || { galaxies: [], constellations: [], stars: [], planets: [], labels: [] };
       return {
         layout: 'universe', width: this.width, height: this.height, transform: { x: this.transform.x, y: this.transform.y, k: this.transform.k },
@@ -2162,15 +2445,29 @@
     }
 
     destroy() {
-      this.destroyed = true; clearTimeout(this.focusTimer);
+      this.destroyed = true; clearTimeout(this.focusTimer); this.endWide(); this.slide = null; this.slid = false; this.highlightDeferred = false;
       if (this.observer) this.observer.disconnect(); else window.removeEventListener('resize', this.resize);
       if (this.overlayWatch) this.overlayWatch.disconnect();
       window.removeEventListener('scroll', this.chartMoved, { capture: true }); window.removeEventListener('resize', this.chartMoved); window.removeEventListener('blur', this.letGo);
       clearTimeout(this.starTimer); if (this.starFrame) cancelAnimationFrame(this.starFrame); this.starTimer = this.starFrame = 0; if (this.unlisten) this.unlisten();
       this.releaseStars(); this.liveContext = this.scratchContext = this.starScratch = null; Object.entries(this.boxListeners).forEach(([type, listener]) => this.container.removeEventListener(type, listener, true));
       ['pointerup', 'pointercancel'].forEach(type => window.removeEventListener(type, this.pressEnded, true));
-      this.svg.interrupt().on('.zoom', null).remove(); this.liveCanvas.remove(); this.above.remove();
+      // The zoom behaviour's state is on the chart's box, which outlives the graph: a gesture under way (d3 keeps it in
+      // __zooming, a mouse's with listeners on the window and text selection turned off, a wheel's with a timer) is
+      // dropped without its end, and the camera (__zoom) goes too, so that a graph made later on the same box starts
+      // afresh.
+      const gesture = this.container.__zooming;
+      if (gesture) {
+        clearTimeout(gesture.wheel);
+        const view = d3.select(window);
+        if (view.on('mouseup.zoom')) { view.on('mousemove.zoom mouseup.zoom', null); d3.dragEnable(window); }
+      }
+      this.zoomHost.interrupt().on('.zoom', null); delete this.container.__zooming; delete this.container.__zoom;
+      delete this.container.createSVGPoint; delete this.container.getScreenCTM;
+      this.hostStyles.forEach(([name, value, priority]) => value ? this.container.style.setProperty(name, value, priority) : this.container.style.removeProperty(name));
+      this.svg.remove(); this.liveCanvas.remove(); this.above.remove();
       if (this.containerPosition !== undefined) this.container.style.position = this.containerPosition;
+      if (this.containerOverflow[0]) this.container.style.setProperty('overflow', this.containerOverflow[0], this.containerOverflow[1]); else this.container.style.removeProperty('overflow');
     }
 
     static progressColor(value) { return progressColor(value); }

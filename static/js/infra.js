@@ -14,7 +14,9 @@
    the repository, from the newest copy (`generated_at`) that lists the pull request, applied to
    those rows; and the settings (the repositories, which are mixed, how often it is remade, how many
    days of closed ones) and the chores from the newest copy, with nothing shown of a repository it
-   no longer lists. On top of that, the page asks GitHub directly what has changed since, within
+   no longer lists. What each row shown is stacked on, is behind and has stacked on it is then
+   worked out among the rows shown, as a run does, from what the read says before anything was
+   hidden (`stacking`). On top of that, the page asks GitHub directly what has changed since, within
    what GitHub allows a browser that is not signed in: one search each time (its own allowance), and
    a few questions about single pull requests out of sixty an hour for the reader's address. When
    that is used up the page says so and shows the snapshot as it is. */
@@ -26,8 +28,13 @@ document.addEventListener("DOMContentLoaded", function () {
   // groups, how often it is remade, which copy it is, and its chores), with each repository's rows,
   // closed entries and hidden pull requests from `held`, placed as `placed` says.
   var data = null, frame = null;
-  var held = {};   // repository -> {at, received, source, rows: {id: row}, closures: {id: entry}, hidden: {id: entry}}: its latest read (by `at`, when the run began) among the copies received
+  var held = {};   // repository -> {at, received, source, rows: {id: row}, closures: {id: entry}, hidden: {id: entry}, stacking}: its latest read (by `at`, when the run began) among the copies received
   var placed = {}; // id -> {made, hidden, why, group, note, rank, row}: the annotations of the newest copy received (by `made`, its generated_at) that lists the pull request, as a row or hidden
+  // The snapshots this page reads (`schema`). 1: a row's stacked_on, behind and dependents name only
+  // the rows its copy showed, under that copy's annotations. 2 adds `stacking`: what every open pull
+  // request the run read is stacked on and behind, hidden ones too, before anything was left out.
+  var SCHEMAS = [1, 2], NONE = { stacked_on: [], behind: [] };
+  var stackOf = new WeakMap();   // a row as received -> its `stacking` in its copy (of schema 2)
 
   function state() {
     var s = {};
@@ -554,16 +561,20 @@ document.addEventListener("DOMContentLoaded", function () {
   // rule above; a repository's rows, closed entries and hidden pull requests, whole, when the copy
   // read it later than the read held (`collectedAt`; one read as late or earlier changes nothing of
   // it); the annotations it applied to each pull request it lists, when no copy made later lists that
-  // one; and its settings (and chores) when it was made later than the newest copy so far. A read the
-  // page has had before, in this copy or another (a run that could not read a repository carries its
-  // last read of it), keeps the number it first came under. Says whether anything changed.
+  // one; its settings (and chores) when it was made later than the newest copy so far; and what the
+  // pull requests of a read are stacked on (`stacking`), with the read, or for the read held when that
+  // came in a copy of schema 1 and this one carries it. A read the page has had before, in this copy or
+  // another (a run that could not read a repository carries its last read of it), keeps the number it
+  // first came under. Says whether anything changed.
   function take(d) {
-    var n = 0, changed = false, fresh = [], replaced = false;
+    var n = 0, changed = false, fresh = [], replaced = false, restacked = false, stacking = d.schema >= 2 ? d.stacking || {} : null;
     (d.repos || []).forEach(function (r) {
       var at = collectedAt(d, r), k = r + " " + at;
       if (!at) return;
       if (!reads[k]) reads[k] = n = n || ++issued;
       if (!held[r] || at > held[r].at) fresh.push(r);
+      // The read held, from a copy of schema 1, carried by one that says what it is stacked on.
+      else if (stacking && at === held[r].at && !held[r].stacking) { held[r].stacking = stacking; restacked = true; }
     });
     function offer(x, w) {
       var at = collectedAt(d, x.repo);
@@ -579,13 +590,14 @@ document.addEventListener("DOMContentLoaded", function () {
       placed[x.id] = Object.assign({ made: d.generated_at }, a); replaced = true;
     }
     d.prs.forEach(function (p) {
+      if (stacking) stackOf.set(p, stacking[p.id] || NONE);
       offer(p, { state: "open", updated: p.updated || "", head: p.head, row: p, url: p.url, title: p.title, author: p.author, created: p.created });
       place(p, { hidden: false, group: p.group, note: p.note, rank: p.rank, row: p });
     });
     (d.resolved || []).forEach(function (c) { offer(c, { state: c.outcome === "merged" ? "merged" : "closed", updated: c.updated || c.at || "", url: c.url, title: c.title, author: c.author }); });
     (d.hidden || []).forEach(function (x) { place(x, { hidden: true, why: x.why }); });
     fresh.forEach(function (r) {
-      var at = collectedAt(d, r), h = held[r] = { at: at, received: reads[r + " " + at], source: d.source, rows: {}, closures: {}, hidden: {} };
+      var at = collectedAt(d, r), h = held[r] = { at: at, received: reads[r + " " + at], source: d.source, rows: {}, closures: {}, hidden: {}, stacking: stacking };
       d.prs.forEach(function (p) { if (p.repo === r) h.rows[p.id] = p; });
       (d.resolved || []).forEach(function (c) { if (c.repo === r) h.closures[c.id] = c; });
       (d.hidden || []).forEach(function (x) { if (x.repo === r) h.hidden[x.id] = x; });
@@ -593,7 +605,7 @@ document.addEventListener("DOMContentLoaded", function () {
       Object.keys(details).forEach(function (id) { if (details[id].error && repoOf(id) === r) delete details[id]; });
     });
     var framed = !frame || d.generated_at > frame.generated_at;
-    if (!fresh.length && !framed && !replaced) return changed;
+    if (!fresh.length && !framed && !replaced && !restacked) return changed;
     if (framed) frame = d;
     compose();
     // How the last search went was about what was shown before.
@@ -604,10 +616,14 @@ document.addEventListener("DOMContentLoaded", function () {
   // the pull requests the read held has open (rows and hidden ones), each hidden, or shown with its
   // group, note and rank, as `placed` says (a hidden one's row comes from the copies' newest word, or
   // the copy that placed it, since a copy that hides one does not give its row); the read's closed
-  // entries of the newest copy's last days; and, as a run would, a row's stacks and what it is behind
-  // only among the rows shown.
+  // entries of the newest copy's last days; and, as a run does, what each row is stacked on and behind,
+  // and what is stacked on it, among the rows shown. Those come from what the read held says before
+  // anything was hidden (`stacking`), never from a row's own lists, which name only the rows its copy
+  // showed: a pull request that copy hid and the newest annotations show would be missing from them.
+  // A read held from a copy of schema 1 has nothing else: its rows' lists (cut to what is shown now)
+  // are all it says, and a row from another copy says what that copy says.
   function compose() {
-    var prs = [], hidden = [], shut = [], shown = {};
+    var prs = [], hidden = [], shut = [], shown = {}, stack = {}, on = {};
     var cutoff = frame.resolved_days ? new Date(Date.parse(frame.generated_at) - frame.resolved_days * 86400000).toISOString().replace(/\.\d+Z$/, "Z") : "";
     frame.repos.forEach(function (r) {
       var h = held[r];
@@ -619,12 +635,17 @@ document.addEventListener("DOMContentLoaded", function () {
         if (!own) return;
         prs.push(Object.assign({}, own, { group: a.group, note: a.note, rank: a.rank, asRead: own }));
         shown[id] = true;
+        stack[id] = h.stacking ? h.stacking[id] || NONE : stackOf.get(own) || { stacked_on: own.stacked_on || [], behind: own.behind || [] };
       });
       Object.keys(h.closures).forEach(function (id) { if (!(h.closures[id].at < cutoff)) shut.push(h.closures[id]); });
     });
+    function among(x) { return shown[x]; }
     prs.forEach(function (p) {
-      ["stacked_on", "dependents", "behind"].forEach(function (k) { if (p[k]) p[k] = p[k].filter(function (x) { return shown[x]; }); });
+      p.stacked_on = stack[p.id].stacked_on.filter(among);
+      p.behind = stack[p.id].behind.filter(among);
+      p.stacked_on.forEach(function (x) { (on[x] = on[x] || []).push(p.id); });
     });
+    prs.forEach(function (p) { p.dependents = (on[p.id] || []).sort(); });
     data = Object.assign({}, frame, {
       prs: prs.sort(function (a, b) { return a.repo < b.repo ? -1 : a.repo > b.repo ? 1 : b.number - a.number; }),
       resolved: shut.sort(function (a, b) { return a.at < b.at ? 1 : a.at > b.at ? -1 : 0; }),
@@ -666,7 +687,7 @@ document.addEventListener("DOMContentLoaded", function () {
       .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
       .then(function (d) {
         clearTimeout(timer);
-        if (d.schema !== data.schema || !Array.isArray(d.prs) || !d.generated_at) throw new Error("not a snapshot this page can read");
+        if (SCHEMAS.indexOf(d.schema) < 0 || !Array.isArray(d.prs) || !d.generated_at) throw new Error("not a snapshot this page can read");
         d.live = d.live || data.live;
         // Whatever it read later than the page holds, repository by repository.
         var took = take(d);

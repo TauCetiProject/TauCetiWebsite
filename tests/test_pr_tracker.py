@@ -29,6 +29,13 @@ def pr(**over):
     return base
 
 
+def among(stacking, shown):
+    """What the page shows of each row's stacks (static/js/infra.js, `compose`): the snapshot's `stacking`
+    cut to the rows shown, and `dependents` the reverse of what that leaves."""
+    on = {i: [d for d in (stacking.get(i) or {}).get("stacked_on", []) if d in shown] for i in shown}
+    return {i: (on[i], [d for d in (stacking.get(i) or {}).get("behind", []) if d in shown], sorted(j for j in shown if i in on[j])) for i in shown}
+
+
 def comment(who, at, body="Could this be narrower?"):
     return {"author": {"login": who}, "createdAt": at, "body": body, "url": "u"}
 
@@ -840,6 +847,50 @@ class Build(GitHubStandIn, unittest.TestCase):
         cold = self.run_build({"Plain": []}, {}, self.CFG_ONE, fail=["Plain"])
         self.assertEqual(tracker.completeness(cold)["failed"], [{"repo": "Plain", "last_read": None}])
 
+    # TauCetiPlain#3 <- #4 <- #6, as the descriptions say and the commits show, and #3 pushed to since
+    # #4 was made on it; TauCetiOther#9 says it is stacked on TauCetiPlain#3.
+    def stack(self, closed=()):
+        def node(n, commits, body=""):
+            return self.node(n, headRefOid=commits[-1] * 40, body=body, history={"totalCount": len(commits), "nodes": [commit(c * 40, "2026-12-01T00:00:00Z") for c in commits]},
+                             **({"state": "CLOSED", "closedAt": self.SOON, "updatedAt": self.SOON} if n in closed else {}))
+        return {"TauCetiPlain": [node(3, "abc"), node(4, "abd", "Stacked on #3."), node(6, "abde", "Stacked on #4.")],
+                "TauCetiOther": [node(9, "x", "Stacked on TauCetiPlain#3.")]}
+
+    def test_the_snapshot_says_what_hidden_pull_requests_are_stacked_on(self):
+        # The page shows rows of several runs under the newest annotations, so it needs what each pull
+        # request is stacked on before anything was hidden: the rows' own lists name only the rows shown.
+        cfg = dict(CFG, owner="o", repos=[{"name": "TauCetiPlain"}, {"name": "TauCetiOther"}])
+        ids = ["TauCetiPlain#3", "TauCetiPlain#4", "TauCetiPlain#6", "TauCetiOther#9"]
+        hides = [{i for i, keep in zip(ids, mask) if keep} for mask in itertools.product([0, 1], repeat=4)]
+        outs = [self.run_build(self.stack(), {}, cfg, notes={"prs": {i: {"hidden": True} for i in h}}) for h in hides]
+        self.assertEqual(outs[0]["schema"], 2)
+        self.assertEqual(outs[0]["stacking"], {"TauCetiPlain#4": {"stacked_on": ["TauCetiPlain#3"], "behind": ["TauCetiPlain#3"]}, "TauCetiPlain#6": {"stacked_on": ["TauCetiPlain#4"], "behind": []},
+                                               "TauCetiOther#9": {"stacked_on": ["TauCetiPlain#3"], "behind": []}})
+        self.assertTrue(all(o["stacking"] == outs[0]["stacking"] for o in outs), "what is hidden changes nothing in it")
+        # Cut to the rows shown, as the page does under whatever annotations it has, it is what a run
+        # under those annotations publishes, from the facts of a run under any other.
+        for facts in outs:
+            for out in outs:
+                shown = {p["id"] for p in out["prs"]}
+                self.assertEqual({p["id"]: (p["stacked_on"], p["behind"], p["dependents"]) for p in out["prs"]}, among(facts["stacking"], shown))
+
+    def test_a_declared_stack_on_a_pull_request_this_read_has_closed_is_kept(self):
+        # Whether TauCetiPlain#3 is open is for the read of TauCetiPlain to say: the page may hold a later
+        # one of it than the run that read TauCetiOther did. Only the rows' own lists leave it out.
+        cfg = dict(CFG, owner="o", repos=[{"name": "TauCetiPlain"}, {"name": "TauCetiOther"}])
+        out = self.run_build(self.stack(closed=(3,)), {}, cfg)
+        self.assertEqual((out["stacking"]["TauCetiOther#9"], [p["stacked_on"] for p in out["prs"] if p["id"] == "TauCetiOther#9"]), ({"stacked_on": ["TauCetiPlain#3"], "behind": []}, [[]]))
+
+    def test_a_read_carried_under_newer_annotations_says_what_it_said(self):
+        # The review's case: #3 hidden when Plain was read; the next run cannot read Plain and #3 is no
+        # longer hidden. Both copies say the same of the read: the page, holding the first, shows #4 behind #3.
+        cfg, cache = dict(CFG, owner="o", repos=[{"name": "TauCetiPlain"}, {"name": "TauCetiOther"}]), {}
+        first = self.run_build(self.stack(), cache, cfg, notes={"prs": {"TauCetiPlain#3": {"hidden": True}}})
+        later = self.run_build(self.stack(), cache, cfg, fail=["TauCetiPlain"])
+        self.assertEqual((later["failed"], later["collected"]["TauCetiPlain"]), (["TauCetiPlain"], first["collected"]["TauCetiPlain"]))
+        self.assertEqual(([p["stacked_on"] for p in first["prs"] if p["id"] == "TauCetiPlain#4"], first["stacking"]), ([[]], later["stacking"]))
+        self.assertEqual({p["id"]: (p["stacked_on"], p["behind"], p["dependents"]) for p in later["prs"]}, among(first["stacking"], {p["id"] for p in later["prs"]}))
+
 
 def commit(oid, at, *parents):
     return {"commit": {"oid": oid, "committedDate": at, "parents": {"totalCount": len(parents), "nodes": [{"oid": p} for p in parents][:2]}}}
@@ -1226,6 +1277,16 @@ class Stacks(unittest.TestCase):
         rows = [self.row(171, "ab"), self.row(174, "d", body="Stacked on #171.")]
         tracker.stacks(rows, {})
         self.assertEqual((rows[1]["stacked_on"], rows[1]["behind"]), (["TauCetiFleet#171"], []))
+
+    def test_what_a_description_declares_is_kept_apart_whatever_its_state(self):
+        # #174 says it is stacked on #171 and on TauCetiTools#5, neither of them open in this read.
+        rows = [self.row(174, "abd", body="Stacked on #171 and TauCetiTools#5.")]
+        tracker.stacks(rows, {})
+        self.assertEqual((rows[0]["stacked_on"], rows[0]["_stacking"]), ([], ["TauCetiFleet#171", "TauCetiTools#5"]))
+        # its own dependent, open, is still not declared by it
+        rows = [self.row(1, "a", body="TauCetiFleet#2 builds on this; depends on #2 for its tests."), self.row(2, "ab")]
+        tracker.stacks(rows, {})
+        self.assertEqual((rows[0]["_stacking"], rows[1]["_stacking"]), ([], ["TauCetiFleet#1"]))
 
     def test_a_force_push_after_a_review_is_recorded(self):
         forced = {"nodes": [{"createdAt": "2026-12-03T18:33:09Z", "actor": {"login": "kim-em"}}]}   # TauCeti#45521

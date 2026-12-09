@@ -101,7 +101,7 @@ In `infra-prs.json` each pull request also has:
   on it whatever the descriptions say. `behind` names the parents that have commits the dependent does not
   contain: the parent was pushed to, and the dependent needs it merged in (merge, never rebase: other
   pull requests may be stacked on its commits). After you push to a pull request with `dependents`, each of
-  them is behind.
+  them is behind. These three name only pull requests the file lists as open and not hidden.
 - `ci`: besides `state`, `failing`, `incomplete` and `approval`, it has `pending` (checks still running),
   `optional` (checks the repository does not require that were cancelled or never given a runner: they count
   for nothing), `unapproved` (a fork's workflows waiting for a maintainer) and `also_failing` (for a failing
@@ -113,6 +113,12 @@ In `infra-prs.json` each pull request also has:
   all of which were read. On a pull request of more than a hundred commits, or a merge of three branches,
   the merge is taken for the author's work. `force_pushed` (`at`, `by`, `after_review`) is the last time the head was replaced and not added to.
 - `head`: the commit the entry describes. If the pull request's head on GitHub differs, the entry is out of date.
+
+`infra-prs.json` also has `schema` (2) and `stacking`: of every open pull request the run read that is stacked
+on another, hidden ones included, its `stacked_on` and `behind` before anything was left out (a pull request
+hidden, closed, or of a repository not listed). The human page uses it to show stacks under annotations newer
+than the copy's. You do not need it: each pull request's own lists are what this copy shows. A copy with
+`schema` 1 was made before `stacking` existed and has none; everything else in it reads the same.
 
 ## Chores
 

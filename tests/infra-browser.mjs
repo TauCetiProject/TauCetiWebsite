@@ -72,12 +72,15 @@ try {
   const page = await browser.newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(String(error)));
-  let asked = null, singles = [], left = 50, refuse = false, answers = {};
+  let asked = null, singles = [], left = 50, refuse = false, answers = {}, searchFails = false, hold = null;
+  // hold: a promise the next question about one pull request waits for, answered as things were when it was asked
+  const later = () => { let open; const p = new Promise(r => { open = r; }); return {p, open}; };
   const cors = {'access-control-allow-origin': '*', 'access-control-expose-headers': 'X-RateLimit-Remaining, X-RateLimit-Reset, X-RateLimit-Resource'};
   await page.route('https://api.github.com/**', route => {
     const at = new URL(route.request().url());
     if (at.pathname === '/search/issues') {
       asked = at.searchParams.get('q');
+      if (searchFails) return route.fulfill({status: 500, contentType: 'application/json', headers: {...cors, 'x-ratelimit-resource': 'search'}, body: '{}'});
       return route.fulfill({contentType: 'application/json', headers: {...cors, 'x-ratelimit-resource': 'search', 'x-ratelimit-remaining': '9', 'x-ratelimit-reset': '1'}, body: JSON.stringify(search)});
     }
     // One pull request: #2 has a new head, every other one is as the snapshot has it.
@@ -85,9 +88,11 @@ try {
     singles.push(number);
     const limits = {...cors, 'x-ratelimit-resource': 'core', 'x-ratelimit-remaining': String(refuse ? 0 : --left), 'x-ratelimit-reset': String(Math.floor(Date.now() / 1000) + 1800)};
     if (refuse) return route.fulfill({status: 403, contentType: 'application/json', headers: limits, body: '{"message":"API rate limit exceeded"}'});
-    return route.fulfill({contentType: 'application/json', headers: limits, body: JSON.stringify({
+    const body = JSON.stringify({
       number, state: 'open', merged_at: null, draft: false, updated_at: number === 2 ? '2026-12-07T13:00:00Z' : '2026-12-02T00:00:00Z',
-      head: {sha: (number === 2 ? 'b' : 'a').repeat(40)}, ...(answers[number] || {})})});
+      head: {sha: (number === 2 ? 'b' : 'a').repeat(40)}, ...(answers[number] || {})});
+    if (hold) { const h = hold; hold = null; return h.p.then(() => route.fulfill({contentType: 'application/json', headers: limits, body})); }
+    return route.fulfill({contentType: 'application/json', headers: limits, body});
   });
   await page.goto(url + '/infra.html');
   await page.waitForFunction(() => window.TCInfra && window.TCInfra.live() !== null && window.TCInfra.details()['TauCetiWorker#2']);
@@ -147,6 +152,40 @@ try {
   await page.evaluate(() => window.TCInfra.again());
   assert.deepEqual(singles, [2, 1, 2, 2]);
   assert.equal(await page.evaluate(() => window.TCInfra.details()['TauCetiWorker#2'].head), 'd'.repeat(40));
+
+  // ----- what is known stays known: a later search that fails or leaves a pull request out takes nothing back -----
+  // #1 was asked about ("unchanged"); a search then sees it merged after that answer.
+  search.items = [item(1, 'Shown and untouched', {state: 'closed', pull_request: {merged_at: '2026-12-07T17:00:00Z'}, updated_at: '2026-12-07T17:00:00Z'})];
+  search.total_count = 1;
+  await page.evaluate(() => window.TCInfra.again());
+  assert.equal(await pillsOf('Worker#1'), 'ready,merged since');
+  searchFails = true;
+  await page.evaluate(() => window.TCInfra.again());
+  assert.equal(await pillsOf('Worker#1'), 'ready,merged since');
+  assert.match(await page.innerText('#infra-age'), /could not be asked what has changed since \(HTTP 500\); what is marked below is what it said when last asked\. Since then, .*: 3 of these pull requests changed .*, and 2 opened or reopened/);
+  searchFails = false;
+  search.items = []; search.total_count = 150;   // a page of other changes: #1 is not on it
+  await page.evaluate(() => window.TCInfra.again());
+  assert.equal(await pillsOf('Worker#1'), 'ready,merged since');
+  assert.equal(await pillsOf('Worker#2'), 'ready,new commits since');
+  // An answer that arrives after a later one changes nothing: #9, asked about unprompted (the search
+  // saw it updated) and answered only after "check now" has found it merged.
+  search.items = [item(9, 'Reviewed clean, not approved', {updated_at: '2026-12-07T18:00:00Z'})];
+  search.total_count = 1;
+  answers[9] = {updated_at: '2026-12-07T18:00:00Z', head: {sha: 'e'.repeat(40)}};
+  hold = later();
+  const held = hold;
+  await page.evaluate(() => { window.TCInfra.again(); });
+  await page.waitForFunction(() => document.querySelector('table.infra tr.moved .pr-id') && [...document.querySelectorAll('table.infra tr.moved .pr-id')].some(i => i.textContent === 'Worker#9'));
+  while (!singles.includes(9)) await page.waitForTimeout(20);
+  answers[9] = {state: 'closed', merged_at: '2026-12-07T19:00:00Z', updated_at: '2026-12-07T19:00:00Z'};
+  await page.click('table.infra tr:has(.pr-id:text-is("Worker#9")) button.check-now');
+  await page.waitForFunction(() => (window.TCInfra.details()['TauCetiWorker#9'] || {}).state === 'merged');
+  assert.equal(await pillsOf('Worker#9'), 'ready,merged since');
+  held.open();
+  await page.evaluate(() => window.TCInfra.again());   // the round still running: the one the late answer belongs to
+  assert.equal(await page.evaluate(() => window.TCInfra.details()['TauCetiWorker#9'].updated), '2026-12-07T19:00:00Z');
+  assert.equal(await pillsOf('Worker#9'), 'ready,merged since');
   answers = {};
   const waits = await page.$$eval('table.infra tbody tr', rows => rows.map(r => [r.querySelector('.pr-id').textContent, r.querySelector('td.turn-review b')?.textContent]));
   assert.deepEqual(waits.find(w => w[0] === 'Worker#9'), ['Worker#9', 'an approval']);
@@ -216,6 +255,26 @@ try {
   await page.waitForFunction(() => window.TCInfra && window.TCInfra.data().source === 'live');
   assert.equal(await page.$eval('#f-person', s => s.value), 'bob');
   assert.deepEqual(await page.$$eval('table.infra tbody tr .pr-id', ids => ids.map(i => i.textContent)), ['Worker#11']);
+  // A question asked about one copy and answered after a newer copy replaced it: the answer is older
+  // than the newer copy's row, and says nothing about it.
+  await page.goto(url + '/infra.html');
+  await page.reload();
+  await page.waitForFunction(() => window.TCInfra && window.TCInfra.data().source === 'live' && window.TCInfra.live() !== null);
+  hold = later();
+  const asked1 = hold;
+  await page.click('table.infra tr:has(.pr-id:text-is("Worker#1")) button.check-now');
+  const newer = snapshot({generated_at: minutesAgo(1), source: 'live', refresh_minutes: 10});
+  newer.prs = [row(1, 'Shown and untouched', {head: 'f'.repeat(40), updated: minutesAgo(2)}), fresh.prs[1]];
+  fs.writeFileSync(path.join(branch, 'infra-prs.json'), JSON.stringify(newer));
+  await page.evaluate(() => window.TCInfra.again());
+  assert.equal(await page.evaluate(() => window.TCInfra.data().generated_at), newer.generated_at);
+  const answeredLate = page.waitForEvent('requestfinished', r => r.url().endsWith('/pulls/1'));
+  asked1.open();
+  await answeredLate;
+  await page.waitForTimeout(200);
+  await page.evaluate(() => window.TCInfra.again());
+  assert.equal(await page.evaluate(() => window.TCInfra.details()['TauCetiWorker#1']), undefined);
+  assert.equal(await pillsOf('Worker#1'), 'ready');
 
   // A fresher copy that is older than the site's, or cannot be read, leaves the site's copy up and says why.
   fs.writeFileSync(path.join(branch, 'infra-prs.json'), JSON.stringify(snapshot({generated_at: '2026-12-01T00:00:00Z', source: 'live'})));

@@ -339,6 +339,18 @@ def worked(pr: dict) -> tuple[str, set[str]]:
     return pushed_at(pr), {pr["headRefOid"]}  # merges as far back as was read: nothing says where the work is
 
 
+def after_work(at: str, commit: str | None, work: str, since_work: set[str]) -> bool:
+    """Was something said at `at`, in a review of `commit` (None: not in a review), after the author's
+    latest work arrived (`worked`: when, and its commits)? A review of a commit of that work, and a
+    thread comment posted in one, were made after the work arrived, whatever the estimate of when that
+    was: `pushed_at` is only bounded by such reviews, and can equal the time of the very review in
+    question, or come after its inline comment, which is dated when it was written. A push that only
+    merges the target branch is not work: what was said before it is still after the work, and so is a
+    review of a commit that only such merges follow. Whose turn it is and which review threads are
+    unanswered both ask this."""
+    return at > work or commit in since_work
+
+
 def no_findings(body: str, cfg: dict) -> bool:
     """Does this comment or review report that it found nothing to change? It must say so
     (`no_findings`: "no actionable issues", "no changes requested", "Verdict: APPROVE") and must not
@@ -524,13 +536,8 @@ def whose_turn(pr: dict, cfg: dict, repo: str | None = None) -> dict:
     base = {"approved_by": approved, "stale_approval": stale, "changes_requested_by": blocking, "reviewed": reviewed, "no_findings": clean}
 
     def unanswered(e):
-        """Has the author neither replied nor pushed work since `e`? A review of the head, and a thread
-        comment posted in one, were made after the head arrived, whatever the estimate of when that
-        was: `pushed` is only bounded by such reviews, and can equal the time of the very review in
-        question, or of its inline comment, which can carry the same second and sort after it.
-        A push that only merges the target branch is not work (`worked`): what was asked before it
-        is still unanswered, and so is a review of a commit that only such merges follow."""
-        return e["at"] > replied and (e["at"] > work or e.get("commit") in since_work)
+        """Has the author neither replied nor pushed work since `e` (`after_work`)?"""
+        return e["at"] > replied and after_work(e["at"], e.get("commit"), work, since_work)
 
     if last and unanswered(last):
         return {**base, "who": "author", "on": [login(pr)], "reason": said(last), "since": last["at"], "event": last}
@@ -602,7 +609,8 @@ def thread_counts(pr: dict, cfg: dict) -> dict:
     """The review threads nobody has resolved, by what they still ask of the author:
 
       unanswered    the last word is someone else's, on lines that have not changed, and the author
-                    has pushed no work since: these wait for the author
+                    has pushed no work since (`after_work`, as for whose turn it is: a comment in a
+                    review of a commit of the latest work came after it): these wait for the author
       replied       the author has the last word
       pushed_since  the last word is someone else's and the author pushed work after it, without
                     replying: probably fixed, and nobody said so
@@ -610,7 +618,7 @@ def thread_counts(pr: dict, cfg: dict) -> dict:
 
     They add up to `open`; `current` (the open ones on unchanged lines) is kept for older readers.
     A thread a review engine opened from the author's account (`review_markers`) is someone else's."""
-    mine, markers, work = people(login(pr), cfg), cfg.get("review_markers", []), worked(pr)[0]
+    mine, markers, (work, since_work) = people(login(pr), cfg), cfg.get("review_markers", []), worked(pr)
     out = {"open": 0, "current": 0, "unanswered": 0, "replied": 0, "pushed_since": 0, "outdated": 0}
     for t in pr["reviewThreads"]["nodes"]:
         last = (t["comments"]["nodes"] or [None])[-1]
@@ -619,7 +627,8 @@ def thread_counts(pr: dict, cfg: dict) -> dict:
         out["open"] += 1
         out["current"] += not t["isOutdated"]
         own = login(last) in mine and not any(m in (last["body"] or "") for m in markers)
-        out["replied" if own else "outdated" if t["isOutdated"] else "pushed_since" if last["createdAt"] < work else "unanswered"] += 1
+        about = ((last.get("pullRequestReview") or {}).get("commit") or {}).get("oid")
+        out["replied" if own else "outdated" if t["isOutdated"] else "unanswered" if after_work(last["createdAt"], about, work, since_work) else "pushed_since"] += 1
     return out
 
 

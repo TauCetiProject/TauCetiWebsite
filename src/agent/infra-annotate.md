@@ -47,8 +47,9 @@ requests or deciding anything about them.
 
    The workflow checks the proposal again, against the current annotations and the published
    snapshot, and commits the result to `tracker-data`. Watch it (`gh run watch`, or the run's page): if
-   it refuses the proposal it publishes nothing and says why. The site shows the change at its next
-   build, within about three hours. A proposal must fit in the workflow's input, about 65,000
+   it refuses the proposal it publishes nothing and says why. The page shows the change when its data is
+   next refreshed: within minutes on the data branch it reads first (`tracker-live`), and at the site's
+   next build, within about three hours, in the site's own copy. A proposal must fit in the workflow's input, about 65,000
    characters; split a larger one.
 
 If something you published is wrong, publish a correction the same way; a person with write access can

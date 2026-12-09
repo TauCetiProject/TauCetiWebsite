@@ -1,0 +1,61 @@
+name: Tracker live data
+
+# infra.html's data without a site build (scripts/tracker_live.sh): read the infrastructure pull
+# requests again, incrementally, and force-push the result as the only commit of the branch
+# tracker-live. The page and agents read it from
+#   https://raw.githubusercontent.com/TauCetiProject/TauCetiWebsite/tracker-live/infra-prs.json
+# which answers any site and is cached for five minutes, and fall back to the copy the Pages build
+# makes every few hours.
+#
+# The schedule asks for a run every ten minutes, and GitHub does not keep it: in this organization
+# a five-minute schedule ("Live stars snapshot") started once in its first 22 hours, and the
+# three-hourly Pages schedule starts two or three times a day. Until something else starts this
+# workflow (`gh workflow run tracker-live.yml`, from any clock that can), or runs
+# scripts/tracker_live.sh itself, the data is as fresh as the schedule happens to be; the page says
+# how old it is either way.
+#
+# A push to that branch starts no other workflow: pages.yml and website-tests.yml build on main only,
+# and a push made with GITHUB_TOKEN triggers none anyway. A branch ruleset or protection covering
+# tracker-live (or all branches) would refuse the force-push.
+on:
+  schedule:
+    - cron: "4-59/10 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: tracker-live
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      # Always the default branch's scripts and configuration, whichever branch the run was started from.
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5  # v4.3.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Read the pull requests and publish them on the tracker-live branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The token goes in a header given through git's environment, not in the address or a command line.
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          status=0
+          scripts/tracker_live.sh || status=$?
+          # 3: published, with some repository's rows kept from an earlier run. The files say which;
+          # that is a warning here, not a failed run.
+          if [ "$status" = 3 ]; then
+            echo "::warning title=Tracker live data::Some repositories could not be read; their earlier rows were published."
+            exit 0
+          fi
+          exit "$status"

@@ -100,5 +100,12 @@
   "review_markers": [
     "<!--tauceti-rubric:",
     "<!--tauceti-reply:"
-  ]
+  ],
+  "self_answered": "^\\W*(?:fixed|addressed|resolved|done|corrected) (?:in|by|at|with) `?[0-9a-f]{7,40}\\b",
+  "live": {
+    "url": "https://raw.githubusercontent.com/TauCetiProject/TauCetiWebsite/tracker-live/",
+    "branch": "tracker-live",
+    "refresh_minutes": 10,
+    "full_hours": 3
+  }
 }

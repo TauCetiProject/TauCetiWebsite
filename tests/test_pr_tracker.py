@@ -1,4 +1,5 @@
 import importlib.util
+import itertools
 import json
 from pathlib import Path
 import re
@@ -25,6 +26,13 @@ def pr(**over):
     }
     base.update(over)
     return base
+
+
+def among(stacking, shown):
+    """What the page shows of each row's stacks (static/js/infra.js, `compose`): the snapshot's `stacking`
+    cut to the rows shown, and `dependents` the reverse of what that leaves."""
+    on = {i: [d for d in (stacking.get(i) or {}).get("stacked_on", []) if d in shown] for i in shown}
+    return {i: (on[i], [d for d in (stacking.get(i) or {}).get("behind", []) if d in shown], sorted(j for j in shown if i in on[j])) for i in shown}
 
 
 def comment(who, at, body="Could this be narrower?"):
@@ -115,7 +123,8 @@ class WhoseTurn(unittest.TestCase):
     def test_a_check_listed_as_flaky_does_not_fail_the_pull_request(self):
         cfg = dict(CFG, flaky_checks=["lint"])
         p = pr(commits=checks(("lint", "FAILURE")))
-        self.assertEqual(tracker.checks(p, cfg), {"state": "green", "failing": [], "incomplete": [], "flaky": ["lint"], "approval": []})
+        self.assertEqual(tracker.checks(p, cfg), {"state": "green", "failing": [], "incomplete": [], "flaky": ["lint"], "approval": [],
+                                                  "pending": [], "optional": [], "unapproved": []})
         self.assertEqual(tracker.whose_turn(p, cfg)["who"], "review")
 
     def test_bots_and_automated_notices_are_not_reviewers(self):
@@ -536,7 +545,8 @@ class WhoseTurn(unittest.TestCase):
         waiting = self.statuses("FAILURE", "no valid current bors scope approval", ("build", "SUCCESS"), ("cleanup", "CANCELLED"), ("reconcile", "CANCELLED"))
         s = tracker.summarize("TauCeti", pr(commits=waiting), cfg)
         s["action"] = tracker.action(s)
-        self.assertEqual(s["ci"], {"state": "green", "failing": [], "incomplete": [], "flaky": [], "approval": ["scope"]})
+        self.assertEqual(s["ci"], {"state": "green", "failing": [], "incomplete": [], "flaky": [], "approval": ["scope"],
+                                   "pending": [], "optional": [], "unapproved": []})
         self.assertEqual((s["turn"]["who"], s["turn"]["on"], s["turn"]["reason"], s["ready"], s["action"]["do"]),
                          ("review", [], "needs a maintainer's approval (scope)", False, "maintainer_approval"))
         for words in ("restricted paths require fresh native administrator approval; legacy bors approval is not source authority",
@@ -699,25 +709,32 @@ class Queues(unittest.TestCase):
         self.assertEqual([i["number"] for i in q["bob"]["waiting_on_you"]], [2])
 
 
-class Build(unittest.TestCase):
+class GitHubStandIn:
     """build() against a stand-in for GitHub: `repos` maps a repository to its pull-request nodes."""
 
-    def run_build(self, repos, cache, cfg, fail=()):
+    def run_build(self, repos, cache, cfg, fail=(), asked=None, notes=None, fail_call=None, **how):
+        """`fail`: repositories whose every request fails; `fail_call`: the number of the one request
+        of the run (counting from 1) that fails."""
+        calls = [0]
+
         def graphql(query, owner=None, name=None, after=None):
-            if name in fail:
+            calls[0] += 1
+            if name in fail or calls[0] == fail_call:
                 raise RuntimeError("no answer")
             nodes = repos[name]
+            if asked is not None and "reviewThreads" in query:
+                asked.extend(int(n) for n in re.findall(r"p(\d+): pullRequest", query))
             if "files(first" in query and "p" in query and "pullRequest(number" in query and "reviewThreads" not in query:
                 return {"repository": {f"p{n['number']}": {"files": {"totalCount": len(n["_files"]), "nodes": [{"path": f} for f in n["_files"]]}} for n in nodes}}
             if "pullRequest(number" in query:
                 return {"repository": {f"p{n['number']}": n for n in nodes if f"p{n['number']}:" in query}}
             want_open = "states: OPEN" in query
-            return {"repository": {"pullRequests": {"pageInfo": {"hasNextPage": False, "endCursor": None},
-                                                    "nodes": [n for n in nodes if (n["state"] == "OPEN") == want_open]}}}
+            return {"repository": {"pullRequests": {"pageInfo": {"hasNextPage": False, "endCursor": None},   # newest update first, as asked
+                                                    "nodes": sorted((n for n in nodes if (n["state"] == "OPEN") == want_open), key=lambda n: n["updatedAt"], reverse=True)}}}
         real = tracker.graphql
         tracker.graphql = graphql
         try:
-            return tracker.build(cfg, {}, cache)
+            return tracker.build(cfg, notes or {}, cache, **how)
         finally:
             tracker.graphql = real
 
@@ -731,6 +748,8 @@ class Build(unittest.TestCase):
     CFG_MIXED = dict(CFG, owner="o", repos=[{"name": "Mixed", "outside": ["Lib/"]}])
     SOON = "2999-01-01T00:00:00Z"   # after any cutoff
 
+
+class Build(GitHubStandIn, unittest.TestCase):
     def test_two_pull_requests_from_one_head_are_classified_apart(self):
         a = self.node(1, ["Lib/A.lean"])
         b = self.node(2, ["scripts/tool.py"], baseRefName="feature")
@@ -777,6 +796,8 @@ class Build(unittest.TestCase):
         nodes = [self.node(3), self.node(4)]
 
         def graphql(query, owner=None, name=None, after=None):
+            if "pullRequest(number" in query:
+                return {"repository": {f"p{n['number']}": n for n in nodes if f"p{n['number']}:" in query}}
             want_open = "states: OPEN" in query
             return {"repository": {"pullRequests": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": nodes if want_open else []}}}
         tracker.graphql = graphql
@@ -787,6 +808,20 @@ class Build(unittest.TestCase):
         self.assertEqual(([p["id"] for p in out["prs"]], [(h["id"], h["why"]) for h in out["hidden"]]), (["Plain#4"], [("Plain#3", "A roadmap")]))
         self.assertEqual(sorted(p["id"] for p in cache["prs"]), ["Plain#3", "Plain#4"], "a failed read next time still knows it is open")
         json.dumps(out, allow_nan=False)
+
+    def test_a_repository_the_configuration_drops_is_forgotten(self):
+        # Its closed ones are not published under a list of repositories without it, and when it is
+        # listed again and cannot be read it has no last read: that read's rows left the cache with it.
+        both = dict(CFG, owner="o", repos=[{"name": "Plain"}, {"name": "Other"}])
+        merged = self.node(9, state="MERGED", mergedAt=self.SOON, closedAt=self.SOON, updatedAt=self.SOON)
+        repos, cache = {"Plain": [self.node(3), merged], "Other": [self.node(4)]}, {}
+        first = self.run_build(repos, cache, both)
+        self.assertEqual(([p["id"] for p in first["prs"]], [r["id"] for r in first["resolved"]]), (["Other#4", "Plain#3"], ["Plain#9"]))
+        without = self.run_build(repos, cache, dict(both, repos=[{"name": "Other"}]))
+        self.assertEqual((without["repos"], [p["id"] for p in without["prs"]], without["resolved"], sorted(without["collected"])), (["Other"], ["Other#4"], [], ["Other"]))
+        again = self.run_build(repos, cache, both, fail=["Plain"])
+        self.assertEqual((again["failed"], again["collected"].get("Plain"), [p["id"] for p in again["prs"]], again["resolved"]), (["Plain"], None, ["Other#4"], []))
+        self.assertEqual(tracker.completeness(again)["failed"], [{"repo": "Plain", "last_read": None}])
 
     def test_a_reopened_pull_request_leaves_the_closed_list(self):
         cache = {"resolved": [{"id": "Plain#3", "repo": "Plain", "number": 3, "at": self.SOON, "outcome": "closed", "title": "t", "url": "u", "author": "alice"}]}
@@ -810,6 +845,686 @@ class Build(unittest.TestCase):
             self.assertFalse(json.loads((Path(d) / "infra/index.json").read_text())["complete"])
         cold = self.run_build({"Plain": []}, {}, self.CFG_ONE, fail=["Plain"])
         self.assertEqual(tracker.completeness(cold)["failed"], [{"repo": "Plain", "last_read": None}])
+
+    # TauCetiPlain#3 <- #4 <- #6, as the descriptions say and the commits show, and #3 pushed to since
+    # #4 was made on it; TauCetiOther#9 says it is stacked on TauCetiPlain#3.
+    def stack(self, closed=()):
+        def node(n, commits, body=""):
+            return self.node(n, headRefOid=commits[-1] * 40, body=body, history={"totalCount": len(commits), "nodes": [commit(c * 40, "2026-12-01T00:00:00Z") for c in commits]},
+                             **({"state": "CLOSED", "closedAt": self.SOON, "updatedAt": self.SOON} if n in closed else {}))
+        return {"TauCetiPlain": [node(3, "abc"), node(4, "abd", "Stacked on #3."), node(6, "abde", "Stacked on #4.")],
+                "TauCetiOther": [node(9, "x", "Stacked on TauCetiPlain#3.")]}
+
+    def test_the_snapshot_says_what_hidden_pull_requests_are_stacked_on(self):
+        # The page shows rows of several runs under the newest annotations, so it needs what each pull
+        # request is stacked on before anything was hidden: the rows' own lists name only the rows shown.
+        cfg = dict(CFG, owner="o", repos=[{"name": "TauCetiPlain"}, {"name": "TauCetiOther"}])
+        ids = ["TauCetiPlain#3", "TauCetiPlain#4", "TauCetiPlain#6", "TauCetiOther#9"]
+        hides = [{i for i, keep in zip(ids, mask) if keep} for mask in itertools.product([0, 1], repeat=4)]
+        outs = [self.run_build(self.stack(), {}, cfg, notes={"prs": {i: {"hidden": True} for i in h}}) for h in hides]
+        self.assertEqual(outs[0]["schema"], 2)
+        self.assertEqual(outs[0]["stacking"], {"TauCetiPlain#4": {"stacked_on": ["TauCetiPlain#3"], "behind": ["TauCetiPlain#3"]}, "TauCetiPlain#6": {"stacked_on": ["TauCetiPlain#4"], "behind": []},
+                                               "TauCetiOther#9": {"stacked_on": ["TauCetiPlain#3"], "behind": []}})
+        self.assertTrue(all(o["stacking"] == outs[0]["stacking"] for o in outs), "what is hidden changes nothing in it")
+        # Cut to the rows shown, as the page does under whatever annotations it has, it is what a run
+        # under those annotations publishes, from the facts of a run under any other.
+        for facts in outs:
+            for out in outs:
+                shown = {p["id"] for p in out["prs"]}
+                self.assertEqual({p["id"]: (p["stacked_on"], p["behind"], p["dependents"]) for p in out["prs"]}, among(facts["stacking"], shown))
+
+    def test_a_declared_stack_on_a_pull_request_this_read_has_closed_is_kept(self):
+        # Whether TauCetiPlain#3 is open is for the read of TauCetiPlain to say: the page may hold a later
+        # one of it than the run that read TauCetiOther did. Only the rows' own lists leave it out.
+        cfg = dict(CFG, owner="o", repos=[{"name": "TauCetiPlain"}, {"name": "TauCetiOther"}])
+        out = self.run_build(self.stack(closed=(3,)), {}, cfg)
+        self.assertEqual((out["stacking"]["TauCetiOther#9"], [p["stacked_on"] for p in out["prs"] if p["id"] == "TauCetiOther#9"]), ({"stacked_on": ["TauCetiPlain#3"], "behind": []}, [[]]))
+
+    def test_a_read_carried_under_newer_annotations_says_what_it_said(self):
+        # The review's case: #3 hidden when Plain was read; the next run cannot read Plain and #3 is no
+        # longer hidden. Both copies say the same of the read: the page, holding the first, shows #4 behind #3.
+        cfg, cache = dict(CFG, owner="o", repos=[{"name": "TauCetiPlain"}, {"name": "TauCetiOther"}]), {}
+        first = self.run_build(self.stack(), cache, cfg, notes={"prs": {"TauCetiPlain#3": {"hidden": True}}})
+        later = self.run_build(self.stack(), cache, cfg, fail=["TauCetiPlain"])
+        self.assertEqual((later["failed"], later["collected"]["TauCetiPlain"]), (["TauCetiPlain"], first["collected"]["TauCetiPlain"]))
+        self.assertEqual(([p["stacked_on"] for p in first["prs"] if p["id"] == "TauCetiPlain#4"], first["stacking"]), ([[]], later["stacking"]))
+        self.assertEqual({p["id"]: (p["stacked_on"], p["behind"], p["dependents"]) for p in later["prs"]}, among(first["stacking"], {p["id"] for p in later["prs"]}))
+
+
+def commit(oid, at, *parents):
+    return {"commit": {"oid": oid, "committedDate": at, "parents": {"totalCount": len(parents), "nodes": [{"oid": p} for p in parents][:2]}}}
+
+
+def run(name, conclusion, status="COMPLETED", required=False):
+    return {"__typename": "CheckRun", "name": name, "conclusion": conclusion, "status": status, "startedAt": "2026-12-02T00:01:00Z", "isRequired": required}
+
+
+def head_checks(*nodes, total=None, state=None, suites=()):
+    return {"nodes": [{"commit": {"committedDate": "2026-12-02T00:00:00Z", "checkSuites": {"nodes": list(suites)},
+                                  "statusCheckRollup": {"state": state, "contexts": {"totalCount": total or len(nodes), "nodes": list(nodes)}}}}]}
+
+
+class ChecksThatSayNothing(unittest.TestCase):
+    """Problems found in a day's use of the page; each case is a pull request as GitHub reported it on 2026-12-08."""
+
+    WORKER = [run("changes", "SUCCESS", required=True), run("lint", "SUCCESS", required=True), run("test (portable)", "SUCCESS", required=True),
+              run("docker", "SUCCESS"), run("prices", "SUCCESS")]
+
+    def test_a_check_the_repository_does_not_require_and_that_never_ran_counts_for_nothing(self):
+        # TauCetiWorker#671: macos-live-use waits for a runner nobody provides, and is cancelled or left queued.
+        for never_ran in (run("macos-live-use", "CANCELLED"), run("macos-live-use", None, status="QUEUED")):
+            ci = tracker.checks(pr(commits=head_checks(*self.WORKER, never_ran)), CFG, "TauCetiWorker")
+            self.assertEqual((ci["state"], ci["incomplete"], ci["pending"], ci["optional"]), ("green", [], [], ["macos-live-use"]))
+        s = tracker.summarize("TauCetiWorker", pr(commits=head_checks(*self.WORKER, run("macos-live-use", "CANCELLED"))), CFG)
+        self.assertEqual((s["turn"]["reason"], s["ready"]), ("no review yet", True))
+
+    def test_a_check_that_is_not_required_still_fails_and_still_runs(self):
+        ci = tracker.checks(pr(commits=head_checks(*self.WORKER, run("docker", "FAILURE"))), CFG, "TauCetiWorker")
+        self.assertEqual((ci["state"], ci["failing"]), ("failing", ["docker"]))
+        ci = tracker.checks(pr(commits=head_checks(*self.WORKER, run("macos-live-use", None, status="IN_PROGRESS"))), CFG, "TauCetiWorker")
+        self.assertEqual((ci["state"], ci["pending"]), ("running", ["macos-live-use"]))
+
+    def test_where_nothing_is_required_a_cancelled_check_is_still_incomplete(self):
+        ci = tracker.checks(pr(commits=head_checks(run("site", "CANCELLED"), run("tests", "SUCCESS"))), CFG, "TauCetiWebsite")
+        self.assertEqual((ci["state"], ci["incomplete"], ci["optional"]), ("incomplete", ["site"], []))
+
+    def test_a_forks_workflows_waiting_for_a_maintainer_are_not_no_checks(self):
+        # kim-em/bubble#341, TauCetiWorker#1209: no check at all, one suite that GitHub holds back.
+        held = {"createdAt": "2026-12-08T16:39:39Z", "conclusion": "ACTION_REQUIRED", "workflowRun": {"workflow": {"name": "CI"}}}
+        p = pr(commits=head_checks(suites=[held]), reviews={"nodes": [review("carol", "2026-12-02T03:00:00Z", "APPROVED")]})
+        s = tracker.summarize("kim-em/bubble", p, CFG)
+        self.assertEqual((s["ci"]["state"], s["ci"]["unapproved"], s["ready"]), ("awaiting_approval", ["CI"], False))
+        self.assertEqual(tracker.action(s)["do"], "approve_run")
+        self.assertEqual(tracker.checks(pr(commits=head_checks()), CFG)["state"], "none")
+
+    def test_the_checks_past_the_sixtieth_are_read(self):
+        # TauCeti#45521: 66 skipped housekeeping runs came first, and the failing required `build` was the 67th.
+        chores = [run(n, "SKIPPED") for n in ("cleanup", "reconcile", "rebuild")] * 22
+        build = {"__typename": "StatusContext", "context": "build", "state": "FAILURE", "createdAt": "2026-12-02T00:01:00Z", "description": "", "isRequired": True}
+        ci = tracker.checks(pr(commits=head_checks(*chores, build, state="FAILURE")), CFG, "TauCeti")
+        self.assertEqual((ci["state"], ci["failing"]), ("failing", ["build"]))
+        self.assertIn("contexts(first: 100)", tracker.FIELDS)
+
+    def test_checks_github_did_not_send_are_not_taken_as_passed(self):
+        ci = tracker.checks(pr(commits=head_checks(run("test", "SUCCESS"), total=140, state="FAILURE")), CFG)
+        self.assertEqual((ci["state"], ci["incomplete"]), ("incomplete", ["139 more checks not read"]))
+        self.assertEqual(tracker.checks(pr(commits=head_checks(run("test", "SUCCESS"), total=140, state="SUCCESS")), CFG)["state"], "green")
+
+    def test_unread_checks_while_the_rest_still_run_are_running(self):
+        busy = [run(f"job {i}", None, status="IN_PROGRESS") for i in range(100)]
+        ci = tracker.checks(pr(commits=head_checks(*busy, total=120, state="PENDING")), CFG)
+        self.assertEqual((ci["state"], ci["incomplete"], ci["pending"][0]), ("running", [], "20 more checks not read"))
+
+    def test_a_check_red_on_other_pull_requests_too_is_said_to_be(self):
+        # test (portable) failed on TauCetiWorker#677, #679 and #1097 at once, from one flaky test in it.
+        rows = [tracker.summarize("TauCetiWorker", pr(number=n, commits=head_checks(run("test (portable)", "FAILURE"), *extra)), CFG)
+                for n, extra in ((677, ()), (679, ()), (1097, (run("test (native)", "FAILURE"),)))]
+        rows.append(tracker.summarize("TauCetiTools", pr(number=1, commits=head_checks(run("test (portable)", "FAILURE"))), CFG))
+        tracker.shared_failures(rows)
+        self.assertEqual([r["ci"].get("also_failing") for r in rows], [{"test (portable)": 2}] * 3 + [None])
+        self.assertEqual(rows[0]["turn"]["reason"], "failing check: test (portable)", "it is still a failing check")
+
+
+class MergesOfTheTarget(unittest.TestCase):
+    def merged_in(self, **over):
+        """TauCetiRoadmap#4174: one commit of work at 18:17, then main merged in again and again."""
+        history = {"nodes": [commit("a" * 40, "2026-12-07T18:17:57Z"), commit("c" * 40, "2026-12-07T20:09:10Z"), commit(HEAD, "2026-12-08T14:48:50Z")]}
+        tail = {"nodes": [commit("a" * 40, "2026-12-07T18:17:57Z", "0" * 40), commit("c" * 40, "2026-12-07T20:09:10Z", "a" * 40, "1" * 40),
+                          commit(HEAD, "2026-12-08T14:48:50Z", "c" * 40, "2" * 40)]}
+        commits = {"nodes": [{"commit": {"committedDate": "2026-12-08T14:48:50Z", "statusCheckRollup": {"contexts": {"nodes": [run("check", "SUCCESS")]}}}}]}
+        return pr(history=history, tail=tail, commits=commits, **over)
+
+    def test_the_work_is_the_last_commit_that_is_not_a_merge_of_the_target(self):
+        self.assertEqual(tracker.worked(self.merged_in()), ("2026-12-07T18:17:57Z", {HEAD, "c" * 40, "a" * 40}))
+        self.assertEqual(tracker.worked(pr())[1], {HEAD})
+
+    def test_merging_the_target_does_not_answer_a_comment(self):
+        t = tracker.whose_turn(self.merged_in(comments={"nodes": [comment("bob", "2026-12-07T19:00:00Z")]}), CFG)
+        self.assertEqual((t["who"], t["reason"]), ("author", "comment by bob"))
+        # a comment made before the work is answered by it, as before
+        t = tracker.whose_turn(self.merged_in(comments={"nodes": [comment("bob", "2026-12-07T18:00:00Z")]}), CFG)
+        self.assertEqual((t["who"], t.get("code_only")), ("reviewer", True))
+
+    def test_a_merge_of_a_stacked_parent_is_work(self):
+        # Both parents are the pull request's own commits: the parent's new commits came in with it.
+        history = {"nodes": [commit("a" * 40, "2026-12-01T00:00:00Z"), commit("d" * 40, "2026-12-01T12:00:00Z"), commit(HEAD, "2026-12-02T00:00:00Z")]}
+        tail = {"nodes": [commit("a" * 40, "2026-12-01T00:00:00Z", "0" * 40), commit("d" * 40, "2026-12-01T12:00:00Z", "0" * 40), commit(HEAD, "2026-12-02T00:00:00Z", "a" * 40, "d" * 40)]}
+        self.assertEqual(tracker.worked(pr(history=history, tail=tail))[1], {HEAD})
+
+    def test_a_review_without_findings_of_the_work_still_stands_after_the_merge(self):
+        # CBirkbeck: "The default-ID finding in my previous review is resolved at 965a658", before the merges.
+        clean = review("CBirkbeck", "2026-12-07T18:25:28Z", "COMMENTED", "a" * 40, "The default-ID finding in my previous review is resolved. No further findings.")
+        s = tracker.summarize("TauCetiRoadmap", self.merged_in(reviews={"nodes": [clean]}), CFG)
+        self.assertEqual((s["turn"]["who"], s["turn"]["reason"], tracker.action(s)["do"], s.get("merge_of_target")),
+                         ("review", "reviewed without findings by CBirkbeck, not approved", "approve", True))
+        # the same said in a plain comment, after the work and before the merges
+        said = comment("bob", "2026-12-07T19:00:00Z", "Looked at this again: no actionable issues.")
+        t = tracker.whose_turn(self.merged_in(comments={"nodes": [said]}), CFG)
+        self.assertEqual((t["who"], t["reason"]), ("review", "reviewed without findings by bob, not approved"))
+        approved = review("carol", "2026-12-07T19:00:00Z", "APPROVED", "a" * 40)
+        self.assertEqual(tracker.whose_turn(self.merged_in(reviews={"nodes": [approved]}), CFG)["stale_approval"], [])
+        earlier = review("carol", "2026-12-07T19:00:00Z", "APPROVED", "9" * 40)
+        self.assertEqual(tracker.whose_turn(self.merged_in(reviews={"nodes": [earlier]}), CFG)["stale_approval"], ["carol"])
+
+    def test_a_merge_of_an_old_side_branch_past_the_hundred_read_is_work(self):
+        # The review's case: a side-branch commit, 101 newer commits, bob approves their tip, then the
+        # side branch is merged in. GitHub sends the last hundred commits: the side commit is not among them.
+        def at(i):
+            return f"2026-12-0{1 + i // 1440}T{i // 60 % 24:02d}:{i % 60:02d}:00Z"
+        side, line = "5" * 40, [f"{i:040x}" for i in range(1, 103)]
+        nodes = [commit(side, at(0), "0" * 40)] + [commit(c, at(i + 1), line[i - 1] if i else "0" * 40) for i, c in enumerate(line)]
+        nodes.append(commit(HEAD, at(200), line[-1], side))
+        approval = review("bob", at(150), "APPROVED", line[-1])
+        commits = {"nodes": [{"commit": {"committedDate": at(200), "statusCheckRollup": {"contexts": {"nodes": [run("check", "SUCCESS")]}}}}]}
+        for history in ({"totalCount": len(nodes), "nodes": nodes[-100:]}, {"totalCount": len(nodes), "nodes": nodes}):
+            p = pr(history=history, tail={"nodes": nodes[-12:]}, commits=commits, reviews={"nodes": [approval]}, reviewDecision="APPROVED")
+            s = tracker.summarize("TauCetiWorker", p, CFG)
+            self.assertEqual((s["turn"]["stale_approval"], tracker.action(s)["do"]), (["bob"], "re_approve"), len(history["nodes"]))
+        # The same history with a merge of the target in place of the side branch: shown only when all of it was read.
+        nodes[-1] = commit(HEAD, at(200), line[-1], "f" * 40)
+        for history, stale in (({"totalCount": len(nodes), "nodes": nodes[-100:]}, ["bob"]), ({"totalCount": len(nodes), "nodes": nodes}, []),
+                               ({"nodes": nodes[-100:]}, ["bob"]), ({"nodes": nodes[-99:]}, [])):
+            p = pr(history=history, tail={"nodes": nodes[-12:]}, commits=commits, reviews={"nodes": [approval]}, reviewDecision="APPROVED")
+            self.assertEqual(tracker.whose_turn(p, CFG)["stale_approval"], stale, history.get("totalCount"))
+
+    def test_a_commit_after_the_work_is_only_ever_a_merge_of_the_target(self):
+        """Random histories: the pull request's own line, side branches of its own started anywhere
+        on it and merged back, merges of the target (two parents, or three with a side branch too),
+        commits dated out of order, and the commits read cut to the last few. Whatever `worked` says,
+        no commit it puts at or after the work has the author's work after it: everything the head
+        holds and it does not is a merge of the target, or the target's. When all the commits were
+        read and the line down from the head is in the last twelve, it finds all of that line; when
+        they were not all read, the head is the work."""
+        import random
+        rng, checked, found = random.Random(5), 0, 0
+        for case in range(3000):
+            parents, kind, own, n = {}, {}, [], [0]
+            tip, target, sides = None, "t" + "0" * 39, []
+
+            def new(k, *ps):
+                n[0] += 1
+                oid = f"{n[0]:040x}"
+                parents[oid], kind[oid] = list(ps), k
+                own.append(oid)
+                return oid
+
+            def new_target():
+                nonlocal target
+                n[0] += 1
+                target = "f" + f"{n[0]:039x}"
+                return target
+            tip = new("work", target)
+            for _ in range(rng.randint(0, 20)):
+                op = rng.choice(["work", "work", "target", "target", "target", "side", "side work", "side merge", "octopus"])
+                if op == "work":
+                    tip = new("work", tip)
+                elif op == "target":
+                    tip = new("target", tip, new_target())
+                elif op == "side":
+                    sides.append(new("work", rng.choice(own)))
+                elif op == "side work" and sides:
+                    i = rng.randrange(len(sides))
+                    sides[i] = new("work", sides[i])
+                elif op == "side merge" and sides:
+                    tip = new("merge", tip, sides.pop(rng.randrange(len(sides))))
+                elif op == "octopus" and sides:
+                    tip = new("merge", tip, new_target(), sides.pop(rng.randrange(len(sides))))
+
+            def reach(c):
+                out, todo = set(), [c]
+                while todo:
+                    x = todo.pop()
+                    if x in parents and x not in out:
+                        out.add(x)
+                        todo += parents[x]
+                return out
+            mine = reach(tip)   # the pull request's commits: its own, reachable from the head
+            # GitHub lists them by date; dates are mostly in the order made, some are not
+            dated = {c: i * 60 + (rng.choice([0, 0, 0, -1, 1]) * rng.randint(0, 300)) for i, c in enumerate(own)}
+            listed = sorted((c for c in own if c in mine), key=lambda c: (dated[c], c))
+            at = {c: f"2026-12-01T{dated[c] // 3600 % 24:02d}:{dated[c] // 60 % 60:02d}:{dated[c] % 60:02d}Z" if dated[c] >= 0 else "2026-11-30T23:59:00Z" for c in listed}
+            nodes = [commit(c, at[c], *parents[c]) for c in listed]
+            read = rng.choice([len(nodes)] * 3 + [rng.randint(1, len(nodes))])
+            history = {"totalCount": len(nodes), "nodes": nodes[-read:]}
+            p = pr(headRefOid=tip, history=history, tail={"nodes": nodes[-12:]})
+            when, after = tracker.worked(p)
+            for c in after:
+                extra = [x for x in reach(tip) - reach(c) if kind[x] != "target"]
+                self.assertEqual(extra, [], (case, c, after))
+            if read < len(nodes):
+                self.assertEqual(after, {tip}, case)
+            else:
+                line, c, last12 = [], tip, {x["commit"]["oid"] for x in nodes[-12:]}
+                while kind[c] == "target" and c in last12:
+                    line.append(c)
+                    c = parents[c][0]
+                want = set(line) | {c} if line and c in last12 else {tip}
+                self.assertEqual(after, want, case)
+                found += len(after) > 1
+            checked += 1
+        self.assertGreater(found, 300, "histories where the head is a merge of the target were tried")
+
+    def test_a_clean_review_of_a_commit_not_among_those_read_settles_nothing_said_since(self):
+        # bob asks about commit X (among the last hundred), then reports no findings in a review of
+        # commit Y that is not among them: Y may be older than X (more than a hundred commits), or
+        # rewritten. Only when every commit was read is Y known to be rewritten, and time decides.
+        x, y = "4" * 40, "6" * 40
+        window = [commit(f"{i:040x}", "2026-12-01T00:00:00Z") for i in range(1, 100)] + [commit(x, "2026-12-02T00:00:00Z")]
+        finding = review("bob", "2026-12-03T00:00:00Z", "COMMENTED", x, "Please fix the lock order.")
+        clean = review("bob", "2026-12-04T00:00:00Z", "COMMENTED", y, "No actionable issues.")
+        for total, settled in ((150, False), (100, True)):
+            t = tracker.whose_turn(pr(history={"totalCount": total, "nodes": window}, reviews={"nodes": [finding, clean]}), CFG)
+            self.assertEqual(t["who"] != "author" or t["reason"] != "review by bob", settled, total)
+
+
+class RelayedReviews(unittest.TestCase):
+    """The author's AI reviewer and the author's agent both post from the author's account (TauCeti#52558)."""
+    RELAY = ("A review of `625511e` that could not post here (403) found that the recipe configured the shared cache, while only the trusted "
+             "channel guarantees a `main-YYYY-MM-DD` tag's map. A depth-1 clone also leaves `--max-revs` no ancestor to step back to.\n\n"
+             "Fixed in aa88a477: the service is now `tauceti-trusted` at `trusted-cache.taucetiproject.org`, and `--max-revs` is gone.")
+    REPLY = ("Reply to the GPT review of `625511e` — :robot: written by Claude for David.\n\n- [Shared cache instead of the trusted channel]"
+             "(https://github.com/TauCetiProject/TauCeti/pull/52558#issuecomment-7508197730): already fixed in aa88a47")
+
+    def said(self, *bodies):
+        p = pr(author={"login": "roed-math"}, comments={"nodes": [comment("roed-math", f"2026-12-03T0{i}:00:00Z", b) for i, b in enumerate(bodies)]})
+        return tracker.events(p, CFG)
+
+    def test_a_relayed_review_that_says_where_it_was_fixed_asks_for_nothing(self):
+        others, own = self.said(self.RELAY)
+        self.assertEqual((others, len(own)), ([], 1))
+        t = tracker.whose_turn(pr(author={"login": "roed-math"}, comments={"nodes": [comment("roed-math", "2026-12-03T00:00:00Z", self.RELAY)]}), CFG)
+        self.assertEqual((t["who"], t["reason"]), ("review", "no review yet"))
+        # the same finding relayed without a fix is still a review to answer
+        others, own = self.said(self.RELAY.split("\n\n")[0])
+        self.assertEqual(([e.get("ai") for e in others], own), ([True], []))
+
+    def test_a_re_review_that_acknowledges_a_fix_and_raises_a_new_finding_is_a_review(self):
+        body = ("Re-review of `abc1234`.\n\nFixed in abc1234: the previous path bug is resolved.\n\n"
+                "### [P2] The new retry branch loses the request\n\nThe retry drops the body. Please fix this before merging.")
+        others, own = self.said(body)
+        self.assertEqual(([e.get("ai") for e in others], own), ([True], []))
+        # from the author's other account, after someone else approved the head: still the author's to answer, not ready
+        p = pr(author={"login": "roed-math"}, comments={"nodes": [comment("roed314", "2026-12-03T00:00:00Z", body)]},
+               reviews={"nodes": [review("bob", "2026-12-02T12:00:00Z", "APPROVED")]})
+        s = tracker.summarize("TauCetiWorker", p, CFG)
+        self.assertEqual((s["turn"]["who"], s["turn"]["reason"], s["ready"]), ("author", "comment by roed314 (AI review)", False))
+
+    def test_a_reply_written_for_the_author_is_never_a_review(self):
+        for body in (self.REPLY, "Reply to CBirkbeck's review of `8d3922a` — :robot: written by Claude for David.\n\nBoth points fixed.",
+                     "Reply to the re-review of `915b427` — :robot: written by Claude for David.", "🤖 Round 2, at `4d84a49`. All three taken.",
+                     ":robot: Addressed at `97fae766`. 1. The race."):
+            others, own = self.said(body)
+            self.assertEqual((others, len(own)), ([], 1), body)
+
+    def test_review_rounds_with_no_marker_are_reviews(self):
+        for body in ("Reviewed `915b427` against `032d070`. I found two issues.", "Fourth review of `eae78a0`. I found one issue.",
+                     "Re-review of `eae78a0`.\n\n## Earlier findings", "Third review of `8d3922a`. The earlier fix is incomplete.",
+                     "Re-reviewed head `aa88a47`, including the README.", "## Follow-up review of `aa88a47`\n\nI checked the loop.",
+                     ":robot: Review at `4db4ac0`. **1. The review CLI still trusts any posted result.**"):
+            others, own = self.said(body)
+            self.assertEqual(([e.get("ai") for e in others], own), ([True], []), body)
+
+
+class Threads(unittest.TestCase):
+    def thread(self, who, at, outdated=False, resolved=False, body="Rename this."):
+        c = dict(comment(who, at, body), url="t" + at)
+        return {"isResolved": resolved, "isOutdated": outdated, "opening": {"nodes": [dict(comment("bob", "2026-11-20T00:00:00Z"), url="o" + at)]}, "comments": {"nodes": [c]}}
+
+    def test_only_threads_still_waiting_for_the_author_are_unanswered(self):
+        # TauCetiFleet#172 showed "open 14, current 2" with nothing left to answer; TauCetiWorker#673 "open 8, current 8".
+        threads = [self.thread("alice", "2026-12-01T10:00:00Z"), self.thread("alice", "2026-12-01T10:00:01Z", outdated=True),   # the author replied
+                   self.thread("bob", "2026-11-25T00:00:00Z", outdated=True),      # the lines changed since
+                   self.thread("bob", "2026-11-25T00:00:01Z"),                     # pushed since, no reply
+                   self.thread("bob", "2026-12-03T00:00:00Z"),                     # after the last push: unanswered
+                   self.thread("bob", "2026-12-03T00:00:01Z", resolved=True)]
+        s = tracker.summarize("TauCetiFleet", pr(reviewThreads={"nodes": threads}), CFG)
+        self.assertEqual(s["threads"], {"open": 5, "current": 3, "unanswered": 1, "replied": 2, "pushed_since": 1, "outdated": 1})
+
+    def test_a_review_engines_thread_from_the_authors_account_is_not_the_authors_reply(self):
+        s = tracker.summarize("TauCetiFleet", pr(reviewThreads={"nodes": [self.thread("alice", "2026-12-03T00:00:00Z", body="<!--tauceti-rubric: x--> A finding.")]}), CFG)
+        self.assertEqual((s["threads"]["unanswered"], s["threads"]["replied"]), (1, 0))
+
+    def test_an_inline_finding_on_the_head_is_unanswered_when_its_review_dates_the_push(self):
+        # The GPT review of c6087e3: the head committed at 19:09:49; Bob's inline finding on it written at
+        # 19:15, his review submitted at 19:16:08; the first check suite created at 20:01. No push or reply
+        # since: the push is dated by Bob's review, after his comment, yet the comment is about the head.
+        commits = {"nodes": [{"commit": {"committedDate": "2026-12-07T19:09:49Z", "checkSuites": {"nodes": [{"createdAt": "2026-12-07T20:01:00Z"}]},
+                                         "statusCheckRollup": {"contexts": {"nodes": [run("test", "SUCCESS")]}}}}]}
+        inline = dict(comment("bob", "2026-12-07T19:15:00Z", "[P2] This retry loses the request."), url="t1", pullRequestReview={"commit": {"oid": HEAD}})
+        thread = {"isResolved": False, "isOutdated": False, "opening": {"nodes": [inline]}, "comments": {"nodes": [inline]}}
+        bob = dict(review("bob", "2026-12-07T19:16:08Z", "COMMENTED", HEAD), url="r1", comments={"nodes": [{"body": inline["body"]}]})
+        s = tracker.summarize("TauCetiWorker", pr(commits=commits, reviews={"nodes": [bob]}, reviewThreads={"nodes": [thread]}), CFG)
+        s["action"] = tracker.action(s)
+        self.assertEqual((s["turn"]["who"], s["action"]["do"], s["threads"]["unanswered"], s["threads"]["pushed_since"]), ("author", "answer", 1, 0))
+
+    def test_a_thread_waits_for_the_author_exactly_when_the_turn_says_it_does(self):
+        # One reviewer's thread, nothing else said: at times around the author's latest work, about the
+        # head, another commit of that work, an older commit, or no known commit. Two kinds of work: one
+        # commit whose push is dated by its checks or by a review of it, and work followed by merges of the target.
+        def single(suite):
+            commit = {"committedDate": "2026-12-07T19:09:49Z", "statusCheckRollup": {"contexts": {"nodes": [run("test", "SUCCESS")]}}}
+            if suite:
+                commit["checkSuites"] = {"nodes": [{"createdAt": suite}]}
+            return {"commits": {"nodes": [{"commit": commit}]}, "reviews": {"nodes": [review("carol", "2026-12-07T19:16:08Z", "COMMENTED", HEAD, "No actionable issues.")]}}
+        merged = MergesOfTheTarget().merged_in()
+        works = [single(None), single("2026-12-07T20:01:00Z"), single("2026-12-07T19:10:30Z"),
+                 {k: merged[k] for k in ("history", "tail", "commits")}]
+        seen = set()
+        for work in works:
+            when, since_work = tracker.worked(pr(**work))
+            for at in ("2026-12-07T18:00:00Z", "2026-12-07T19:10:00Z", "2026-12-07T19:15:00Z", "2026-12-07T19:16:08Z", "2026-12-07T19:16:09Z", "2026-12-07T21:00:00Z", "2026-12-08T15:00:00Z"):
+                for about in (HEAD, "c" * 40, "a" * 40, "9" * 40, None):
+                    c = dict(comment("bob", at, "Rename this."), url="t" + at, **({"pullRequestReview": {"commit": {"oid": about}}} if about else {}))
+                    thread = {"isResolved": False, "isOutdated": False, "opening": {"nodes": [c]}, "comments": {"nodes": [c]}}
+                    s = tracker.summarize("TauCetiWorker", pr(reviewThreads={"nodes": [thread]}, **work), CFG)
+                    waits = s["turn"]["who"] == "author" and s["turn"]["reason"] == "review thread by bob"
+                    case = (when, at, about)
+                    self.assertEqual((s["threads"]["unanswered"], s["threads"]["pushed_since"]), (1, 0) if waits else (0, 1), case)
+                    seen.add(waits)
+        self.assertEqual(seen, {True, False})
+
+
+class Stacks(unittest.TestCase):
+    def row(self, number, commits, **over):
+        history = {"nodes": [commit(c * 40, "2026-12-01T00:00:00Z") for c in commits]}
+        return tracker.summarize("TauCetiFleet", pr(number=number, headRefOid=commits[-1] * 40, history=history, **over), CFG)
+
+    def test_a_pull_request_that_contains_anothers_head_is_stacked_on_it(self):
+        # TauCetiFleet: #164 and #172 -> #309 -> #174, by ancestry, every one with base main and nothing said in #174's description.
+        rows = [self.row(164, "a"), self.row(172, "b"), self.row(309, "abc"), self.row(174, "abcd")]
+        memory = {}
+        tracker.stacks(rows, memory)
+        by = {r["number"]: r for r in rows}
+        self.assertEqual(by[309]["stacked_on"], ["TauCetiFleet#164", "TauCetiFleet#172"])
+        self.assertEqual(by[174]["stacked_on"], ["TauCetiFleet#309"], "only the nearest parent is named")
+        self.assertEqual((by[164]["dependents"], by[309]["dependents"], by[174]["dependents"]), (["TauCetiFleet#309"], ["TauCetiFleet#174"], []))
+        self.assertEqual([r["behind"] for r in rows], [[], [], [], []])
+
+    def test_a_dependent_whose_parent_moved_on_is_behind_it(self):
+        # #171 -> #174: a push to #171 that #174 has not merged in.
+        memory = {}
+        tracker.stacks([self.row(171, "ab"), self.row(174, "abd")], memory)
+        rows = [self.row(171, "abc"), self.row(174, "abd")]
+        tracker.stacks(rows, memory)
+        self.assertEqual((rows[1]["stacked_on"], rows[1]["behind"], rows[0]["dependents"]), (["TauCetiFleet#171"], ["TauCetiFleet#171"], ["TauCetiFleet#174"]))
+        # merged in: no longer behind
+        rows = [self.row(171, "abc"), self.row(174, "abdce")]
+        tracker.stacks(rows, memory)
+        self.assertEqual((rows[1]["stacked_on"], rows[1]["behind"]), (["TauCetiFleet#171"], []))
+        # without having seen them stacked, two pull requests that share a commit are not said to be
+        rows = [self.row(171, "abc"), self.row(174, "abd")]
+        tracker.stacks(rows, {})
+        self.assertEqual((rows[1]["stacked_on"], rows[1]["behind"]), ([], []))
+
+    def test_a_parents_parent_is_not_named_while_behind_the_parent(self):
+        memory = {}
+        tracker.stacks([self.row(1, "a"), self.row(2, "ab"), self.row(3, "abc")], memory)
+        rows = [self.row(1, "a"), self.row(2, "abd"), self.row(3, "abc")]
+        tracker.stacks(rows, memory)
+        self.assertEqual((rows[2]["stacked_on"], rows[2]["behind"], rows[0]["dependents"]), (["TauCetiFleet#2"], ["TauCetiFleet#2"], ["TauCetiFleet#2"]))
+
+    def test_a_description_that_names_its_own_dependent_declares_no_stack(self):
+        rows = [self.row(1, "a", body="TauCetiFleet#2 builds on this; depends on #2 for its tests."), self.row(2, "ab")]
+        tracker.stacks(rows, {})
+        self.assertEqual((rows[0]["stacked_on"], rows[0]["behind"], rows[1]["stacked_on"]), ([], [], ["TauCetiFleet#1"]))
+
+    def test_a_description_that_declares_the_stack_is_enough_to_know_it_is_behind(self):
+        rows = [self.row(171, "abc"), self.row(174, "abd", body="Stacked on #171.")]
+        tracker.stacks(rows, {})
+        self.assertEqual(rows[1]["behind"], ["TauCetiFleet#171"])
+        # a parent the dependent targets directly shares no commit with it, and nothing is claimed
+        rows = [self.row(171, "ab"), self.row(174, "d", body="Stacked on #171.")]
+        tracker.stacks(rows, {})
+        self.assertEqual((rows[1]["stacked_on"], rows[1]["behind"]), (["TauCetiFleet#171"], []))
+
+    def test_what_a_description_declares_is_kept_apart_whatever_its_state(self):
+        # #174 says it is stacked on #171 and on TauCetiTools#5, neither of them open in this read.
+        rows = [self.row(174, "abd", body="Stacked on #171 and TauCetiTools#5.")]
+        tracker.stacks(rows, {})
+        self.assertEqual((rows[0]["stacked_on"], rows[0]["_stacking"]), ([], ["TauCetiFleet#171", "TauCetiTools#5"]))
+        # its own dependent, open, is still not declared by it
+        rows = [self.row(1, "a", body="TauCetiFleet#2 builds on this; depends on #2 for its tests."), self.row(2, "ab")]
+        tracker.stacks(rows, {})
+        self.assertEqual((rows[0]["_stacking"], rows[1]["_stacking"]), ([], ["TauCetiFleet#1"]))
+
+    def test_a_force_push_after_a_review_is_recorded(self):
+        forced = {"nodes": [{"createdAt": "2026-12-03T18:33:09Z", "actor": {"login": "kim-em"}}]}   # TauCeti#45521
+        s = tracker.summarize("TauCeti", pr(forced=forced, reviews={"nodes": [review("bob", "2026-12-02T12:00:00Z", "COMMENTED", "a" * 40, "One finding.")]}), CFG)
+        self.assertEqual(s["force_pushed"], {"at": "2026-12-03T18:33:09Z", "by": "kim-em", "after_review": True})
+        both = {"nodes": [review("bob", "2026-12-02T12:00:00Z", "COMMENTED", "a" * 40, "One finding."), review("carol", "2026-12-04T12:00:00Z", "COMMENTED", HEAD, "Another.")]}
+        self.assertTrue(tracker.summarize("TauCeti", pr(forced=forced, reviews=both), CFG)["force_pushed"]["after_review"], "the earlier review saw commits that may be gone")
+        self.assertNotIn("force_pushed", tracker.summarize("TauCeti", pr(), CFG))
+
+
+class Incremental(GitHubStandIn, unittest.TestCase):
+    """A run that reads again only what a listing says has changed."""
+
+    def listed(self, number, files=(), **over):
+        n = self.node(number, files, **over)
+        n["tip"] = n["commits"]
+        return n
+
+    def test_an_unchanged_pull_request_is_not_read_again(self):
+        cache, asked = {}, []
+        a, b = self.listed(3), self.listed(4)
+        first = self.run_build({"Plain": [a, b]}, cache, self.CFG_ONE, asked=asked, incremental=True)
+        self.assertEqual((sorted(asked), first["read"]), ([3, 4], 2), "with no cache the first run reads everything")
+        del asked[:]
+        b = self.listed(4, updatedAt="2026-12-05T00:00:00Z", comments={"nodes": [comment("bob", "2026-12-05T00:00:00Z")]})
+        second = self.run_build({"Plain": [a, b]}, cache, self.CFG_ONE, asked=asked, incremental=True)
+        self.assertEqual((asked, second["read"]), ([4], 1))
+        rows = {p["number"]: p["turn"]["reason"] for p in second["prs"]}
+        self.assertEqual(rows, {3: "no review yet", 4: "comment by bob"})
+        self.assertNotIn("_commits", second["prs"][0])
+        self.assertIn("_commits", cache["prs"][0])
+
+    def test_a_finished_check_a_conflict_and_a_running_check_are_read_again(self):
+        cache, asked = {}, []
+        running = dict(checks(("test", None))); running["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]["nodes"][0]["status"] = "IN_PROGRESS"
+        self.run_build({"Plain": [self.listed(3), self.listed(4), self.listed(5, commits=running)]}, cache, self.CFG_ONE, incremental=True)
+        failed = checks(("test", "FAILURE")); failed["nodes"][0]["commit"]["statusCheckRollup"]["state"] = "FAILURE"
+        nodes = [self.listed(3, commits=failed), self.listed(4, mergeable="CONFLICTING"), self.listed(5, commits=running)]
+        out = self.run_build({"Plain": nodes}, cache, self.CFG_ONE, asked=asked, incremental=True)
+        self.assertEqual(sorted(asked), [3, 4, 5])
+        self.assertEqual({p["number"]: p["turn"]["reason"] for p in out["prs"]}, {3: "failing check: test", 4: "merge conflict", 5: "no review yet"})
+        # GitHub working out mergeability again is not news
+        del asked[:]
+        nodes[1] = self.listed(4, mergeable="UNKNOWN")
+        out = self.run_build({"Plain": nodes[:2]}, cache, self.CFG_ONE, asked=asked, incremental=True)
+        self.assertEqual((asked, {p["number"]: p["conflict"] for p in out["prs"]}), ([5], {3: False, 4: True}))
+
+    def test_a_row_read_while_mergeability_was_unknown_is_read_again_when_it_is_known(self):
+        cache, asked = {}, []
+        self.run_build({"Plain": [self.listed(3)]}, cache, self.CFG_ONE, incremental=True)
+        moved = self.listed(3, updatedAt="2026-12-05T00:00:00Z", mergeable="UNKNOWN")
+        moved["tip"] = moved["commits"]
+        listing = dict(moved, mergeable="MERGEABLE")   # the listing a moment before the read
+        real = tracker.read
+        tracker.read = lambda owner, name, numbers: [moved] if numbers else []
+        try:
+            self.run_build({"Plain": [listing]}, cache, self.CFG_ONE, incremental=True)
+        finally:
+            tracker.read = real
+        out = self.run_build({"Plain": [listing]}, cache, self.CFG_ONE, asked=asked, incremental=True)
+        self.assertEqual((asked, out["prs"][0]["mergeable"]), ([3], "MERGEABLE"))
+
+    def test_a_pull_request_retitled_into_a_skipped_title_leaves_a_mixed_repository(self):
+        cfg = dict(self.CFG_MIXED, repos=[{"name": "Mixed", "outside": ["Lib/"], "skip_titles": ["^progress: "]}])
+        cache = {}
+        self.run_build({"Mixed": [self.listed(3, [".github/ci.yml"])]}, cache, cfg, incremental=True)
+        out = self.run_build({"Mixed": [self.listed(3, [".github/ci.yml"], title="progress: a report", updatedAt=self.SOON)]}, cache, cfg, incremental=True)
+        self.assertEqual(out["prs"], [])
+
+    def test_a_pull_request_that_closed_between_runs_moves_to_the_resolved(self):
+        cache, asked = {}, []
+        self.run_build({"Plain": [self.listed(3), self.listed(4)]}, cache, self.CFG_ONE, incremental=True)
+        merged = self.listed(4, state="MERGED", mergedAt=self.SOON, closedAt=self.SOON, updatedAt=self.SOON)
+        out = self.run_build({"Plain": [self.listed(3), merged]}, cache, self.CFG_ONE, asked=asked, incremental=True)
+        self.assertEqual((asked, [p["number"] for p in out["prs"]], [(r["number"], r["outcome"]) for r in out["resolved"]]), ([4], [3], [(4, "merged")]))
+
+    def test_a_change_of_configuration_or_an_old_full_run_reads_everything(self):
+        cache, asked = {}, []
+        self.run_build({"Plain": [self.listed(3)]}, cache, self.CFG_ONE, incremental=True)
+        self.run_build({"Plain": [self.listed(3)]}, cache, dict(self.CFG_ONE, resolved_days=4), asked=asked, incremental=True)
+        self.assertEqual(asked, [3])
+        del asked[:]
+        cache["full_at"] = "2026-01-01T00:00:00Z"
+        self.run_build({"Plain": [self.listed(3)]}, cache, dict(self.CFG_ONE, resolved_days=4), asked=asked, incremental=True)
+        self.assertEqual(asked, [3])
+        del asked[:]
+        self.run_build({"Plain": [self.listed(3)]}, cache, dict(self.CFG_ONE, resolved_days=4), asked=asked)
+        self.assertEqual(asked, [3], "a run that is not incremental always does")
+
+    def test_a_mixed_repository_reads_its_known_rows_by_number_and_finds_new_ones(self):
+        cache, asked = {}, []
+        infra, library = self.listed(3, [".github/ci.yml"]), self.listed(4, ["Lib/A.lean"])
+        self.run_build({"Mixed": [infra, library]}, cache, self.CFG_MIXED, incremental=True)
+        new = self.listed(5, ["scripts/tool.py"], updatedAt=self.SOON)
+        out = self.run_build({"Mixed": [infra, library, new]}, cache, self.CFG_MIXED, asked=asked, incremental=True)
+        self.assertEqual((asked, [p["number"] for p in out["prs"]]), ([5], [5, 3]))
+        # the known one changes its files and is library work now
+        moved = self.listed(3, ["Lib/B.lean"], headRefOid="c" * 40, updatedAt=self.SOON)
+        out = self.run_build({"Mixed": [moved, library, new]}, cache, self.CFG_MIXED, incremental=True)
+        self.assertEqual([p["number"] for p in out["prs"]], [5])
+
+    def landed(self, number, files):
+        return self.listed(number, files, state="MERGED", mergedAt=self.SOON, closedAt=self.SOON, updatedAt=self.SOON)
+
+    def test_a_child_is_classified_again_when_its_parent_merges(self):
+        # The parent lands with its ancestry: the child's head and updatedAt stay, its commits and files change.
+        cache = {}
+        parent, child = self.listed(3, [".github/ci.yml"]), self.listed(4, [".github/tool.py", "Lib/A.lean"], commit_count=2)
+        self.assertEqual([p["number"] for p in self.run_build({"Mixed": [parent, child]}, cache, self.CFG_MIXED, incremental=True)["prs"]], [4, 3])
+        out = self.run_build({"Mixed": [self.landed(3, [".github/ci.yml"]), self.listed(4, ["Lib/A.lean"])]}, cache, self.CFG_MIXED, incremental=True)
+        self.assertEqual(([p["number"] for p in out["prs"]], [r["number"] for r in out["resolved"]]), ([], [3]), "infrastructure to library")
+        # the other way (`test_a_diff_of_the_same_size_is_still_a_different_comparison`): newly infrastructure, and read
+        cache, asked = {}, []
+        parent, child = self.listed(3, [".github/tool.py", "Lib/A.lean"]), self.listed(4, ["Lib/A.lean"], commit_count=2)
+        self.assertEqual([p["number"] for p in self.run_build({"Mixed": [parent, child]}, cache, self.CFG_MIXED, incremental=True)["prs"]], [3])
+        out = self.run_build({"Mixed": [self.landed(3, [".github/tool.py", "Lib/A.lean"]), self.listed(4, [".github/tool.py"])]}, cache, self.CFG_MIXED,
+                             asked=asked, incremental=True)
+        self.assertEqual(([p["number"] for p in out["prs"]], sorted(asked)), ([4], [3, 4]), "library to infrastructure")
+
+    def test_without_a_merge_only_what_was_updated_is_listed(self):
+        real, every = tracker.pages, []
+
+        def pages(query, owner, name, stop=None):
+            if query == tracker.HEADS_QUERY:
+                every.append(stop is None)
+            return real(query, owner, name, stop)
+        cache = {}
+        self.run_build({"Mixed": [self.listed(3, [".github/ci.yml"]), self.listed(4, ["Lib/A.lean"])]}, cache, self.CFG_MIXED, incremental=True)
+        tracker.pages = pages
+        try:
+            # a merge queue squashes what it lands and closes the pull request: nobody's commits land with it
+            squashed = self.listed(3, [".github/ci.yml"], state="CLOSED", closedAt=self.SOON, updatedAt=self.SOON)
+            self.run_build({"Mixed": [squashed, self.listed(4, ["Lib/A.lean"])]}, cache, self.CFG_MIXED, incremental=True)
+            self.assertEqual(every, [False])
+            self.run_build({"Mixed": [self.landed(5, ["Lib/B.lean"]), self.listed(4, ["Lib/A.lean"])]}, cache, self.CFG_MIXED, incremental=True)
+            self.assertEqual(every, [False, False, True], "after a merge, every open pull request is listed")
+        finally:
+            tracker.pages = real
+
+    def test_after_a_repository_fails_only_it_is_read_whole(self):
+        cfg = dict(CFG, owner="o", repos=[{"name": "Plain"}, {"name": "Other"}])
+        repos = {"Plain": [self.listed(3)], "Other": [self.listed(8), self.listed(9)]}
+        cache, asked = {}, []
+        out = self.run_build(repos, cache, cfg, fail=["Other"], incremental=True)
+        self.assertEqual((out["failed"], [p["number"] for p in out["prs"]]), (["Other"], [3]))
+        out = self.run_build(repos, cache, cfg, asked=asked, incremental=True)
+        self.assertEqual((sorted(asked), out["failed"], len(out["prs"])), ([8, 9], [], 3))
+
+    def test_a_rule_whose_first_read_failed_is_read_whole_when_it_succeeds(self):
+        # The review's case: a cache warmed under one rule, the rule changed, the mixed repository's
+        # first read under it fails while another succeeds, and the next run succeeds.
+        under = lambda outside: dict(CFG, owner="o", repos=[{"name": "Mixed", "outside": outside}, {"name": "Plain"}])
+        repos, cache = {"Mixed": [self.listed(3, ["Lib/A.lean"])], "Plain": [self.listed(8)]}, {}
+        self.assertEqual([p["id"] for p in self.run_build(repos, cache, under(["Lib/"]), incremental=True)["prs"]], ["Plain#8"])
+        out = self.run_build(repos, cache, under(["Other/"]), fail=["Mixed"], incremental=True)
+        self.assertEqual((out["failed"], out["full_at"]), (["Mixed"], cache["full_reads"]["Mixed"]["at"]), "every row is as old as Mixed's")
+        out = self.run_build(repos, cache, under(["Other/"]), incremental=True)
+        cold = self.run_build(repos, {}, under(["Other/"]))
+        self.assertEqual(([p["id"] for p in out["prs"]], out["failed"]), ([p["id"] for p in cold["prs"]], []))
+        self.assertEqual([p["id"] for p in out["prs"]], ["Mixed#3", "Plain#8"])
+
+    def test_a_failed_read_changes_nothing_the_next_run_depends_on(self):
+        """Random runs over a GitHub that changes between them (comments, pushes that change what a
+        pull request touches, merges, closes, reopens, new pull requests), with the rule for what is
+        infrastructure in the mixed repository changed now and then, and one request of the run, or
+        the summary of one pull request, failing. A repository whose read fails keeps its rows and
+        its closed ones as they were; and every run in which nothing failed publishes what a run with
+        no cache makes of GitHub as it is then."""
+        import random
+        rng = random.Random(7)
+        T = lambda m: f"2999-01-01T00:{m:02d}:00Z"
+        rules = {"Lib": dict(CFG, owner="o", repos=[{"name": "Mixed", "outside": ["Lib/"]}, {"name": "Plain"}]),
+                 "Other": dict(CFG, owner="o", repos=[{"name": "Mixed", "outside": ["Other/"]}, {"name": "Plain"}])}
+
+        def github(step):
+            """Both repositories after `step` minutes of changes."""
+            nodes = {"Mixed": {3: self.listed(3, ["Lib/A.lean"]), 4: self.listed(4, ["scripts/x.py"])},
+                     "Plain": {8: self.listed(8), 9: self.listed(9)}}
+            done = lambda n, m, state: dict(n, state=state, closedAt=T(m), updatedAt=T(m), **({"mergedAt": T(m)} if state == "MERGED" else {}))
+            for m in range(1, step + 1):
+                k = (m * 7) % 6
+                if k == 0:
+                    nodes["Plain"][8] = self.listed(8, updatedAt=T(m), comments={"nodes": [comment("bob", T(m))]})
+                elif k == 1:
+                    nodes["Mixed"][4] = self.listed(4, ["Lib/B.lean"] if m % 2 else ["scripts/y.py"], headRefOid=f"{m:040x}", updatedAt=T(m))
+                elif k == 2:
+                    n = nodes["Plain"][9]
+                    nodes["Plain"][9] = done(n, m, "MERGED") if n["state"] == "OPEN" else n
+                elif k == 3:
+                    nodes["Mixed"][6] = self.listed(6, [".github/ci.yml"], updatedAt=T(m), createdAt=T(m)) if 6 not in nodes["Mixed"] or nodes["Mixed"][6]["state"] != "OPEN" \
+                        else done(nodes["Mixed"][6], m, "CLOSED")
+                elif k == 4:
+                    nodes["Mixed"][3] = self.listed(3, ["Lib/A.lean"], updatedAt=T(m), comments={"nodes": [comment("carol", T(m))]})
+                else:
+                    nodes["Plain"][10 + m] = self.listed(10 + m, updatedAt=T(m), createdAt=T(m))
+            return {r: list(ns.values()) for r, ns in nodes.items()}
+
+        def seen(out, repo=None):
+            return (sorted((p["id"], p["updated"], p["head"], p["turn"]["reason"]) for p in out["prs"] if repo in (None, p["repo"])),
+                    sorted((r["id"], r["outcome"]) for r in out["resolved"] if repo in (None, r["repo"])))
+        real, broken = tracker.summarize, [0]
+        compared = failed = 0
+        try:
+            for case in range(150):
+                cache, step, rule, last = {}, 0, "Lib", {}
+                for run in range(6):
+                    step = min(step + rng.choice([0, 1, 1, 2]), 12)
+                    if rng.random() < 0.3:
+                        rule = "Other" if rule == "Lib" else "Lib"
+                    repos, how = github(step), rng.choice(["none", "none", "call", "call", "summary"])
+                    victim = rng.choice([n["number"] for ns in repos.values() for n in ns])
+
+                    def summarize(repo, pr, cfg):
+                        if how == "summary" and pr["number"] == victim:
+                            raise RuntimeError("could not summarize")
+                        return real(repo, pr, cfg)
+                    tracker.summarize = summarize
+                    out = self.run_build(repos, cache, rules[rule], fail_call=rng.randint(1, 14) if how == "call" else None, incremental=rng.random() < 0.8)
+                    tracker.summarize = real
+                    where = (case, run, step, rule, how)
+                    for repo in ("Mixed", "Plain"):
+                        if repo in out["failed"]:
+                            failed += 1
+                            self.assertEqual(seen(out, repo), last.get(repo, ([], [])), where)
+                        else:
+                            last[repo] = seen(out, repo)
+                    if not out["failed"]:
+                        compared += 1
+                        self.assertEqual(seen(out), seen(self.run_build(repos, {}, rules[rule])), where)
+        finally:
+            tracker.summarize = real
+        self.assertGreater(failed, 100)
+        self.assertGreater(compared, 300)
+
+    def test_the_snapshot_says_where_it_is_published_and_how_often(self):
+        out = self.run_build({"Plain": []}, {}, self.CFG_ONE, incremental=True, live=True)
+        self.assertEqual((out["source"], out["refresh_minutes"], out["live"]), ("live", CFG["live"]["refresh_minutes"], CFG["live"]["url"]))
+        out = self.run_build({"Plain": []}, {}, self.CFG_ONE)
+        self.assertEqual((out["source"], out["refresh_minutes"]), ("site", 180))
 
 
 class Resolution(unittest.TestCase):

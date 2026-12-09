@@ -1003,6 +1003,45 @@ class Threads(unittest.TestCase):
         s = tracker.summarize("TauCetiFleet", pr(reviewThreads={"nodes": [self.thread("alice", "2026-12-03T00:00:00Z", body="<!--tauceti-rubric: x--> A finding.")]}), CFG)
         self.assertEqual((s["threads"]["unanswered"], s["threads"]["replied"]), (1, 0))
 
+    def test_an_inline_finding_on_the_head_is_unanswered_when_its_review_dates_the_push(self):
+        # The GPT review of c6087e3: the head committed at 19:09:49; Bob's inline finding on it written at
+        # 19:15, his review submitted at 19:16:08; the first check suite created at 20:01. No push or reply
+        # since: the push is dated by Bob's review, after his comment, yet the comment is about the head.
+        commits = {"nodes": [{"commit": {"committedDate": "2026-12-07T19:09:49Z", "checkSuites": {"nodes": [{"createdAt": "2026-12-07T20:01:00Z"}]},
+                                         "statusCheckRollup": {"contexts": {"nodes": [run("test", "SUCCESS")]}}}}]}
+        inline = dict(comment("bob", "2026-12-07T19:15:00Z", "[P2] This retry loses the request."), url="t1", pullRequestReview={"commit": {"oid": HEAD}})
+        thread = {"isResolved": False, "isOutdated": False, "opening": {"nodes": [inline]}, "comments": {"nodes": [inline]}}
+        bob = dict(review("bob", "2026-12-07T19:16:08Z", "COMMENTED", HEAD), url="r1", comments={"nodes": [{"body": inline["body"]}]})
+        s = tracker.summarize("TauCetiWorker", pr(commits=commits, reviews={"nodes": [bob]}, reviewThreads={"nodes": [thread]}), CFG)
+        s["action"] = tracker.action(s)
+        self.assertEqual((s["turn"]["who"], s["action"]["do"], s["threads"]["unanswered"], s["threads"]["pushed_since"]), ("author", "answer", 1, 0))
+
+    def test_a_thread_waits_for_the_author_exactly_when_the_turn_says_it_does(self):
+        # One reviewer's thread, nothing else said: at times around the author's latest work, about the
+        # head, another commit of that work, an older commit, or no known commit. Two kinds of work: one
+        # commit whose push is dated by its checks or by a review of it, and work followed by merges of the target.
+        def single(suite):
+            commit = {"committedDate": "2026-12-07T19:09:49Z", "statusCheckRollup": {"contexts": {"nodes": [run("test", "SUCCESS")]}}}
+            if suite:
+                commit["checkSuites"] = {"nodes": [{"createdAt": suite}]}
+            return {"commits": {"nodes": [{"commit": commit}]}, "reviews": {"nodes": [review("carol", "2026-12-07T19:16:08Z", "COMMENTED", HEAD, "No actionable issues.")]}}
+        merged = MergesOfTheTarget().merged_in()
+        works = [single(None), single("2026-12-07T20:01:00Z"), single("2026-12-07T19:10:30Z"),
+                 {k: merged[k] for k in ("history", "tail", "commits")}]
+        seen = set()
+        for work in works:
+            when, since_work = tracker.worked(pr(**work))
+            for at in ("2026-12-07T18:00:00Z", "2026-12-07T19:10:00Z", "2026-12-07T19:15:00Z", "2026-12-07T19:16:08Z", "2026-12-07T19:16:09Z", "2026-12-07T21:00:00Z", "2026-12-08T15:00:00Z"):
+                for about in (HEAD, "c" * 40, "a" * 40, "9" * 40, None):
+                    c = dict(comment("bob", at, "Rename this."), url="t" + at, **({"pullRequestReview": {"commit": {"oid": about}}} if about else {}))
+                    thread = {"isResolved": False, "isOutdated": False, "opening": {"nodes": [c]}, "comments": {"nodes": [c]}}
+                    s = tracker.summarize("TauCetiWorker", pr(reviewThreads={"nodes": [thread]}, **work), CFG)
+                    waits = s["turn"]["who"] == "author" and s["turn"]["reason"] == "review thread by bob"
+                    case = (when, at, about)
+                    self.assertEqual((s["threads"]["unanswered"], s["threads"]["pushed_since"]), (1, 0) if waits else (0, 1), case)
+                    seen.add(waits)
+        self.assertEqual(seen, {True, False})
+
 
 class Stacks(unittest.TestCase):
     def row(self, number, commits, **over):

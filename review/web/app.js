@@ -632,7 +632,10 @@
     const records = project ? (e.records || []) : (up.records || []);
     const read = !answerable ? null : project ? {url: URLS.docs(meta, name, modName), label: 'Read it in the API docs ↗'}
       : {url: URLS.mathlib(name, modName), label: "Read it in Mathlib's docs ↗", from: home};
-    parts.push(reviewCard(meta, name, read, records, e.tests || [], questionWord(n.kind, e.kw), std));
+    // The library's examples whose statement names it: its tests too, though no record lists them.
+    const examples = project ? await TauData.examples(n.id) : null;
+    if (gen !== generation) return;
+    parts.push(reviewCard(meta, name, read, records, e.tests || [], questionWord(n.kind, e.kw), std, examples));
     // The map; then, as lists, how it is proved and what rests on it beyond the map's first level.
     const mapHost = el('div');
     if (project) {
@@ -671,7 +674,7 @@
      agents', the latest first in each, each answer a twisty under its answerer's name that opens to what they said;
      then the AI review, the one text of the declaration, in a twisty; then what could be better, people's
      suggestions for it when it is correct; and what tests it, with a test to suggest (laid out so on 2026-11-02). */
-  function reviewCard(meta, name, read, records, tests, word, std) {
+  function reviewCard(meta, name, read, records, tests, word, std, examples) {
     const card = el('section', 'review'), open = !!read;
     card.id = 'review';
     if (open) {
@@ -722,10 +725,10 @@
     }
     // Tests: those listed, those suggested, and a test to suggest, on the store's challenge form.
     const challenges = records.filter(v => v.kind === 'challenge' && v.state !== 'met');  // a met one is a listed test
-    if (open || tests.length || challenges.length) {
+    if (open || tests.length || challenges.length || examples) {
       card.append(el('p', 'sub', 'Tests'));
       if (open) card.append(offer('A property it should have, such as a value, an edge case or an agreement with another notion, for someone to prove?', SUGGEST_TEST));
-      card.append(testMarks(tests, challenges, byId));
+      card.append(testMarks(tests, challenges, byId, examples, meta));
     }
     return card;
   }
@@ -1160,19 +1163,21 @@
     return d;
   }
   const TEST_RESULT = {passes: 'passes', sorry: 'has sorry', missing: 'missing at this commit'};
-  /* Tested by: a mark that counts the tests that pass; then each listed test, a twisty that opens to what it
-     checks and its statement as the docs show it, and each suggested one, a twisty that opens to where it
-     stands. */
-  function testMarks(tests, challenges, byId) {
-    const box = el('div'), total = tests.length + challenges.length;
-    if (!total) { box.append(el('p', 'empty', 'No tests yet.')); return box; }
+  /* Tested by: a mark that counts the tests that pass, and the library's examples of it; then each listed test, a
+     twisty that opens to what it checks and its statement as the docs show it, each suggested one, a twisty that
+     opens to where it stands, and the examples (`exampleList`). An example counts as a test, and is counted apart:
+     it is in the library, which builds, but no record lists it. */
+  function testMarks(tests, challenges, byId, examples, meta) {
+    const box = el('div'), total = tests.length + challenges.length, ex = examples ? examples.n : 0;
+    if (!total && !ex) { box.append(el('p', 'empty', 'No tests yet.')); return box; }
     const passes = tests.filter(x => x.result === 'passes').length, failing = tests.length - passes;
     const open = challenges.filter(v => v.state === 'open').length;
-    const parts = [passes ? (passes === 1 ? '1 test that passes' : `${passes} tests that pass`) : 'nothing that passes yet'];
+    const parts = tests.length || !ex ? [passes ? (passes === 1 ? '1 test that passes' : `${passes} tests that pass`) : 'nothing that passes yet'] : [];
     if (failing) parts.push(`${failing} that ${failing === 1 ? 'does' : 'do'} not`);
     if (open) parts.push(`${open} suggested`);
-    const t = el('span', 'mark tally ' + (passes ? 'tested' : 'stale')), row = el('div', 'marks');
-    t.title = 'Tested by: tests of it that pass, listed or suggested';
+    if (ex) parts.push(`${plural(ex, 'example')} in the library`);
+    const t = el('span', 'mark tally ' + (passes || ex ? 'tested' : 'stale')), row = el('div', 'marks');
+    t.title = 'Tested by: tests of it that pass, listed or suggested' + (ex ? ', and the examples in the library whose statement names it' : '');
     t.append(sign('yes'), el('span', 'trailer', 'Tested by'), ' ', el('span', 'who', parts.join(' · ')));
     row.append(t);
     const list = el('div', 'tests-list');
@@ -1212,7 +1217,34 @@
       list.append(d);
     });
     box.append(row, list);
+    if (ex) box.append(exampleList(examples, meta));
     return box;
+  }
+  /* Examples in the library: the `example`s whose statement names the declaration, after its recorded tests and
+     apart from them. Each is its statement as written, as Lean code, the docstring or comment that heads it, and a
+     link to its lines in the source at the commit they were read at. The page is given the first of them (those of
+     the declaration's own file, then of its folder, then the others) and says how many more there are. */
+  function exampleList(examples, meta) {
+    const at = {...meta, library: {...meta.library, commit: examples.commit}};
+    const rows = examples.list.map(x => {
+      const row = el('div', 'example'), lean = el('div', 'lean'), pre = el('pre'), line = el('p', 'line');
+      pre.textContent = x.statement;
+      lean.append(pre);
+      if (x.doc) line.append(el('span', 'gist', x.doc), ' · ');
+      line.append(ext(URLS.source(at, x.file, [x.line, x.end]),
+                      `${x.file.split('/').pop()}, ${x.line === x.end ? 'line ' + x.line : `lines ${x.line}–${x.end}`} ↗`));
+      line.lastChild.title = x.file;
+      row.append(lean, line);
+      return row;
+    });
+    const more = examples.n - examples.list.length;
+    const words = el('span', 'std-line');
+    words.append(el('span', 'group', 'Examples in the library'), el('span', 'sep', ' · '), el('span', 'std-state', String(examples.n)));
+    const d = twisty('examples-box', [words],
+                     hint(`Each example of ${meta.library.name} whose statement names this declaration, as it is written, read from the source. They are checked whenever the library builds; no record lists them.`),
+                     ...rows, more > 0 ? el('p', 'faint small', `and ${plural(more, 'more example')}, not listed here`) : null);
+    d.open = true;
+    return d;
   }
   /* A no or a suggestion (a question record): where it stands, who said it and when, what they said, the
      replies, and its issue with what was decided on it. Once answered (a reply, or a decision), it folds into a

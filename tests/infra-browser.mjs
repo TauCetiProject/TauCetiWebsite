@@ -186,6 +186,21 @@ try {
   await page.evaluate(() => window.TCInfra.again());   // the round still running: the one the late answer belongs to
   assert.equal(await page.evaluate(() => window.TCInfra.details()['TauCetiWorker#9'].updated), '2026-12-07T19:00:00Z');
   assert.equal(await pillsOf('Worker#9'), 'ready,merged since');
+  // The same at the same second: #8, asked about unprompted, is answered open only after "check now"
+  // found it closed with the same updated_at. The question asked later stands.
+  search.items = [item(8, 'Waits on a maintainer, never reviewed', {updated_at: '2026-12-07T20:00:00Z'})];
+  answers[8] = {updated_at: '2026-12-07T20:00:00Z'};
+  hold = later();
+  const tied = hold;
+  await page.evaluate(() => { window.TCInfra.again(); });
+  while (!singles.includes(8)) await page.waitForTimeout(20);
+  answers[8] = {state: 'closed', updated_at: '2026-12-07T20:00:00Z'};
+  await page.click('table.infra tr:has(.pr-id:text-is("Worker#8")) button.check-now');
+  await page.waitForFunction(() => (window.TCInfra.details()['TauCetiWorker#8'] || {}).state === 'closed');
+  tied.open();
+  await page.evaluate(() => window.TCInfra.again());
+  assert.equal(await page.evaluate(() => window.TCInfra.details()['TauCetiWorker#8'].state), 'closed');
+  assert.equal(await pillsOf('Worker#8'), 'closed since');
   answers = {};
   const waits = await page.$$eval('table.infra tbody tr', rows => rows.map(r => [r.querySelector('.pr-id').textContent, r.querySelector('td.turn-review b')?.textContent]));
   assert.deepEqual(waits.find(w => w[0] === 'Worker#9'), ['Worker#9', 'an approval']);
@@ -288,6 +303,32 @@ try {
   const unworked = await page.innerText('#chores');
   assert.match(unworked, /Incomplete: GitHub could not be asked about the pull requests of Worker \(rows from an earlier read\)[\s\S]*The declared chores could not be worked out this time\./);
   assert.doesNotMatch(unworked, /Due now|Nothing declared is due/);
+
+  // ----- a closure the page knows is not a reopening -----
+  // A run starts; the search sees #12 open after that; it merges and "check now" says so; the run reads
+  // the repository after the merge and is published with its start time, #12 among the merged.
+  const started = snapshot({generated_at: minutesAgo(3), source: 'live', refresh_minutes: 10});
+  started.prs = [row(1, 'Shown and untouched'), row(12, 'Merged while the snapshot was read', {updated: minutesAgo(6)})];
+  fs.writeFileSync(path.join(branch, 'infra-prs.json'), JSON.stringify(started));
+  search.items = [item(12, 'Merged while the snapshot was read', {updated_at: minutesAgo(1)})]; search.total_count = 1;
+  answers[12] = {updated_at: minutesAgo(1)};
+  await page.goto(url + '/infra.html');
+  await page.reload();
+  await page.waitForFunction(g => window.TCInfra && window.TCInfra.data().generated_at === g && window.TCInfra.live() !== null && window.TCInfra.details()['TauCetiWorker#12'], started.generated_at);
+  const mergedAt = minutesAgo(0.5);
+  answers[12] = {state: 'closed', merged_at: mergedAt, updated_at: mergedAt};
+  await page.click('table.infra tr:has(.pr-id:text-is("Worker#12")) button.check-now');
+  await page.waitForFunction(() => window.TCInfra.details()['TauCetiWorker#12'].state === 'merged');
+  const read = snapshot({generated_at: minutesAgo(2), source: 'live', refresh_minutes: 10});
+  read.prs = [row(1, 'Shown and untouched')];
+  read.resolved = [{id: 'TauCetiWorker#12', repo: 'TauCetiWorker', number: 12, url: 'u', author: 'alice', title: 'Merged while the snapshot was read', outcome: 'merged', at: mergedAt, updated: mergedAt}];
+  fs.writeFileSync(path.join(branch, 'infra-prs.json'), JSON.stringify(read));
+  search.items = []; search.total_count = 0;
+  await page.evaluate(() => window.TCInfra.again());
+  assert.equal(await page.evaluate(() => window.TCInfra.data().generated_at), read.generated_at);
+  assert.deepEqual(await page.evaluate(() => window.TCInfra.live().opened), []);
+  assert.doesNotMatch(await page.innerText('#infra-age'), /opened or reopened/);
+  answers = {};
 
   // A fresher copy that is older than the site's, or cannot be read, leaves the site's copy up and says why.
   fs.writeFileSync(path.join(branch, 'infra-prs.json'), JSON.stringify(snapshot({generated_at: '2026-12-01T00:00:00Z', source: 'live'})));

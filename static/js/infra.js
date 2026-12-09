@@ -46,16 +46,22 @@ document.addEventListener("DOMContentLoaded", function () {
     return m < 60 ? m + " min" : Math.floor(m / 60) + " h " + (m % 60) + " min";
   }
   // What GitHub has said since the snapshot, kept so that the newest word about each pull request
-  // stands whatever happens after it. Every word carries GitHub's own update time for the pull
-  // request (`updated`), and of two words about one pull request the later time wins: a search that
-  // fails, one that leaves a pull request out (it lists the latest 100), an answer that arrives after
-  // a later one, or one asked about a snapshot that has since been replaced, takes nothing back. The
-  // snapshot's row is such a word too (its `updated`): a row shows only what is newer than itself.
-  var found = {};    // id -> {state: "open" | "merged" | "closed", updated, url, title, author, created}: the newest word of any search
-  var details = {};  // id -> {head, state, draft, at, updated}: the newest answer about that pull request alone; {error, at} while there is none
+  // stands whatever happens after it. Every word is an observation of one pull request: its state and
+  // GitHub's own update time for it (`updated`). The snapshot's word is one too: its row (open), or
+  // its entry among the closed ones (that entry's `updated`; an older snapshot's has only the time it
+  // closed). Of two words the later time wins (`above`). Two changes in one second share a time: then
+  // a merge wins, since GitHub never reopens a merged pull request (an "open" at the same second is a
+  // copy that lags behind), and otherwise the answer to the question asked later (`seq`), the
+  // snapshot's own word counting as asked before any. So a search that fails, one that leaves a pull
+  // request out (it lists the latest 100), an answer that arrives after a later one, or one asked
+  // about a snapshot that has since been replaced, takes nothing back; and everything the page says of
+  // a pull request (its row's mark, the count of changed ones, the opened and reopened ones) is its
+  // newest word (`view`).
+  var found = {};    // id -> {state: "open" | "merged" | "closed", updated, seq, url, title, author, created}: the newest word of any search
+  var details = {};  // id -> {head, state, draft, at, updated, seq, url, title, author, created}: the newest answer about that pull request alone; {error, at, seq} while there is none
   var searched = null;   // the outcome of the latest search about the snapshot shown: {more} or {error}; null before one has finished
-  var asks = 0, told = 0;   // searches started, and which of them `searched` is from
-  var rows = {};     // id -> the snapshot's row
+  var issued = 0, told = 0;   // questions asked of GitHub so far (each answer carries its question's number), and which search `searched` is from
+  var rows = {}, closures = {};   // id -> the snapshot's row; id -> its entry among the closed ones
   var budget = { remaining: null, reset: 0 };   // GitHub's allowance for this reader's address, as its last answer gave it
   var sourceNote = "";   // why the copy shown is not the data branch's, when it is not
   var DETAILS_EACH = 8, KEEP_BACK = 15;   // single pull requests asked about unprompted each round; questions left for the reader's own clicks
@@ -121,49 +127,81 @@ document.addEventListener("DOMContentLoaded", function () {
       return r.json();
     });
   }
+  // GitHub's word on a pull request as it answers a question (a search item, or the pull request itself).
+  function word(it, seq) {
+    return { state: it.state === "open" ? "open" : (it.pull_request || it).merged_at ? "merged" : "closed", updated: it.updated_at, seq: seq,
+      url: it.html_url, title: it.title, author: (it.user || {}).login || "ghost", created: it.created_at };
+  }
   // One pull request as it is now: has it new commits, is it still open. One question of the sixty.
   function detail(pr) {
+    var seq = ++issued;
     return github("repos/" + slug(pr.repo) + "/pulls/" + pr.number).then(function (now) {
-      answered(pr.id, { head: now.head && now.head.sha, state: now.merged_at ? "merged" : now.state, draft: !!now.draft, at: Date.now(), updated: now.updated_at });
-    }, function (e) { answered(pr.id, { error: e.message || String(e), at: Date.now() }); });
+      answered(pr.id, Object.assign(word(now, seq), { head: now.head && now.head.sha, draft: !!now.draft, at: Date.now() }));
+    }, function (e) { answered(pr.id, { error: e.message || String(e), at: Date.now(), seq: seq }); });
+  }
+  // Is word `a` newer than word `b`? The later update time; at the same second a merge, then the
+  // question asked later (the snapshot's word has seq 0).
+  function above(a, b) {
+    if (a.updated !== b.updated) return a.updated > b.updated;
+    if ((a.state === "merged") !== (b.state === "merged")) return a.state === "merged";
+    return a.seq > b.seq;
+  }
+  // The snapshot's word on a pull request: its row, or its entry among the closed ones.
+  function base(id) {
+    var r = rows[id], c = closures[id];
+    var open = r && { state: "open", head: r.head, updated: r.updated || "", seq: 0, row: true };
+    var shut = c && { state: c.outcome === "merged" ? "merged" : "closed", updated: c.updated || c.at || "", seq: 0 };
+    return open && shut ? (above(shut, open) ? shut : open) : open || shut || null;
   }
   // Keep an answer about one pull request unless something newer is known of it: an earlier answer
-  // that arrives after a later one, or one older than the row of a snapshot that replaced the one it
-  // was asked about, changes nothing. A question GitHub did not answer leaves the last answer it did
-  // give (and is mentioned with it).
+  // that arrives after a later one, or one older than the snapshot's word, changes nothing. A question
+  // GitHub did not answer leaves the last answer it did give (and is mentioned with it, when it was
+  // asked after it).
   function answered(id, d) {
-    var had = details[id], row = rows[id];
+    var had = details[id], b = base(id);
     if (d.error) {
-      if (had && !had.error) had.failed = d; else details[id] = d;
-    } else if (!(row && d.updated < (row.updated || "")) && !(had && !had.error && d.updated < had.updated)) details[id] = d;
+      if (had && !had.error) { if (d.seq > had.seq) had.failed = d; }
+      else if (!had || d.seq > had.seq) details[id] = d;
+    } else if (!(b && above(b, d)) && !(had && !had.error && above(had, d))) {
+      if (had && (had.error || had.failed) && (had.failed || had).seq > d.seq) d.failed = had.failed || had;
+      details[id] = d;
+    }
   }
-  // The newest search word about a pull request of the snapshot, when it is newer than the row.
-  function news(pr) {
-    var f = found[pr.id];
-    return f && f.updated > (pr.updated || "") ? f : null;
+  // The newest word on a pull request: the snapshot's, the latest answer about it alone, or a search's.
+  // A search word that is the same as the answer (same time, same state) says less (no head): the
+  // answer stands.
+  function view(id) {
+    var best = base(id), d = details[id], f = found[id];
+    if (d && !d.error && (!best || above(d, best))) best = d;
+    if (f && (!best || above(f, best)) && !(best === d && f.updated === d.updated && f.state === d.state)) best = f;
+    return best;
   }
-  // The answer about one pull request, unless a search has seen it updated later than that answer
-  // did (merged, closed, or changed again): then the search's word is the newer one, and an open one
-  // is asked about again. A later answer ("check now") stands over a search that lags behind it.
-  function checked(pr) {
-    var d = details[pr.id], seen = news(pr);
-    return d && !d.error && seen && seen.updated > d.updated ? null : d;
-  }
-  // What the searches say changed since the snapshot: {changed: {id: "merged" | "closed" | "updated"},
-  // at: {id: its updated_at}, opened: [...]}.
+  // What a row shows besides itself: the newest word, when that is not the row; and whether it says
+  // the pull request changed (closed, new commits, or updated after the row was read).
+  function newer(pr) { var v = view(pr.id); return v && !v.row ? v : null; }
+  function moved(pr, v) { return !!v && (v.state !== "open" || !!(v.head && pr.head && v.head !== pr.head) || v.updated > (pr.updated || "")); }
+  function repoOf(id) { return id.slice(0, id.lastIndexOf("#")); }
+  // When the snapshot last read a repository: when it started, or for one it could not read this
+  // time, when its rows were read. A pull request it does not list was not open then.
+  function readAt(repo) { return data.failed.indexOf(repo) >= 0 && data.collected && data.collected[repo] || data.generated_at; }
+  // What changed since the snapshot, in the repositories the search covers: {changed: {id: "merged" |
+  // "closed" | "updated"}, at: {id: its updated_at}, opened: [...]}. Each from the newest word.
   function changes() {
-    var hidden = {}, out = { changed: {}, at: {}, opened: [] };
+    var hidden = {}, out = { changed: {}, at: {}, opened: [] }, seen = {};
     // A hidden pull request is open and deliberately not shown: an update to it is not news.
     (data.hidden || []).forEach(function (h) { hidden[h.id] = true; });
-    Object.keys(found).forEach(function (id) {
-      var f = found[id];
-      if (hidden[id]) return;
+    Object.keys(found).concat(Object.keys(details), Object.keys(rows)).forEach(function (id) {
+      if (seen[id] || hidden[id] || data.mixed.indexOf(repoOf(id)) >= 0) return;
+      seen[id] = true;
+      var v = view(id);
       if (rows[id]) {
-        if (news(rows[id])) { out.changed[id] = f.state === "open" ? "updated" : f.state; out.at[id] = f.updated; }
+        if (moved(rows[id], newer(rows[id]))) { out.changed[id] = v.state === "open" ? "updated" : v.state; out.at[id] = v.updated; }
       }
-      // Open and not on the page: opened since the snapshot, or reopened (every pull request of
-      // these repositories is listed, so there is no other way to be missing).
-      else if (f.state === "open" && f.updated > data.generated_at) out.opened.push({ id: id, url: f.url, title: f.title, author: f.author, reopened: f.created <= data.generated_at, updated: f.updated });
+      // Open, newer than whatever the snapshot says of it, and not on the page: opened since the
+      // snapshot, or reopened (every pull request of these repositories is listed, open or closed in
+      // the last days, so there is no other way to be missing).
+      else if (v && v.state === "open" && (closures[id] || v.updated > readAt(repoOf(id))))
+        out.opened.push({ id: id, url: v.url, title: v.title, author: v.author, reopened: !!closures[id] || v.created <= readAt(repoOf(id)), updated: v.updated });
     });
     out.opened.sort(function (a, b) { return a.updated < b.updated ? 1 : a.updated > b.updated ? -1 : 0; });
     return out;
@@ -173,18 +211,20 @@ document.addEventListener("DOMContentLoaded", function () {
   function refine() {
     if (!searched || searched.error) return Promise.resolve();
     var s = state(), snap = data;
-    var want = data.prs.filter(function (p) { var w = news(p); return w && w.state === "open" && !checked(p); })
+    var want = data.prs.filter(function (p) { var w = newer(p); return w && w === found[p.id] && w.state === "open" && moved(p, w); })
       .sort(function (a, b) { return matches(b, s) - matches(a, s); }).slice(0, DETAILS_EACH);
     return want.reduce(function (chain, pr) {
       return chain.then(function () { return low(KEEP_BACK) || data !== snap ? null : detail(pr); });
     }, Promise.resolve());
   }
 
-  // One unauthenticated search: what changed in the infrastructure repositories since the snapshot.
+  // One unauthenticated search: what changed in the infrastructure repositories since the snapshot
+  // (since its rows were read, for a repository it could not read this time).
   // TauCeti and TauCetiRoadmap are left out: far more than one page of their pull requests changes.
   function liveCheck() {
-    var infra = data.repos.filter(function (r) { return data.mixed.indexOf(r) < 0; }), snap = data, n = ++asks;
-    var q = ["is:pr", "updated:>" + data.generated_at].concat(infra.map(function (r) { return "repo:" + slug(r); })).join(" ");
+    var infra = data.repos.filter(function (r) { return data.mixed.indexOf(r) < 0; }), snap = data, n = ++issued;
+    var since = infra.map(readAt).reduce(function (a, b) { return a < b ? a : b; }, data.generated_at);
+    var q = ["is:pr", "updated:>" + since].concat(infra.map(function (r) { return "repo:" + slug(r); })).join(" ");
     // What the page says of the search is the latest one's about the snapshot shown; the words of
     // every search are kept, by the rule above.
     function outcome(o) { if (data === snap && n > told) { told = n; searched = o; } }
@@ -192,9 +232,8 @@ document.addEventListener("DOMContentLoaded", function () {
       .then(function (res) {
         res.items.forEach(function (it) {
           var full = it.repository_url.split("/repos/")[1], id = (full.indexOf(data.owner + "/") === 0 ? full.slice(data.owner.length + 1) : full) + "#" + it.number;
-          var word = { state: it.state === "open" ? "open" : it.pull_request && it.pull_request.merged_at ? "merged" : "closed", updated: it.updated_at,
-            url: it.html_url, title: it.title, author: (it.user || {}).login || "ghost", created: it.created_at };
-          if (!found[id] || word.updated >= found[id].updated) found[id] = word;
+          var w = word(it, n);
+          if (!found[id] || above(w, found[id])) found[id] = w;
         });
         outcome({ more: res.total_count > res.items.length });
       }, function (e) { outcome({ error: e.message || String(e) }); });
@@ -256,14 +295,14 @@ document.addEventListener("DOMContentLoaded", function () {
     else if (th.open) pill("", th.open + " thread" + (th.open > 1 ? "s" : "") + " unresolved", (th.unanswered === 0 ? "None waits for the author." : "") + threadsNote(th));
     if ((pr.behind || []).length) pill("warning", "behind its base", pr.behind.map(short).join(", ") + " has commits this one does not contain: it needs them merged in");
     if (pr.force_pushed && pr.force_pushed.after_review) pill("", "force-pushed", "By " + pr.force_pushed.by + " at " + pr.force_pushed.at.replace("T", " ").slice(0, 16) + " UTC, after a review: the commits that review saw may be gone");
-    var now = news(pr), d = checked(pr);
-    if (d && !d.error) {
+    var v = newer(pr), d = details[pr.id];
+    if (v && v === d) {
       var when = "Asked of GitHub at " + clock(d.at) + (d.failed ? " (asked again at " + clock(d.failed.at) + ", it did not answer: " + d.failed.error + ")" : "") + "; the row shows the snapshot’s state";
       if (d.state !== "open") pill("critical", d.state + " since", when);
       else if (d.head && pr.head && d.head !== pr.head) pill("warning", "new commits since", when);
       else if (d.updated > (pr.updated || "")) pill("warning", "changed since", "No new commits: a comment, a review, a label or an edit. " + when);
       else pill("good", "unchanged", when);
-    } else if (now) pill(now.state === "open" ? "warning" : "critical", now.state === "open" ? "changed since" : now.state + " since", "After this snapshot was taken; the row shows the earlier state");
+    } else if (moved(pr, v)) pill(v.state === "open" ? "warning" : "critical", v.state === "open" ? "changed since" : v.state + " since", "After this snapshot was taken; the row shows the earlier state");
     else if (d && d.error) pill("", "not checked", "GitHub could not be asked (" + d.error + ")");
     return out;
   }
@@ -281,7 +320,7 @@ document.addEventListener("DOMContentLoaded", function () {
     var b = TC.el("button", { type: "button", class: "check-now", text: "check now", title: "Ask GitHub whether this pull request has changed since the snapshot" });
     b.addEventListener("click", function () {
       b.disabled = true; b.textContent = "asking…";
-      (limited() ? Promise.resolve(answered(pr.id, { error: "its limit is used up until " + clock(budget.reset), at: Date.now() })) : detail(pr)).then(render);
+      (limited() ? Promise.resolve(answered(pr.id, { error: "its limit is used up until " + clock(budget.reset), at: Date.now(), seq: ++issued })) : detail(pr)).then(render);
     });
     return b;
   }
@@ -293,8 +332,7 @@ document.addEventListener("DOMContentLoaded", function () {
     if (pr.note) title.push(TC.el("div", { class: "muted small", text: pr.note }));
     if (pr.stacked_on.length) title.push(TC.el("div", { class: "muted small", text: "Stacked on " + pr.stacked_on.map(function (d) { return short(d); }).join(", ") }));
     if ((pr.dependents || []).length) title.push(TC.el("div", { class: "muted small", text: "Stacked on it: " + pr.dependents.map(function (d) { return short(d); }).join(", ") }));
-    var d = checked(pr), moved = news(pr) || (d && !d.error && (d.state !== "open" || d.head !== pr.head || d.updated > (pr.updated || "")));
-    return TC.el("tr", { class: moved ? "moved" : null }, [
+    return TC.el("tr", { class: moved(pr, newer(pr)) ? "moved" : null }, [
       TC.el("td", null, title),
       TC.el("td", { class: "who", text: pr.author }),
       TC.el("td", { class: "turn-" + t.who }, [TC.el("b", { text: waitsOn(pr) }), TC.el("div", { class: "muted small" }, [why, document.createTextNode(", " + age(t.since))])]),
@@ -447,12 +485,15 @@ document.addEventListener("DOMContentLoaded", function () {
     TC.set("author", TC.fmt(count(function (p) { return p.turn.who === "author" && !p.draft; })), "not counting drafts");
     TC.set("reviewer", TC.fmt(count(function (p) { return p.turn.who === "reviewer"; })), count(function (p) { return p.turn.code_only; }) + " pushed without a reply");
     TC.set("resolved", TC.fmt(d.resolved.length), "in the last " + d.resolved_days + " days");
-    // What GitHub said about the snapshot before stays where it is newer than this one's rows; a
-    // question it did not answer, and how the last search went, were about the snapshot before.
-    rows = {};
+    // What GitHub said about the snapshot before stays where it is newer than this one's word (its
+    // row, its closed entry, or for one it does not list, that it was not open when read); a question
+    // it did not answer, and how the last search went, were about the snapshot before.
+    rows = {}; closures = {};
     prs.forEach(function (p) { rows[p.id] = p; });
-    Object.keys(details).forEach(function (id) { var x = details[id]; if (x.error || rows[id] && x.updated < (rows[id].updated || "")) delete details[id]; });
-    Object.keys(found).forEach(function (id) { if (found[id].updated <= (rows[id] ? rows[id].updated || "" : d.generated_at)) delete found[id]; });
+    (d.resolved || []).forEach(function (r) { closures[r.id] = r; });
+    function superseded(id, x) { var b = base(id); return b ? !above(x, b) : x.updated <= readAt(repoOf(id)); }
+    Object.keys(details).forEach(function (id) { if (details[id].error || superseded(id, details[id])) delete details[id]; });
+    Object.keys(found).forEach(function (id) { if (superseded(id, found[id])) delete found[id]; });
     searched = null;
     render();
     resolved();

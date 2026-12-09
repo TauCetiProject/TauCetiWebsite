@@ -98,7 +98,9 @@ In `infra-prs.json` each pull request also has:
   failure may not be this pull request's, and no more than a hint).
 - `merge_of_target: true` when the head is a merge of the target branch. Such a push is not counted as the
   author's answer to a review, and a review of the commit before it still counts as a review of the latest
-  work. `force_pushed` (`at`, `by`, `after_review`) is the last time the head was replaced and not added to.
+  work. Only a merge shown to be one counts: two parents, one of them not among the pull request's commits,
+  all of which were read. On a pull request of more than a hundred commits, or a merge of three branches,
+  the merge is taken for the author's work. `force_pushed` (`at`, `by`, `after_review`) is the last time the head was replaced and not added to.
 - `head`: the commit the entry describes. If the pull request's head on GitHub differs, the entry is out of date.
 
 ## Chores

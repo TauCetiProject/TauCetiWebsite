@@ -301,7 +301,8 @@ try {
   await page.evaluate(() => window.TCInfra.again());
   await page.waitForFunction(() => window.TCInfra.data().chores && window.TCInfra.data().chores.declared === null);
   const unworked = await page.innerText('#chores');
-  assert.match(unworked, /Incomplete: GitHub could not be asked about the pull requests of Worker \(rows from an earlier read\)[\s\S]*The declared chores could not be worked out this time\./);
+  // The table keeps Worker as the copy before read it; the chores are this copy's, from its older read of Worker.
+  assert.match(unworked, /Incomplete: GitHub could not be asked about the pull requests of Worker \(rows as read 2 h ago; the table above has a later read\)[\s\S]*The declared chores could not be worked out this time\./);
   assert.doesNotMatch(unworked, /Due now|Nothing declared is due/);
 
   // ----- a closure the page knows is not a reopening -----

@@ -484,7 +484,12 @@ document.addEventListener("DOMContentLoaded", function () {
     function of(states) { return (declared || []).filter(function (c) { return states.indexOf(c.state) >= 0; }); }
     function pins(states) { return pinned.filter(function (p) { return states.indexOf(p.state) >= 0; }); }
     // What the chores could not read this time: the page says so here, as the files do, and not only at the top.
-    var gaps = (data.failed || []).map(function (r) { return "the pull requests of " + short(r) + " (rows from an earlier read)"; }).concat((work.unread || []).filter(function (u) { return u.kind !== "chores"; }).map(function (u) {
+    // The chores and pins are the newest copy's, worked out from its own reads: of a repository it could
+    // not read, from its run's last read of it, which can be older than the read the table above holds.
+    var gaps = (data.failed || []).map(function (r) {
+      var at = data.collected && data.collected[r];
+      return "the pull requests of " + short(r) + (at ? " (rows as read " + age(at) + " ago" + (readAt(r) > at ? "; the table above has a later read" : "") + ")" : " (never read)");
+    }).concat((work.unread || []).filter(function (u) { return u.kind !== "chores"; }).map(function (u) {
       var when = u.last_read ? " (as last read, " + age(u.last_read) + " ago)" : " (never read)";
       if (u.kind === "pin") return "the pin " + ((pinned.filter(function (p) { return p.id === u.id; })[0] || {}).name || u.id) + when;
       return u.kind === "owner" ? "how GitHub spells " + u.id + (u.last_read ? when : " (never answered: as declared)") : named(u.id) + when;

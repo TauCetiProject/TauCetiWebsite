@@ -712,7 +712,11 @@ def stacks(prs: list[dict], remembered: dict[str, list[str]]) -> None:
     commits with them: the parent moved on, and the dependent needs it merged in. That needs to
     know the two were stacked, which the commits alone no longer show: `remembered` (kept in the
     cache, updated here) holds every stacking by ancestry seen in an earlier run, and a description
-    that declares one counts too. `dependents` is the reverse of `stacked_on`."""
+    that declares one counts too. `dependents` is the reverse of `stacked_on`.
+
+    `_stacking` is `stacked_on` with every pull request the description declares, open or not (the
+    snapshot's `stacking`): whether one in another repository is open is that repository's read to
+    say, and the page puts together reads of different repositories made at different times."""
     by_id = {p["id"]: p for p in prs}
     own = {p["id"]: set(p.get("_commits") or []) for p in prs}
     for p in prs:
@@ -720,13 +724,15 @@ def stacks(prs: list[dict], remembered: dict[str, list[str]]) -> None:
         inside = [q for q in mates if q["head"][:12] in own[p["id"]]]
         nearest = [q["id"] for q in inside if not any(q["head"][:12] in own[r["id"]] for r in inside if r["id"] != q["id"])]
         # A description that names its own dependent ("#9 builds on this") declares nothing about this one.
-        declared = [d for d in p.get("_declared", p.get("stacked_on", [])) if d in by_id and p["head"][:12] not in own[d]]
+        stated = [d for d in p.get("_declared", p.get("stacked_on", [])) if p["head"][:12] not in own.get(d, ())]
+        declared = [d for d in stated if d in by_id]
         was = [d for d in remembered.get(p["id"], []) if d in by_id and p["head"][:12] not in own[d]]
         behind = [d for d in dict.fromkeys(declared + was)
                   if by_id[d]["repo"] == p["repo"] and by_id[d]["head"][:12] not in own[p["id"]] and own[d] & own[p["id"]]]
         # What a parent it is behind already contains is that parent's parent, not this one's.
         nearest = [q for q in nearest if not any(by_id[q]["head"][:12] in own[d] for d in behind)]
         p["stacked_on"] = list(dict.fromkeys(declared + nearest + behind))
+        p["_stacking"] = list(dict.fromkeys(stated + nearest + behind))
         p["behind"] = behind
         remembered[p["id"]] = list(dict.fromkeys(nearest + behind))
     for gone in [k for k in remembered if k not in by_id or not remembered[k]]:
@@ -1097,6 +1103,11 @@ def build(cfg: dict, notes: dict, cache: dict, incremental: bool = False, live: 
     # The cache keeps every open row, hidden ones too: a repository that cannot be read next time is
     # stood in for by these, and a hidden pull request must stay known to be open.
     cache.update(resolved=list(resolved.values()), prs=[dict(p) for p in prs], version=version(cfg))
+    # What every open pull request is stacked on and behind, hidden ones too, before anything is left
+    # out. The rows' own lists name only the rows this run shows: the page shows rows of several runs
+    # under the newest annotations, which may show one this run hid, so it cuts these to what it shows
+    # instead of cutting the rows' lists again (static/js/infra.js, `compose`).
+    stacking = {p["id"]: {"stacked_on": p["_stacking"], "behind": p["behind"]} for p in prs if p["_stacking"]}
     prs = [{k: v for k, v in p.items() if not k.startswith("_")} for p in prs]
     hidden = annotate(prs, notes)
     shown = {p["id"] for p in prs}
@@ -1106,7 +1117,8 @@ def build(cfg: dict, notes: dict, cache: dict, incremental: bool = False, live: 
             pr[k] = [d for d in pr[k] if d in shown]
     cache.pop("open", None)
     minutes = (cfg.get("live") or {}).get("refresh_minutes", 10) if live else cfg.get("refresh_hours", 3) * 60
-    return {"schema": 1, "generated_at": now, "owner": cfg["owner"], "repos": names,
+    # schema 2: `stacking` added (1 has none; its rows' lists are all there is).
+    return {"schema": 2, "generated_at": now, "owner": cfg["owner"], "repos": names,
             "mixed": [repo_key(r, cfg) for r in cfg["repos"] if "outside" in r], "refresh_hours": cfg.get("refresh_hours", 3),
             # Where this copy is published (the site's build, or the data branch a frequent run writes),
             # how often that is meant to happen, where the other copy is, and how much of this one was
@@ -1115,7 +1127,7 @@ def build(cfg: dict, notes: dict, cache: dict, incremental: bool = False, live: 
             "full_at": min(((fulls.get(n) or {}).get("at") or "" for n in names), default="") or None, "read": reread,
             "failed": failures, "collected": {k: v for k, v in collected.items() if k in names},
             "groups": notes.get("groups", []), "prs": sorted(prs, key=lambda p: (p["repo"], -p["number"])),
-            "hidden": sorted(hidden, key=lambda p: p["id"]),
+            "hidden": sorted(hidden, key=lambda p: p["id"]), "stacking": dict(sorted(stacking.items())),
             "resolved": sorted(resolved.values(), key=lambda r: r["at"], reverse=True), "resolved_days": cfg.get("resolved_days", 3)}
 
 

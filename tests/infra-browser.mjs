@@ -434,6 +434,41 @@ try {
   assert.deepEqual(await page.evaluate(() => window.TCInfra.data().hidden.map(h => h.id + ': ' + h.why)), ['TauCetiWorker#17: Not infrastructure']);
   assert.match(await page.innerText('#infra'), /^1\. Tools \(1\)\s*The tools\.[\s\S]*Worker#2 Shown and updated\s*Placed since/);
 
+  // ----- stacks under the newest annotations -----
+  // The site's run read Worker 20 minutes ago with #20 hidden, so its rows name no stack on #20: #21,
+  // stacked on it and behind it, says neither. Then #20 was shown again; the data branch's run 5 minutes
+  // ago could not read Worker and carries the same read. #20 is shown, #21 is stacked on it and behind
+  // it, and #20 has #21 stacked on it: from `stacking`, what the read says before anything was hidden.
+  // In either order, and when the site's copy is of schema 1 (made before `stacking`).
+  const stacking = {'TauCetiWorker#21': {stacked_on: ['TauCetiWorker#20'], behind: ['TauCetiWorker#20']}};
+  const hid20 = snapshot({schema: 2, generated_at: read20, source: 'site', refresh_minutes: 180, stacking,
+    prs: [row(21, 'Stacked on a hidden one', {stacked_on: [], behind: [], dependents: []})],
+    hidden: [{id: 'TauCetiWorker#20', repo: 'TauCetiWorker', number: 20, title: 'Hidden, then shown again', url: 'u20', author: 'alice', why: 'Not infrastructure'}]});
+  const shows20 = snapshot({schema: 2, generated_at: minutesAgo(5), source: 'live', refresh_minutes: 10, failed: ['TauCetiWorker'], collected: {TauCetiWorker: read20}, stacking,
+    prs: [row(20, 'Hidden, then shown again', {dependents: ['TauCetiWorker#21']}), row(21, 'Stacked on a hidden one', {stacked_on: ['TauCetiWorker#20'], behind: ['TauCetiWorker#20'], dependents: []})],
+    hidden: []});
+  const schema1 = d => ({...d, schema: 1, stacking: undefined});
+  const stackOf = id => page.$eval(`table.infra tr:has(.pr-id:text-is("${id}"))`, r => [[...r.querySelectorAll('td:first-child .muted.small')].map(d => d.textContent),
+    [...r.querySelectorAll('.status-pill')].filter(p => p.textContent === 'behind its base').map(p => p.title)]);
+  const behind20 = 'Worker#20 has commits this one does not contain: it needs them merged in';
+  for (const [first, second] of [[hid20, shows20], [shows20, hid20], [schema1(hid20), shows20]]) {
+    fs.writeFileSync(site, JSON.stringify({...first, live: url + '/live/'}));
+    fs.writeFileSync(path.join(branch, 'infra-prs.json'), JSON.stringify(second));
+    await page.reload();
+    await page.waitForFunction(g => window.TCInfra && window.TCInfra.live() !== null && window.TCInfra.data().generated_at === g, shows20.generated_at);
+    const order = first.generated_at === read20 ? 'the copy that hid #20 first' : 'the copy that shows #20 first';
+    assert.deepEqual(await ids(), ['Worker#20', 'Worker#21'], order);
+    assert.deepEqual(await page.evaluate(() => window.TCInfra.data().hidden), [], order);
+    assert.deepEqual(await stackOf('Worker#21'), [['Stacked on Worker#20'], [behind20]], order + ', schema ' + first.schema);
+    assert.deepEqual(await stackOf('Worker#20'), [['Stacked on it: Worker#21'], []], order + ', schema ' + first.schema);
+  }
+  // Two copies of schema 1 cannot say it: the site's read named no stack on #20. Neither row claims half of one.
+  fs.writeFileSync(site, JSON.stringify({...schema1(hid20), live: url + '/live/'}));
+  fs.writeFileSync(path.join(branch, 'infra-prs.json'), JSON.stringify(schema1(shows20)));
+  await page.reload();
+  await page.waitForFunction(g => window.TCInfra && window.TCInfra.live() !== null && window.TCInfra.data().generated_at === g, shows20.generated_at);
+  assert.deepEqual([await ids(), await stackOf('Worker#21'), await stackOf('Worker#20')], [['Worker#20', 'Worker#21'], [[], []], [[], []]]);
+
   // ----- a repository the newest copy no longer lists -----
   // The site's copy lists Worker with #18 open, and "check now" asks about #18; the data branch's copy,
   // newer, lists only TauCeti. Nothing of Worker is shown, listed as opened, or offered as a filter.

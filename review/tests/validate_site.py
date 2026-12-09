@@ -1314,6 +1314,69 @@ def fields(browser, url, errors):
            "a name's card lists them too")
 
 
+@check
+def examples_in_the_library(browser, url, errors):
+    """The library's `example`s of a declaration, which the review data repository's build reads from the sources
+    (its scripts/examples.py, from 2026-12-09) and publishes as data/examples/, by declaration id as data/nodes/ is
+    sharded: listed under Tests, after the recorded tests and counted apart from them. The fixture built here has
+    none, as the data had none before: the page then asks for none and is as it was. The data that has them is
+    given to the page here as that build writes it."""
+    asked = []
+    watch = lambda page: page.on("request", lambda r: asked.append(r.url) if "/examples/" in r.url else None)
+    page = visit(browser, url, "#/d/Fixture.IsSmall", errors, before=watch)
+    expect(not asked and page.locator("details.examples-box").count() == 0
+           and "No tests yet." in page.locator(".review").inner_text(), "data with no examples: none asked for, none shown")
+    ident = page.evaluate("async () => await TauData.idOf('Fixture.IsSmall')")
+    shard = {"commit": "c0ffee", "decls": {str(ident): {"n": 14, "x": [
+        {"file": "Fixture/Uses.lean", "line": 28, "end": 29, "statement": "example : IsSmall 3 ∧\n    ¬ IsSmall 12",
+         "doc": "*test_small*: three is, twelve is not. <img src=x onerror=\"window.pwned=1\">"},
+        {"file": "Fixture/Deep/Other.lean", "line": 7, "end": 7, "statement": "example := isSmall_three"}]}}}
+
+    def given(page):
+        def meta(m):
+            m["shards"]["examples"] = 2048
+            m["packed"] = [*m.get("packed", ["m/", "u/"]), "examples/"]
+        edited(("**/data/meta.json", meta))(page)
+        page.route("**/data/examples/0.json.gz", lambda route: route.fulfill(
+            status=200, content_type="application/json", body=json.dumps(shard, ensure_ascii=False)))
+        watch(page)
+    page = visit(browser, url, "#/d/Fixture.IsSmall", errors, before=given)
+    box = page.locator(".review")
+    expect(any(u.endswith("/data/examples/0.json.gz") for u in asked), "the shard of its id, asked for packed")
+    expect(" ".join(box.locator(".mark.tally.tested .who").inner_text().split()) == "14 examples in the library"
+           and box.locator(".tests-list details").count() == 0, "Tested by: its examples, and no test listed")
+    group = box.locator("details.examples-box")
+    expect(group.count() == 1 and group.evaluate("d => d.open")
+           and "examples in the library · 14" in " ".join(group.locator("summary").inner_text().lower().split()),
+           "Examples in the library, open, saying how many")
+    expect(group.locator(".example .lean pre").all_inner_texts() == ["example : IsSmall 3 ∧\n    ¬ IsSmall 12", "example := isSmall_three"],
+           "each example's statement, as it is written")
+    expect(group.locator(".example a").evaluate_all("as => as.map(a => a.href)") ==
+           ["https://github.com/test/fixture/blob/c0ffee/Fixture/Uses.lean#L28-L29",
+            "https://github.com/test/fixture/blob/c0ffee/Fixture/Deep/Other.lean#L7-L7"],
+           "each linked to its lines, at the commit its shard names")
+    expect(group.locator(".example a").all_inner_texts() == ["Uses.lean, lines 28–29 ↗", "Other.lean, line 7 ↗"], "named by file and lines")
+    expect("*test_small*: three is, twelve is not." in group.locator(".example .gist").inner_text()
+           and group.locator("img").count() == 0 and not page.evaluate("window.pwned"), "its docstring, as text and never as HTML")
+    expect("and 12 more examples, not listed here" in group.inner_text(), "and how many more there are")
+    # Beside a recorded test: counted apart, the tests first.
+    triple = page.evaluate("async () => await TauData.idOf('Fixture.triple')")
+    shard["decls"] = {str(triple): {"n": 1, "x": shard["decls"][str(ident)]["x"][:1]}}
+    page = visit(browser, url, "#/d/Fixture.triple", errors, before=given)
+    box = page.locator(".review")
+    expect("1 test that passes · 1 example in the library" in " ".join(box.locator(".mark.tally.tested .who").inner_text().split())
+           and box.locator(".tests-list details.test").count() >= 1 and box.locator(".tests-list details.examples-box").count() == 0
+           and box.locator("details.examples-box .example").count() == 1, "beside a recorded test: counted apart, after the tests")
+    # A shard that cannot be had: the page lists none, and goes on.
+    def gone(page):
+        edited(("**/data/meta.json", lambda m: m["shards"].update(examples=2048)))(page)
+        page.route("**/data/examples/**", lambda route: route.fulfill(status=404, body="Not Found"))
+    quiet = []
+    page = visit(browser, url, "#/d/Fixture.triple", quiet, before=gone)
+    expect(page.locator("details.examples-box").count() == 0 and page.locator(".tests-list details.test").count() >= 1
+           and page.locator("h1").count() == 1, "a shard that is not there: no examples, and the page as it was")
+
+
 def outside_statements(browser, url, errors):
     """A declaration outside the library that someone reviewed shows its statement too (`zero_smul` showed
     none on 2026-10-26), as the site's data has it."""

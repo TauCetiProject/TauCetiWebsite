@@ -97,13 +97,31 @@
     }
     return Object.hasOwn(shard, name) ? shard[name] : null;
   }
+  /* The library's `example`s that test a declaration, which are those whose statement names it (the build reads
+     them from the sources: scripts/examples.py), from the shard of its id in data/examples/: how many there are
+     (`n`), the first of them as the page lists them (`list`: each its `file`, `line`, `end`, `statement` and, when
+     it has one, `doc`), and the commit their lines are of. Null when it has none; and null, with nothing asked
+     for, when the data is of a build from before the examples were read (its meta.json names no such shards), or
+     when the shard cannot be had: the page then lists none, rather than failing. */
+  async function examples(id) {
+    const m = await meta();
+    if (id == null || !(m.shards && m.shards.examples)) return null;
+    let shard;
+    try {
+      shard = await json(`examples/${Math.floor(id / m.shards.examples)}.json`);
+    } catch (e) {
+      return null;
+    }
+    const hit = shard && shard.decls && Object.hasOwn(shard.decls, id) ? shard.decls[id] : null;
+    return hit && Array.isArray(hit.x) && hit.x.length ? {commit: shard.commit || m.library.commit, n: hit.n || hit.x.length, list: hit.x} : null;
+  }
   async function moduleByName(name) {
     const rows = await json('modules.json');
     const n = rows.findIndex(r => r[0] === name);
     return n < 0 ? null : {index: n, row: rows[n], file: n < (await meta()).counts.modules ? await json(`m/${n}.json.gz`) : null};
   }
   window.TauData = Object.freeze({
-    json, meta, node, nodes, idOf, decl, standard, moduleByName, fnv, KINDS, FLAG, STATES,
+    json, meta, node, nodes, idOf, decl, standard, examples, moduleByName, fnv, KINDS, FLAG, STATES,
     modules: () => json('modules.json'), named: () => json('named.json'), search: () => json('search.json'),
     titles: () => json('titles.json'), activity: () => json('activity.json'), upstream: () => json('upstream.json'),
     reviewed: () => json('reviewed.json'),

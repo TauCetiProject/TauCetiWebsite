@@ -174,18 +174,29 @@ def classify(owner: str, repo: dict, known: dict[str, bool], cutoff: str, since:
     it lacks are read.
 
     `updated_only` (an incremental run) lists the open ones updated since `since` and no others: the
-    answer is then about those alone, and nothing is forgotten from `known`."""
+    answer is then about those alone, and nothing is forgotten from `known`. Unless something merged
+    since then: commits that land on a target with their ancestry (a stacked parent merging) change
+    the comparison of every open pull request that holds them, and with it its files, without moving
+    its `updatedAt` (`comparison`). GitHub records such a landing as the parent's merge (`mergedAt`),
+    also when its head is pushed to the target by hand; a merge queue's squashed commit closes the
+    pull request without a merge and carries nobody's commits. So after a merge since `since`, every
+    open one is listed (a page of a hundred a request), and only those whose comparison is new are
+    read. Commits landed with no pull request of their own wait for the next full run."""
     skip = [re.compile(t) for t in repo.get("skip_titles", [])]
 
     def kept(nodes):
         return [n for n in nodes if not any(s.search(n["title"]) for s in skip)]
     every = list(pages(HEADS_QUERY, owner, repo["name"], stop=(lambda n: n["updatedAt"] < since) if updated_only else None))
+    ended = list(pages(CLOSED_HEADS_QUERY, owner, repo["name"], stop=lambda n: n["updatedAt"] < max(cutoff, since)))
+    closed = [n for n in kept(ended) if (n["mergedAt"] or n["closedAt"] or "") >= cutoff]
+    merged = updated_only and any(n["mergedAt"] and n["mergedAt"] >= since for n in ended)
+    if merged:
+        every = list(pages(HEADS_QUERY, owner, repo["name"]))
     heads = kept(every)
     skipped = [n["number"] for n in every if n not in heads]
-    closed = [n for n in kept(pages(CLOSED_HEADS_QUERY, owner, repo["name"], stop=lambda n: n["updatedAt"] < max(cutoff, since)))
-              if (n["mergedAt"] or n["closedAt"] or "") >= cutoff]
     new = [n for n in heads + closed if comparison(n) not in known]
-    log(f"{repo['name']}: {len(heads)} open, {len(closed)} closed and newly listed, {len(new)} to classify")
+    log(f"{repo['name']}: {len(heads)} open" + (" (all, after a merge)" if merged else "")
+        + f", {len(closed)} closed and newly listed, {len(new)} to classify")
     for i in range(0, len(new), 40):
         batch = new[i:i + 40]
         parts = " ".join(f"p{n['number']}: pullRequest(number: {n['number']}) {{ files(first: 100) {{ totalCount nodes {{ path }} }} }}" for n in batch)
@@ -357,8 +368,10 @@ def events(pr: dict, cfg: dict) -> tuple[list[dict], list[dict]]:
     Besides the wording `self_review` recognises, a review engine marks what it posts
     (`review_markers`): from the author's account such a comment or thread is the engine's, not the
     author's reply. A comment worded like a review that itself says where it was fixed
-    (`self_answered`: "Fixed in abc1234") is the author relaying a review together with the answer:
-    it is the author's reply, and asks for nothing. A review submitted with no summary is shown, and its provenance judged, by its
+    (`self_answered`: "Fixed in abc1234") and carries no finding (`findings`: a [P2] tag, "I found
+    one issue") is the author relaying a review together with the answer: it is the author's reply,
+    and asks for nothing. One that also carries a finding is a re-review that acknowledges a fix and
+    asks for more: still a review. A review submitted with no summary is shown, and its provenance judged, by its
     inline comments; it never reports no findings, since an inline comment speaks to one point
     ("the documentation issue is resolved"), not to the pull request, and settles nothing else."""
     pr["_clean"] = []
@@ -367,6 +380,7 @@ def events(pr: dict, cfg: dict) -> tuple[list[dict], list[dict]]:
     self_review = re.compile(cfg["self_review"], re.I) if cfg.get("self_review") else None
     markers = cfg.get("review_markers", [])
     answered = re.compile(cfg["self_answered"], re.I | re.M) if cfg.get("self_answered") else None
+    asks = re.compile(cfg["findings"], re.I | re.M) if cfg.get("findings") else None
     others, own, seen = [], [], set()
 
     def add(who, at, kind, body, url, commit=None, summary=None):
@@ -380,7 +394,7 @@ def events(pr: dict, cfg: dict) -> tuple[list[dict], list[dict]]:
             e["commit"] = commit  # the commit a submitted review, or the review a thread comment is in, is about; a comment has none
         ai = who in mine and (any(m in (body or "") for m in markers)
                               or kind == "comment" and bool(self_review and self_review.search(body or ""))
-                              and not (answered and answered.search(body or "")))
+                              and not (answered and answered.search(body or "") and not (asks and asks.search(body or ""))))
         if who in mine and not ai:
             own.append(e)
         elif kind in ("comment", "review") and no_findings(body if summary is None else summary, cfg):

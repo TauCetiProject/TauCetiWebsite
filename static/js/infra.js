@@ -45,8 +45,8 @@ document.addEventListener("DOMContentLoaded", function () {
     var m = Math.round(ms / 60000);
     return m < 60 ? m + " min" : Math.floor(m / 60) + " h " + (m % 60) + " min";
   }
-  var live = null;   // what the live check found: {changed: {id: "merged" | "closed" | "updated"}, opened, more}, or {error}
-  var details = {};  // id -> {head, state, draft, at} read from GitHub since the snapshot, or {error}
+  var live = null;   // what the live check found: {changed: {id: "merged" | "closed" | "updated"}, at: {id: its updated_at}, opened, more}, or {error}
+  var details = {};  // id -> {head, state, draft, at, updated} read from GitHub since the snapshot, or {error}
   var budget = { remaining: null, reset: 0 };   // GitHub's allowance for this reader's address, as its last answer gave it
   var sourceNote = "";   // why the copy shown is not the data branch's, when it is not
   var DETAILS_EACH = 8, KEEP_BACK = 15;   // single pull requests asked about unprompted each round; questions left for the reader's own clicks
@@ -117,12 +117,20 @@ document.addEventListener("DOMContentLoaded", function () {
       details[pr.id] = { head: now.head && now.head.sha, state: now.merged_at ? "merged" : now.state, draft: !!now.draft, at: Date.now(), updated: now.updated_at };
     }).catch(function (e) { details[pr.id] = { error: e.message || String(e), at: Date.now() }; });
   }
+  // The answer about one pull request, unless the search has since seen it updated later than that
+  // answer did (merged, closed, or changed again): then the search's word is the newer one, and an
+  // open one is asked about again. GitHub's own update times decide, so a search that lags behind a
+  // later "check now" does not undo it.
+  function checked(pr) {
+    var d = details[pr.id], seen = live && live.at && live.at[pr.id];
+    return d && !d.error && seen && d.updated && seen > d.updated ? null : d;
+  }
   // Of the pull requests the search says changed, ask about those on screen first, and only a few:
   // the rest keep "changed since", which is true of them.
   function refine() {
     if (!live || live.error) return Promise.resolve();
     var s = state(), snap = data;
-    var want = data.prs.filter(function (p) { return live.changed[p.id] === "updated" && !details[p.id]; })
+    var want = data.prs.filter(function (p) { return live.changed[p.id] === "updated" && !checked(p); })
       .sort(function (a, b) { return matches(b, s) - matches(a, s); }).slice(0, DETAILS_EACH);
     return want.reduce(function (chain, pr) {
       return chain.then(function () { return low(KEEP_BACK) || data !== snap ? null : detail(pr); });
@@ -136,14 +144,17 @@ document.addEventListener("DOMContentLoaded", function () {
     var q = ["is:pr", "updated:>" + data.generated_at].concat(infra.map(function (r) { return "repo:" + slug(r); })).join(" ");
     return github("search/issues?per_page=100&sort=updated&q=" + encodeURIComponent(q))
       .then(function (res) {
-        var known = {}, hidden = {}, out = { changed: {}, opened: [], more: res.total_count > res.items.length };
+        var known = {}, hidden = {}, out = { changed: {}, at: {}, opened: [], more: res.total_count > res.items.length };
         data.prs.forEach(function (p) { known[p.id] = p; });
         // A hidden pull request is open and deliberately not shown: an update to it is not news.
         (data.hidden || []).forEach(function (h) { hidden[h.id] = true; });
         res.items.forEach(function (it) {
           var full = it.repository_url.split("/repos/")[1], id = (full.indexOf(data.owner + "/") === 0 ? full.slice(data.owner.length + 1) : full) + "#" + it.number;
           if (hidden[id]) return;
-          if (known[id]) out.changed[id] = it.state === "open" ? "updated" : it.pull_request && it.pull_request.merged_at ? "merged" : "closed";
+          if (known[id]) {
+            out.changed[id] = it.state === "open" ? "updated" : it.pull_request && it.pull_request.merged_at ? "merged" : "closed";
+            out.at[id] = it.updated_at;
+          }
           // Open and not on the page: opened since the snapshot, or reopened (every pull request of
           // these repositories is listed, so there is no other way to be missing).
           else if (it.state === "open") out.opened.push({ id: id, url: it.html_url, title: it.title, author: (it.user || {}).login || "ghost", reopened: it.created_at <= data.generated_at });
@@ -208,7 +219,7 @@ document.addEventListener("DOMContentLoaded", function () {
     else if (th.open) pill("", th.open + " thread" + (th.open > 1 ? "s" : "") + " unresolved", (th.unanswered === 0 ? "None waits for the author." : "") + threadsNote(th));
     if ((pr.behind || []).length) pill("warning", "behind its base", pr.behind.map(short).join(", ") + " has commits this one does not contain: it needs them merged in");
     if (pr.force_pushed && pr.force_pushed.after_review) pill("", "force-pushed", "By " + pr.force_pushed.by + " at " + pr.force_pushed.at.replace("T", " ").slice(0, 16) + " UTC, after a review: the commits that review saw may be gone");
-    var now = live && live.changed && live.changed[pr.id], d = details[pr.id];
+    var now = live && live.changed && live.changed[pr.id], d = checked(pr);
     if (d && !d.error) {
       var when = "Asked of GitHub at " + clock(d.at) + "; the row shows the snapshot’s state";
       if (d.state !== "open") pill("critical", d.state + " since", when);
@@ -245,7 +256,7 @@ document.addEventListener("DOMContentLoaded", function () {
     if (pr.note) title.push(TC.el("div", { class: "muted small", text: pr.note }));
     if (pr.stacked_on.length) title.push(TC.el("div", { class: "muted small", text: "Stacked on " + pr.stacked_on.map(function (d) { return short(d); }).join(", ") }));
     if ((pr.dependents || []).length) title.push(TC.el("div", { class: "muted small", text: "Stacked on it: " + pr.dependents.map(function (d) { return short(d); }).join(", ") }));
-    var d = details[pr.id], moved = (live && live.changed && live.changed[pr.id]) || (d && !d.error && (d.state !== "open" || d.head !== pr.head || d.updated > data.generated_at));
+    var d = checked(pr), moved = (live && live.changed && live.changed[pr.id]) || (d && !d.error && (d.state !== "open" || d.head !== pr.head || d.updated > data.generated_at));
     return TC.el("tr", { class: moved ? "moved" : null }, [
       TC.el("td", null, title),
       TC.el("td", { class: "who", text: pr.author }),
@@ -374,15 +385,16 @@ document.addEventListener("DOMContentLoaded", function () {
     }
     options(TC.$("#f-person"), null, Object.keys(people).sort(function (a, b) { return a.toLowerCase() < b.toLowerCase() ? -1 : 1; }));
     options(TC.$("#f-repo"), null, d.repos, short);
-    // The same filters as before the newer snapshot came, where they still exist.
+    // The same filters as before the newer snapshot came, where they still exist; then the URL's,
+    // which can name a person or a repository that only the newer snapshot has.
     if (chosen) FILTERS.forEach(function (k) { var el = TC.$("#f-" + k); if (Array.prototype.some.call(el.options, function (o) { return o.value === chosen[k]; })) el.value = chosen[k]; });
+    readHash();
     function count(f) { return prs.filter(f).length; }
     TC.set("open", TC.fmt(prs.length), count(function (p) { return p.draft; }) + " drafts · " + count(function (p) { return p.conflict; }) + " with conflicts");
     TC.set("ready", TC.fmt(count(function (p) { return p.ready; })), count(function (p) { return p.ready && p.turn.approved_by.length && !p.turn.stale_approval.length; }) + " of them approved");
     TC.set("author", TC.fmt(count(function (p) { return p.turn.who === "author" && !p.draft; })), "not counting drafts");
     TC.set("reviewer", TC.fmt(count(function (p) { return p.turn.who === "reviewer"; })), count(function (p) { return p.turn.code_only; }) + " pushed without a reply");
     TC.set("resolved", TC.fmt(d.resolved.length), "in the last " + d.resolved_days + " days");
-    if (!wired) readHash();
     live = null; details = {};   // what GitHub said was about the snapshot before
     render();
     resolved();

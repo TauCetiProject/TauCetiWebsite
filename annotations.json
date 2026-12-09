@@ -92,9 +92,6 @@
       "group": "docs",
       "rank": 1
     },
-    "TauCeti#54718": {
-      "group": "docs"
-    },
     "TauCeti#55017": {
       "group": "goals",
       "note": "A section audit otherwise has to scrape declaration signatures out of the docs HTML"
@@ -235,9 +232,9 @@
       "group": "goals",
       "note": "Without it Actions reviews record every full target marker as not-compared"
     },
-    "TauCetiReview#283": {
+    "TauCetiReview#284": {
       "group": "review-quality",
-      "note": "Findings behind a stale approval come out with the blockers', not one fix round later"
+      "note": "claude and codex reviewers ran at their CLI's default reasoning effort and no record kept it; now launched at high and recorded"
     },
     "TauCetiReviewSite#1246": {
       "group": "reviewsite-bulk",
@@ -252,6 +249,10 @@
       "group": "reviewsite-bulk",
       "note": "An AI pass made about 720 edits, most growing the text without fixing anything",
       "rank": 2
+    },
+    "TauCetiReviewSite#1290": {
+      "group": "speed",
+      "note": "Dataset extraction used all 27.6 GB of swap at part 7 of 8, with 8.5 GB of memory left"
     },
     "TauCetiRoadmap#3513": {
       "group": "docs",
@@ -308,10 +309,6 @@
       "note": "303 root sections of 27 roadmaps, 920 items with their needs; not assignable",
       "rank": 8
     },
-    "TauCetiRoadmap#4192": {
-      "group": "goals",
-      "rank": 14
-    },
     "TauCetiRoadmap#4349": {
       "group": "goals",
       "note": "Lists on main lag READMEs by a median 9 h (90th percentile 31 h); a branch is regenerated on every push",
@@ -321,11 +318,6 @@
       "group": "goals",
       "note": "145 cyclic groups and 5,209 unresolved references on the tree; a PR job fails on those a change adds",
       "rank": 10
-    },
-    "TauCetiRoadmap#4394": {
-      "group": "goals",
-      "note": "Rules for authors: 3,200 citations name a label no heading carries, 101 long layers have no sections",
-      "rank": 15
     },
     "TauCetiRoadmap#4618": {
       "group": "goals",
@@ -340,6 +332,14 @@
     "TauCetiRoadmap#4723": {
       "group": "goals",
       "rank": 13
+    },
+    "TauCetiRoadmap#4767": {
+      "group": "speed",
+      "note": "Every merge-queue candidate rebuilt about 1,086 roadmap modules cold: 29 to 37 min in lake build"
+    },
+    "TauCetiRoadmap#4788": {
+      "group": "roadmap-process",
+      "note": "Dividing a README anew renumbers its sections and every roadmap citing them has to follow; adds the tool and its check"
     },
     "TauCetiRoadmapWorker#143": {
       "group": "roadmap-process",
@@ -382,9 +382,23 @@
       "group": "goals",
       "note": "One function turning markers, credits, assessments and fingerprint changes into open, in-flight, provisional, done or held"
     },
-    "TauCetiWebsite#49": {
+    "TauCetiWebsite#50": {
       "group": "docs",
-      "note": "Scope approvals, clean AI reviews and answered drafts were shown as the author's turn; nine PRs move off it"
+      "note": "PDE showed 26 layers at 15% from the September snapshot where the Progress page lists 9, all done"
+    },
+    "TauCetiWebsite#51": {
+      "group": "docs",
+      "note": "Pan drag from 25 to 56 fps, by a CSS transform between redraws"
+    },
+    "TauCetiWebsite#53": {
+      "group": "docs",
+      "note": "infra.html was as old as the last Pages deploy: at two hours it put 39 PRs with one author where a fresh read gave 21",
+      "rank": 6
+    },
+    "TauCetiWebsite#54": {
+      "group": "docs",
+      "note": "Adds a Chores section to infra.html for work that is nobody's pull request; stacked on TauCetiWebsite#53",
+      "rank": 7
     },
     "TauCetiWebsite#7": {
       "group": "docs"
@@ -482,9 +496,9 @@
       "note": "Worker side of TauCetiTools#467: fix, rebase and backpressure count consumer-roadmap matches",
       "rank": 11
     },
-    "TauCetiWorker#1238": {
-      "group": "repair",
-      "note": "An identity cut-off was recorded as a source failure; the repair worker found nothing to fix and released the task on every claim"
+    "TauCetiWorker#1237": {
+      "group": "targets",
+      "note": "A roadmap_only worker with no target left reran every 2 to 5 s, about 1M input tokens a round, masked by other people's new PRs"
     },
     "TauCetiWorker#1239": {
       "group": "targets",

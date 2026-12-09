@@ -1438,6 +1438,48 @@ def roadmap_checks(browser, url, errors):
     expect(group.locator("img").count() == 0 and not page.evaluate("window.pwned"), "and never HTML")
     expect(group.locator(".check-row a").nth(1).get_attribute("href") == "https://github.com/test/fixture/blob/beef/Fixture/Uses.lean#L28-L29",
            "an example linked at the commit its shard names")
+    # A Check an AI model suggested an example is, where no tag ties it (the data repository's
+    # scripts/check_suggestions.py, from 2026-12-09): the example's entry has it under `suggested`, a declaration's
+    # entry the targets under `possible`, and checks.json lists it under its target's `suggested`. It is said as a
+    # suggestion, in other words and another style than a tie, and it is never a state.
+    other = "TauCetiRoadmap/Doubling/README.md#L20"
+    entry = shard["decls"][str(ident)]
+    tied = entry["x"][0]
+    entry["possible"] = [other]
+    entry["x"] = [tied, {"file": "Fixture/Uses.lean", "line": 32, "end": 33, "statement": "example : double n + n = triple n",
+                         "suggested": [{"suggested": True, "roadmap": "Doubling", "target": "1.2 Doubling and tripling",
+                                        "file": "TauCetiRoadmap/Doubling/README.md", "line": 22, "url": road + "#L22",
+                                        "text": "doubling, then once more, is <b>tripling</b>.", "confidence": 95,
+                                        "reason": "Both say the same."}]}]
+    entry["n"] = 2
+    checks["targets"][key]["suggested"] = [{"suggested": True, "line": 17, "url": road + "#L17", "text": "The double of a number is even.",
+                                            "examples": [{"file": "Fixture/Uses.lean", "line": 40, "end": 41}]}]
+    checks["targets"][other] = {"roadmap": "Doubling", "target": "1.2 Doubling and tripling", "file": "TauCetiRoadmap/Doubling/README.md",
+                                "line": 20, "url": road + "#L20",
+                                "checks": [{"tag": "test_shared", "line": 22, "url": road + "#L22", "state": "missing"}],
+                                "suggested": [{"suggested": True, "line": 22, "url": road + "#L22", "text": "doubling, then once more, is tripling.",
+                                               "examples": [{"file": "Fixture/Uses.lean", "line": 32, "end": 33}]}]}
+    page = visit(browser, url, "#/d/Fixture.IsSmall", errors, before=given())
+    notes = page.locator(".review details.examples-box .example .suggestion")
+    expect(notes.count() == 1 and " ".join(notes.inner_text().split()) ==
+           "possibly roadmap check: Doubling §1.2 Doubling and tripling ↗ — doubling, then once more, is <b>tripling</b>. (suggested, not confirmed)"
+           and notes.locator("a").get_attribute("href") == road + "#L22" and notes.locator("b").count() == 0
+           and "AI model" in notes.get_attribute("title") and "Both say the same." in notes.get_attribute("title"),
+           "a suggested Check: 'possibly roadmap check', its text in short as text, marked a suggestion, linked to its line")
+    expect(notes.evaluate("e => getComputedStyle(e).fontStyle") == "italic" and notes.evaluate("e => getComputedStyle(e).borderTopStyle") == "dashed"
+           and page.locator(".review details.examples-box").inner_text().count("roadmap check:") == 2,
+           "not in the style of a tie; the tied example keeps its own line")
+    group = page.locator(".review details.checks-box")
+    expect("roadmap checks · 2 of 3 tagged checks have an example · 2 possibly covered" in " ".join(group.locator("summary").inner_text().lower().split()),
+           "Roadmap Checks: what is possibly covered, counted apart from what has an example")
+    group.locator("summary").click()
+    rows = [" ".join(t.split()) for t in group.locator(".check-row").all_inner_texts()]
+    expect(rows[3:] == ["possibly covered · The double of a number is even. · by Uses.lean, lines 40–41 ↗ (suggested, not confirmed)",
+                        "possibly covered · doubling, then once more, is tripling. · by Uses.lean, lines 32–33 ↗ (suggested, not confirmed)"]
+           and group.locator(".check-row .pass").count() == 2 and group.locator(".check-row .fail").count() == 1,
+           "a suggested Check is 'possibly covered by' its example; of a target that only a suggestion names, only what is suggested; no state changes")
+    del entry["possible"], checks["targets"][key]["suggested"], checks["targets"][other]
+    entry["x"], entry["n"] = [tied], 1
     # checks.json not there, or data that names no roadmaps: the examples as they were, and no group.
     quiet = []
     page = visit(browser, url, "#/d/Fixture.IsSmall", quiet, before=given(with_checks=False))

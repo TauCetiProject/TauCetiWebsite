@@ -320,6 +320,11 @@ details.twisty > summary:hover .gist { color: var(--ink); }
 .checks-box .target { margin: 8px 0 10px; }
 .checks-box .target .line { margin: 2px 0; font-size: 12.5px; color: var(--muted); }
 .checks-box .target .check-row { padding-left: 12px; }
+/* A suggestion of a model, which nobody has confirmed: dashed, in italics, and said to be one. */
+.examples-box .example .suggestion { display: inline-block; margin-top: 3px; padding: 1px 6px; border: 1px dashed var(--edge); border-radius: 6px; font-style: italic; }
+.checks-box .target .check-row.suggestion { font-style: italic; }
+.suggestion .maybe { color: var(--st-uncounted); font-style: normal; font-weight: 600; }
+.suggestion .unconfirmed { color: var(--faint); }
 .twisty .suggested { color: var(--concept); font-weight: 600; }
 .twisty.closed { opacity: .65; }
 .report .line { margin: 3px 0; font-size: 12.5px; color: var(--muted); }

@@ -259,6 +259,30 @@ class Check(unittest.TestCase):
         data["chores"]["declared"][1].update(owner="alice", after=[{"id": "TauCetiWorker#1", "state": "open"}])
         self.assertEqual(annotate.notes_from_data(data)["chores"]["b"], {"text": "y", "owner": "alice", "after": ["TauCetiWorker#1"]})
 
+    def test_a_chore_declared_again_since_the_snapshot_judged_it_done_is_kept(self):
+        import subprocess, tempfile
+        done = {"id": "move-pin", "text": "Move the pin", "state": "done", "after": [],
+                "done_when": [{"id": "TauCetiWorker#1", "state": "merged", "url": "u", "at": "2026-12-08T00:00:00Z"}]}
+        newer = {"text": "Move the pin", "done_when": ["TauCetiWorker#2"]}
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            (d / "data.json").write_text(json.dumps(dict(DATA, chores={"declared": [done], "pins": []})))
+
+            def apply(notes, proposal):
+                (d / "notes.json").write_text(json.dumps(notes))
+                (d / "proposal.json").write_text(json.dumps(proposal))
+                p = subprocess.run(["python3", str(ROOT / "scripts/tracker_annotate.py"), "apply", str(d / "proposal.json"),
+                                    "--data", str(d / "data.json"), "--annotations", str(d / "notes.json")], capture_output=True, text=True)
+                self.assertEqual(p.returncode, 0, p.stderr)
+                return json.loads((d / "notes.json").read_text())["chores"], p.stderr
+            # the proposal gives it a new `done_when`: what the snapshot judged was the old one
+            chores, said = apply(dict(NOTES, chores={"move-pin": {"text": "Move the pin", "done_when": ["TauCetiWorker#1"]}}), {"chores": {"move-pin": newer}})
+            self.assertEqual((chores, "chore move-pin" in said), ({"move-pin": newer}, False))
+            # the annotations already hold the newer definition and the snapshot is older than it
+            self.assertEqual(apply(dict(NOTES, chores={"move-pin": newer}), {})[0], {"move-pin": newer})
+            # the definition the snapshot judged done is dropped
+            self.assertEqual(apply(dict(NOTES, chores={"move-pin": {"text": "Move the pin", "done_when": ["TauCetiWorker#1"]}}), {})[0], {})
+
     def test_a_rank_too_large_to_be_a_number_is_refused(self):
         # 1e309 is valid JSON and overflows to infinity, which would be written as `Infinity`: not JSON.
         proposal = json.loads('{"prs": {"TauCetiFleet#3": {"group": "docs", "rank": 1e309}}}')

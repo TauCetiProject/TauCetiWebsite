@@ -38,7 +38,8 @@ A proposal:
 A chore is work that is nobody's pull request and falls due when pull requests merge: `text` (a line),
 `after` (the pull requests it waits for; none: due now), `owner` (a login, optional) and `done_when`
 (pull requests whose merging finishes it, optional). null removes one. The tracker says where each
-stands; a chore it shows as done is dropped at the next apply.
+stands; a chore it shows as done is dropped at the next apply, unless it has been declared otherwise
+since the snapshot was made.
 """
 from __future__ import annotations
 
@@ -241,10 +242,15 @@ def notes_from_data(data: dict) -> dict:
             prs[p["id"]] = {k: p[k] for k in ("group", "note", "rank") if p.get(k) is not None}
     for h in data.get("hidden") or []:
         prs[h["id"]] = {"hidden": True, "why": h.get("why") or ""}
-    declared = {c["id"]: {"text": c["text"], **({"owner": c["owner"]} if c.get("owner") else {}),
-                          **{k: [a["id"] for a in c[k]] for k in ("after", "done_when") if c.get(k)}}
-                for c in ((data.get("chores") or {}).get("declared") or [])}
+    declared = {c["id"]: definition(c) for c in ((data.get("chores") or {}).get("declared") or [])}
     return {"groups": [dict(g) for g in data.get("groups", [])], "prs": prs, "chores": declared}
+
+
+def definition(c: dict) -> dict:
+    """A chore as the annotations declare it: an entry of the snapshot's `chores.declared`, whose
+    pull requests carry their states, is reduced to the same form."""
+    return {"text": c["text"], **({"owner": c["owner"]} if c.get("owner") else {}),
+            **{k: [a["id"] if isinstance(a, dict) else a for a in c[k]] for k in ("after", "done_when") if c.get(k)}}
 
 
 def open_ids(data: dict) -> set[str]:
@@ -260,8 +266,12 @@ def prune(result: dict, data: dict) -> list[str]:
     gone = sorted(i for i in result["prs"] if i not in still_open)
     for i in gone:
         del result["prs"][i]
-    # A chore the tracker shows as done is finished: its `done_when` pull requests have merged.
-    done = sorted(c["id"] for c in ((data.get("chores") or {}).get("declared") or []) if c["state"] == "done" and c["id"] in result.get("chores", {}))
+    # A chore the tracker shows as done is finished: its `done_when` pull requests have merged. That
+    # judges the chore as the snapshot had it: one declared otherwise since (by this proposal, or in
+    # annotations newer than the snapshot) waits for the tracker to judge the new definition.
+    current = result.get("chores", {})
+    done = sorted(c["id"] for c in ((data.get("chores") or {}).get("declared") or [])
+                  if c["state"] == "done" and c["id"] in current and definition(c) == current[c["id"]])
     for i in done:
         del result["chores"][i]
     return gone + [f"chore {i}" for i in done]

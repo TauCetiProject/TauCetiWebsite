@@ -865,10 +865,16 @@ def write_queues(out: Path, result: dict, site: str) -> None:
     d.mkdir(parents=True, exist_ok=True)
     head = completeness(result)
     qs = queues(result["prs"])
+    declared = (result.get("chores") or {}).get("declared") or []
+    # The owner of a chore that is due has a file even with no pull request waiting: without one,
+    # the index would say that nothing waits on them.
+    for c in declared:
+        if c.get("owner") and c["state"] in ("due", "check"):
+            qs.setdefault(c["owner"], {"waiting_on_you": [], "yours_waiting_on_others": []})
     for who, q in qs.items():
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]*", who):
             continue
-        mine = [c for c in ((result.get("chores") or {}).get("declared") or []) if c.get("owner") == who and c["state"] in ("due", "check")]
+        mine = [c for c in declared if c.get("owner") == who and c["state"] in ("due", "check")]
         (d / f"{who}.json").write_text(json.dumps({**head, "login": who, **q, "chores": mine}, separators=(",", ":")))
         text = markdown(f"Tau Ceti infrastructure pull requests: {who}", [
             ("Waiting on you", q["waiting_on_you"]), ("Yours, waiting on someone else", q["yours_waiting_on_others"])], result, site)
@@ -955,14 +961,17 @@ def chores(notes: dict, prs: list[dict], resolved: list[dict], cfg: dict, memo: 
       done      every pull request of its `done_when` has merged; the next annotation pass drops it
 
     A chore with no `after` is due from the start. `memo` (kept in the cache) remembers pull requests
-    found merged or closed, which do not change, so each is asked after once."""
+    found merged, which cannot change, so each is asked after once. One closed without merging can be
+    reopened, and later merge: like an open one it is asked after again on every run, when it is not
+    among the rows."""
     known = {p["id"]: {"state": "open", "url": p["url"], "at": None} for p in prs}
     known.update({r["id"]: {"state": r["outcome"], "url": r["url"], "at": r["at"]} for r in resolved})
     declared = notes.get("chores") or {}
+    for i in [i for i, s in memo.items() if s["state"] != "merged"]:
+        del memo[i]  # an earlier version remembered closed ones too
     wanted = sorted({i for c in declared.values() for i in (c.get("after") or []) + (c.get("done_when") or [])} - set(known) - set(memo))
     asked = lookup(wanted, cfg) if wanted else {}
-    # Open ones are not remembered: they are asked after again next time, when not among the rows.
-    memo.update({i: s for i, s in asked.items() if s["state"] != "open"})
+    memo.update({i: s for i, s in asked.items() if s["state"] == "merged"})
     found = {**asked, **memo, **known}
     out = []
     for ident, c in declared.items():

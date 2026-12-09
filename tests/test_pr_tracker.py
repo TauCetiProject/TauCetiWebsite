@@ -1263,6 +1263,21 @@ class Chores(unittest.TestCase):
         by, asked = self.work(elsewhere=old, memo=memo)
         self.assertEqual((by["auto-bump"]["state"], asked), ("done", ["TauCetiRoadmap#4999"]))
 
+    def test_one_closed_without_merging_is_asked_after_again_since_it_can_reopen(self):
+        memo, seen = {}, []
+        later = {"TauCetiRoadmap#3514": {"state": "merged", "at": "2026-12-01T00:00:00Z", "url": "u"}, "TauCetiRoadmap#4999": {"state": "open", "at": None, "url": "u"},
+                 "TauCeti#55156": {"state": "merged", "at": "2026-12-01T00:00:00Z", "url": "u"}}
+        for state, at in (("closed", "2026-12-08T00:00:00Z"), ("open", None), ("merged", "2026-12-10T00:00:00Z")):
+            by, asked = self.work(elsewhere=dict(later, **{"TauCetiProgress#77": {"state": state, "at": at, "url": "u"}}), memo=memo)
+            seen.append((by["progress-pins"]["state"], "TauCetiProgress#77" in asked))
+        self.assertEqual(seen, [("check", True), ("blocked", True), ("due", True)])
+        by, asked = self.work(elsewhere=later, memo=memo)
+        self.assertEqual((by["progress-pins"]["state"], "TauCetiProgress#77" in asked), ("due", False), "a merge is final: not asked after again")
+        # a closed one remembered by an earlier version of the cache is asked after again too
+        memo = {"TauCetiProgress#77": {"state": "closed", "at": "2026-12-08T00:00:00Z", "url": "u"}}
+        by, asked = self.work(elsewhere=dict(later, **{"TauCetiProgress#77": {"state": "open", "at": None, "url": "u"}}), memo=memo)
+        self.assertEqual((by["progress-pins"]["state"], "TauCetiProgress#77" in memo), ("blocked", False))
+
     PIN = {"id": "progress", "name": "TauCetiProgress in the gate and the worker", "pinned": "TauCetiProgress", "due_days": 0, "places": [
         {"repo": "TauCetiRoadmap", "path": ".github/workflows/sync-main.yml", "pattern": next(p for p in CFG["pins"] if p["id"] == "progress")["places"][0]["pattern"]},
         {"repo": "TauCetiWorker", "path": "tauceti_worker/constants.py", "pattern": next(p for p in CFG["pins"] if p["id"] == "progress")["places"][-1]["pattern"]}]}
@@ -1330,6 +1345,21 @@ class Chores(unittest.TestCase):
             self.assertIn("- `due` TauCetiProgress in the gate and the worker: TauCetiProgress main is at bbbbbbbbbbbb, 2 commits later.", everything)
             self.assertEqual([c["id"] for c in json.loads((Path(d) / "infra/alice.json").read_text())["chores"]], ["progress-pins"])
             self.assertEqual(json.loads((Path(d) / "infra/chores.json").read_text())["pins"][0]["state"], "due")
+
+    def test_an_owner_whose_only_work_is_a_chore_has_files(self):
+        import tempfile
+        declared = [{"id": "progress-pins", "text": "Move the pins", "owner": "alice", "state": "due", "since": "2026-12-08T22:28:00Z",
+                     "after": [{"id": "TauCetiProgress#77", "state": "merged", "url": "https://example.org/77", "at": "2026-12-08T22:28:00Z"}], "done_when": []},
+                    {"id": "later", "text": "Dispatch the backfill", "owner": "bob", "state": "blocked", "since": None,
+                     "after": [{"id": "TauCeti#55156", "state": "open", "url": "https://example.org/55156", "at": None}], "done_when": []}]
+        result = {"generated_at": "2026-12-09T00:00:00Z", "refresh_hours": 3, "failed": [], "collected": {}, "prs": [], "chores": {"declared": declared, "pins": []}}
+        with tempfile.TemporaryDirectory() as d:
+            tracker.write_queues(Path(d), result, "https://example.org/")
+            mine = json.loads((Path(d) / "infra/alice.json").read_text())
+            self.assertEqual((mine["waiting_on_you"], mine["yours_waiting_on_others"], [c["id"] for c in mine["chores"]]), ([], [], ["progress-pins"]))
+            self.assertIn("## Chores of yours that are due (1)", (Path(d) / "infra/alice.md").read_text())
+            # a chore that is not yet due is not work: bob has no file, and the index says the snapshot is complete
+            self.assertEqual(json.loads((Path(d) / "infra/index.json").read_text())["people"], ["alice"])
 
 
 class Resolution(unittest.TestCase):

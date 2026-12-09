@@ -51,16 +51,18 @@ document.addEventListener("DOMContentLoaded", function () {
   // its entry among the closed ones (that entry's `updated`; an older snapshot's has only the time it
   // closed). Of two words the later time wins (`above`). Two changes in one second share a time: then
   // a merge wins, since GitHub never reopens a merged pull request (an "open" at the same second is a
-  // copy that lags behind), and otherwise the answer to the question asked later (`seq`), the
-  // snapshot's own word counting as asked before any. So a search that fails, one that leaves a pull
-  // request out (it lists the latest 100), an answer that arrives after a later one, or one asked
+  // copy that lags behind), and otherwise the word read later (`seq`, the page's own order of events):
+  // answers in the order their questions were asked, and the snapshot's word after the questions asked
+  // before the page received it if the run began reading its repository after that second (it then
+  // saw the whole second), before every question if not. So a search that fails, one that leaves a
+  // pull request out (it lists the latest 100), an answer that arrives after a later one, or one asked
   // about a snapshot that has since been replaced, takes nothing back; and everything the page says of
   // a pull request (its row's mark, the count of changed ones, the opened and reopened ones) is its
   // newest word (`view`).
   var found = {};    // id -> {state: "open" | "merged" | "closed", updated, seq, url, title, author, created}: the newest word of any search
   var details = {};  // id -> {head, state, draft, at, updated, seq, url, title, author, created}: the newest answer about that pull request alone; {error, at, seq} while there is none
   var searched = null;   // the outcome of the latest search about the snapshot shown: {more} or {error}; null before one has finished
-  var issued = 0, told = 0;   // questions asked of GitHub so far (each answer carries its question's number), and which search `searched` is from
+  var issued = 0, told = 0, received = 0;   // questions asked of GitHub and snapshots received so far (each answer carries its question's number), which search `searched` is from, and the number of the snapshot shown
   var rows = {}, closures = {};   // id -> the snapshot's row; id -> its entry among the closed ones
   var budget = { remaining: null, reset: 0 };   // GitHub's allowance for this reader's address, as its last answer gave it
   var sourceNote = "";   // why the copy shown is not the data branch's, when it is not
@@ -140,17 +142,20 @@ document.addEventListener("DOMContentLoaded", function () {
     }, function (e) { answered(pr.id, { error: e.message || String(e), at: Date.now(), seq: seq }); });
   }
   // Is word `a` newer than word `b`? The later update time; at the same second a merge, then the
-  // question asked later (the snapshot's word has seq 0).
+  // one read later.
   function above(a, b) {
     if (a.updated !== b.updated) return a.updated > b.updated;
     if ((a.state === "merged") !== (b.state === "merged")) return a.state === "merged";
     return a.seq > b.seq;
   }
-  // The snapshot's word on a pull request: its row, or its entry among the closed ones.
+  // The snapshot's word on a pull request: its row, or its entry among the closed ones. It was read
+  // after the questions asked before the page received the snapshot when the run began reading the
+  // repository after the word's second; otherwise it counts as read before any question.
   function base(id) {
-    var r = rows[id], c = closures[id];
-    var open = r && { state: "open", head: r.head, updated: r.updated || "", seq: 0, row: true };
-    var shut = c && { state: c.outcome === "merged" ? "merged" : "closed", updated: c.updated || c.at || "", seq: 0 };
+    var r = rows[id], c = closures[id], at = readAt(repoOf(id));
+    function said(state, updated) { return { state: state, updated: updated, seq: at > updated ? received : 0 }; }
+    var open = r && Object.assign(said("open", r.updated || ""), { head: r.head, row: true });
+    var shut = c && said(c.outcome === "merged" ? "merged" : "closed", c.updated || c.at || "");
     return open && shut ? (above(shut, open) ? shut : open) : open || shut || null;
   }
   // Keep an answer about one pull request unless something newer is known of it: an earlier answer
@@ -181,9 +186,11 @@ document.addEventListener("DOMContentLoaded", function () {
   function newer(pr) { var v = view(pr.id); return v && !v.row ? v : null; }
   function moved(pr, v) { return !!v && (v.state !== "open" || !!(v.head && pr.head && v.head !== pr.head) || v.updated > (pr.updated || "")); }
   function repoOf(id) { return id.slice(0, id.lastIndexOf("#")); }
-  // When the snapshot last read a repository: when it started, or for one it could not read this
-  // time, when its rows were read. A pull request it does not list was not open then.
-  function readAt(repo) { return data.failed.indexOf(repo) >= 0 && data.collected && data.collected[repo] || data.generated_at; }
+  // When the snapshot last read a repository: when its run began, or for one it could not read this
+  // time, when the run that read its rows began; "" when none has. A pull request it does not list was
+  // not open then, which outweighs a word from before that second, not one from it; of a repository
+  // never read, it says nothing.
+  function readAt(repo) { return data.failed.indexOf(repo) < 0 ? data.generated_at : data.collected && data.collected[repo] || ""; }
   // What changed since the snapshot, in the repositories the search covers: {changed: {id: "merged" |
   // "closed" | "updated"}, at: {id: its updated_at}, opened: [...]}. Each from the newest word.
   function changes() {
@@ -200,8 +207,8 @@ document.addEventListener("DOMContentLoaded", function () {
       // Open, newer than whatever the snapshot says of it, and not on the page: opened since the
       // snapshot, or reopened (every pull request of these repositories is listed, open or closed in
       // the last days, so there is no other way to be missing).
-      else if (v && v.state === "open" && (closures[id] || v.updated > readAt(repoOf(id))))
-        out.opened.push({ id: id, url: v.url, title: v.title, author: v.author, reopened: !!closures[id] || v.created <= readAt(repoOf(id)), updated: v.updated });
+      else if (v && v.state === "open" && (closures[id] || v.updated >= readAt(repoOf(id))))
+        out.opened.push({ id: id, url: v.url, title: v.title, author: v.author, reopened: !!closures[id] || v.created < readAt(repoOf(id)), updated: v.updated });
     });
     out.opened.sort(function (a, b) { return a.updated < b.updated ? 1 : a.updated > b.updated ? -1 : 0; });
     return out;
@@ -219,11 +226,12 @@ document.addEventListener("DOMContentLoaded", function () {
   }
 
   // One unauthenticated search: what changed in the infrastructure repositories since the snapshot
-  // (since its rows were read, for a repository it could not read this time).
+  // (since its rows were read, for a repository it could not read this time; for one never read, what
+  // earlier searches found there is kept instead).
   // TauCeti and TauCetiRoadmap are left out: far more than one page of their pull requests changes.
   function liveCheck() {
     var infra = data.repos.filter(function (r) { return data.mixed.indexOf(r) < 0; }), snap = data, n = ++issued;
-    var since = infra.map(readAt).reduce(function (a, b) { return a < b ? a : b; }, data.generated_at);
+    var since = infra.map(readAt).filter(Boolean).reduce(function (a, b) { return a < b ? a : b; }, data.generated_at);
     var q = ["is:pr", "updated:>" + since].concat(infra.map(function (r) { return "repo:" + slug(r); })).join(" ");
     // What the page says of the search is the latest one's about the snapshot shown; the words of
     // every search are kept, by the rule above.
@@ -434,10 +442,10 @@ document.addEventListener("DOMContentLoaded", function () {
     // What GitHub said about the snapshot before stays where it is newer than this one's word (its
     // row, its closed entry, or for one it does not list, that it was not open when read); a question
     // it did not answer, and how the last search went, were about the snapshot before.
-    rows = {}; closures = {};
+    rows = {}; closures = {}; received = ++issued;
     prs.forEach(function (p) { rows[p.id] = p; });
     (d.resolved || []).forEach(function (r) { closures[r.id] = r; });
-    function superseded(id, x) { var b = base(id); return b ? !above(x, b) : x.updated <= readAt(repoOf(id)); }
+    function superseded(id, x) { var b = base(id); return b ? !above(x, b) : x.updated < readAt(repoOf(id)); }
     Object.keys(details).forEach(function (id) { if (details[id].error || superseded(id, details[id])) delete details[id]; });
     Object.keys(found).forEach(function (id) { if (superseded(id, found[id])) delete found[id]; });
     searched = null;

@@ -301,6 +301,52 @@ try {
   assert.doesNotMatch(await page.innerText('#infra-age'), /opened or reopened/);
   answers = {};
 
+  // ----- at one second, a run that began after it read it later than an answer from before -----
+  // "check now" sees #13 open and #14 at one head, both updated at second `second`; in that same second
+  // #13 closes and #14 gets new commits; a run that began after that second has #13 among the closed
+  // and #14 at its new head. Nothing reopened, and #14's row is its newest word.
+  const second = minutesAgo(5);
+  const asked2 = snapshot({generated_at: minutesAgo(6), source: 'live', refresh_minutes: 10});
+  asked2.prs = [row(1, 'Shown and untouched'), row(13, 'Closed in the second it was asked about', {updated: minutesAgo(10)}),
+    row(14, 'Pushed to in the second it was asked about', {updated: minutesAgo(10)})];
+  fs.writeFileSync(path.join(branch, 'infra-prs.json'), JSON.stringify(asked2));
+  answers[13] = {updated_at: second}; answers[14] = {updated_at: second, head: {sha: 'b'.repeat(40)}};
+  await page.goto(url + '/infra.html');
+  await page.reload();
+  await page.waitForFunction(g => window.TCInfra && window.TCInfra.data().generated_at === g && window.TCInfra.live() !== null, asked2.generated_at);
+  for (const n of [13, 14]) {
+    await page.click(`table.infra tr:has(.pr-id:text-is("Worker#${n}")) button.check-now`);
+    await page.waitForFunction(([id, t]) => (window.TCInfra.details()[id] || {}).updated === t, ['TauCetiWorker#' + n, second]);
+  }
+  assert.equal(await pillsOf('Worker#14'), 'ready,new commits since');
+  const later2 = snapshot({generated_at: minutesAgo(4), source: 'live', refresh_minutes: 10});
+  later2.prs = [row(1, 'Shown and untouched'), row(14, 'Pushed to in the second it was asked about', {updated: second, head: 'c'.repeat(40)})];
+  later2.resolved = [{id: 'TauCetiWorker#13', repo: 'TauCetiWorker', number: 13, url: 'u', author: 'alice', title: 'Closed in the second it was asked about', outcome: 'closed', at: second, updated: second}];
+  fs.writeFileSync(path.join(branch, 'infra-prs.json'), JSON.stringify(later2));
+  await page.evaluate(() => window.TCInfra.again());
+  assert.equal(await page.evaluate(() => window.TCInfra.data().generated_at), later2.generated_at);
+  assert.deepEqual(await page.evaluate(() => window.TCInfra.live().opened), []);
+  assert.equal(await pillsOf('Worker#14'), 'ready');
+  answers = {};
+
+  // ----- a repository never read: what the search found there stays -----
+  // Worker could not be read by the run before or this one; the search found #15 opened there.
+  const never = gen => snapshot({generated_at: gen, source: 'live', refresh_minutes: 10, failed: ['TauCetiWorker'], collected: {TauCeti: gen}, prs: []});
+  const cold1 = never(minutesAgo(8));
+  fs.writeFileSync(path.join(branch, 'infra-prs.json'), JSON.stringify(cold1));
+  search.items = [item(15, 'Opened while Worker could not be read', {created_at: minutesAgo(7), updated_at: minutesAgo(7)})]; search.total_count = 1;
+  await page.goto(url + '/infra.html');
+  await page.reload();
+  await page.waitForFunction(g => window.TCInfra && window.TCInfra.data().generated_at === g && window.TCInfra.live() !== null, cold1.generated_at);
+  assert.deepEqual(await page.evaluate(() => window.TCInfra.live().opened.map(o => o.id)), ['TauCetiWorker#15']);
+  const cold2 = never(minutesAgo(3));
+  fs.writeFileSync(path.join(branch, 'infra-prs.json'), JSON.stringify(cold2));
+  search.items = []; search.total_count = 0;   // its window starts after #15 was last updated
+  await page.evaluate(() => window.TCInfra.again());
+  assert.equal(await page.evaluate(() => window.TCInfra.data().generated_at), cold2.generated_at);
+  assert.deepEqual(await page.evaluate(() => window.TCInfra.live().opened.map(o => o.id)), ['TauCetiWorker#15']);
+  assert.match(await page.innerText('#infra-age'), /Not read this time: Worker \(no rows\)[\s\S]*Opened while Worker could not be read/);
+
   // A fresher copy that is older than the site's, or cannot be read, leaves the site's copy up and says why.
   fs.writeFileSync(path.join(branch, 'infra-prs.json'), JSON.stringify(snapshot({generated_at: '2026-12-01T00:00:00Z', source: 'live'})));
   await page.goto(url + '/infra.html');

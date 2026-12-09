@@ -174,11 +174,6 @@
       "group": "goals",
       "note": "An append-only <Area>/ASSESSMENTS.md of verdicts on whether a section's evidence covers it"
     },
-    "TauCetiProgress#77": {
-      "group": "unlabelled",
-      "note": "Attributes an unlabelled merged PR by its commit, so it is not left out of every progress report",
-      "rank": 2
-    },
     "TauCetiProgress#78": {
       "group": "goals",
       "note": "tauceti-progress audit: check one section against revision R from its evidence and append the verdict to ASSESSMENTS.md"
@@ -220,10 +215,6 @@
       "group": "review-quality",
       "note": "proof-quality was non-green on 27.5% of 200 surveyed PRs and the sole blocker on 14"
     },
-    "TauCetiReview#279": {
-      "group": "review-quality",
-      "note": "jetski_state.pbtxt holds no credentials; on macOS the agy reviewer then failed slowly at login"
-    },
     "TauCetiReview#281": {
       "group": "goals",
       "note": "No review checks that a PR with a full target marker lands all its roadmap section asks for"
@@ -244,11 +235,6 @@
     "TauCetiReviewSite#1265": {
       "group": "speed",
       "note": "A dataset run took 3 h 28 min, 134 min of it in one extract step"
-    },
-    "TauCetiReviewSite#1273": {
-      "group": "reviewsite-bulk",
-      "note": "An AI pass made about 720 edits, most growing the text without fixing anything",
-      "rank": 2
     },
     "TauCetiReviewSite#1290": {
       "group": "speed",
@@ -365,10 +351,6 @@
       "group": "review-quality",
       "rank": 3
     },
-    "TauCetiTools#455": {
-      "group": "speed",
-      "rank": 4
-    },
     "TauCetiTools#465": {
       "group": "goals",
       "note": "Shared workflow step that runs the consumer's statements exporter (TauCeti#55017)"
@@ -419,10 +401,6 @@
       "group": "merge-gate",
       "rank": 4
     },
-    "TauCetiWorker#1187": {
-      "group": "speed",
-      "rank": 3
-    },
     "TauCetiWorker#1206": {
       "group": "speed",
       "rank": 5
@@ -431,21 +409,9 @@
       "group": "repair",
       "rank": 2
     },
-    "TauCetiWorker#1208": {
-      "group": "speed",
-      "rank": 2
-    },
-    "TauCetiWorker#1209": {
-      "group": "repair",
-      "note": "114 roadmap snapshots of 276 MB (31 GB) piled up in 12 hours; the state disk went from 53% to 84%"
-    },
     "TauCetiWorker#1210": {
       "group": "repair",
       "note": "Environment variables for the 12 h private-store reclaim cooldown and the 24 h snapshot prune age"
-    },
-    "TauCetiWorker#1211": {
-      "group": "repair",
-      "note": "The cache pool collector judged an entry's age before taking its lock, so it could delete an entry a round had just reused"
     },
     "TauCetiWorker#1218": {
       "group": "speed",
@@ -582,6 +548,37 @@
       "group": "bubble-incus",
       "note": "Every bubble open exits for a restricted user: 'Certificate is restricted'",
       "rank": 3
+    }
+  },
+  "chores": {
+    "progress-pins": {
+      "text": "Move the TauCetiRoadmap gate pin of TauCetiProgress first, then the fleets' Progress pin",
+      "after": [
+        "TauCetiProgress#77"
+      ],
+      "owner": "roed-math"
+    },
+    "label-backfill": {
+      "text": "Dispatch the label backfill for the 505 pull requests listed in the handoff",
+      "after": [
+        "TauCeti#55156"
+      ],
+      "owner": "roed-math"
+    },
+    "auto-bump": {
+      "text": "Push the auto-bump workflow bundle and open its pull request",
+      "after": [
+        "TauCetiRoadmap#3514"
+      ],
+      "owner": "roed-math"
+    },
+    "worker-ci-tools-pin": {
+      "text": "Bump Worker CI's TauCetiTools pin past TauCetiTools#455 so CI exercises the scoped module-system path of verify --lazy-build",
+      "after": [
+        "TauCetiTools#455",
+        "TauCetiWorker#1187"
+      ],
+      "owner": "roed-math"
     }
   }
 }

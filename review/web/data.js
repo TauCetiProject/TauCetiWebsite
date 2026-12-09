@@ -113,7 +113,22 @@
       return null;
     }
     const hit = shard && shard.decls && Object.hasOwn(shard.decls, id) ? shard.decls[id] : null;
-    return hit && Array.isArray(hit.x) && hit.x.length ? {commit: shard.commit || m.library.commit, n: hit.n || hit.x.length, list: hit.x} : null;
+    return hit && Array.isArray(hit.x) && hit.x.length
+      ? {commit: shard.commit || m.library.commit, n: hit.n || hit.x.length, list: hit.x, targets: Array.isArray(hit.targets) ? hit.targets : []} : null;
+  }
+  /* The roadmaps' tagged Checks (data/checks.json: the build reads them from TauCetiProject/TauCetiRoadmap, its
+     scripts/roadmap_checks.py), by target: each Check's tag, where it is, whether an example of the library carries
+     its tag (`passes`) or none does (`missing`), and those examples. Null, with nothing asked for, when the data
+     names no roadmaps (a build from before, or one made without them), or when the file cannot be had. */
+  async function checks() {
+    const m = await meta();
+    if (!m.roadmaps) return null;
+    try {
+      const file = await json('checks.json');
+      return file && file.targets ? file : null;
+    } catch (e) {
+      return null;
+    }
   }
   async function moduleByName(name) {
     const rows = await json('modules.json');
@@ -121,7 +136,7 @@
     return n < 0 ? null : {index: n, row: rows[n], file: n < (await meta()).counts.modules ? await json(`m/${n}.json.gz`) : null};
   }
   window.TauData = Object.freeze({
-    json, meta, node, nodes, idOf, decl, standard, examples, moduleByName, fnv, KINDS, FLAG, STATES,
+    json, meta, node, nodes, idOf, decl, standard, examples, checks, moduleByName, fnv, KINDS, FLAG, STATES,
     modules: () => json('modules.json'), named: () => json('named.json'), search: () => json('search.json'),
     titles: () => json('titles.json'), activity: () => json('activity.json'), upstream: () => json('upstream.json'),
     reviewed: () => json('reviewed.json'),

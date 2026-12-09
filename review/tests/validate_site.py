@@ -1377,6 +1377,78 @@ def examples_in_the_library(browser, url, errors):
            and page.locator("h1").count() == 1, "a shard that is not there: no examples, and the page as it was")
 
 
+@check
+def roadmap_checks(browser, url, errors):
+    """The roadmap Check an example is, and its target's tagged Checks: the review data repository's build ties an
+    example to the Check whose tag heads its docstring (its scripts/roadmap_checks.py, from 2026-12-09) and publishes
+    data/checks.json, every tagged Check by target, "passes" or "missing". The fixture built here has neither, as the
+    data had none before: the data that has them is given to the page here as that build writes it."""
+    road = "https://github.com/TauCetiProject/TauCetiRoadmap/blob/c0ffee/TauCetiRoadmap/Doubling/README.md"
+    key = "TauCetiRoadmap/Doubling/README.md#L8"
+    view = lambda tag, line: {"tag": tag, "roadmap": "Doubling", "target": "1.1 The double of a number",
+                              "file": "TauCetiRoadmap/Doubling/README.md", "line": line, "url": f"{road}#L{line}"}
+    page = visit(browser, url, "#/d/Fixture.IsSmall", errors)
+    ident = page.evaluate("async () => await TauData.idOf('Fixture.IsSmall')")
+    shard = {"commit": "beef", "decls": {str(ident): {"n": 1, "targets": [key, "a target the file has not"], "x": [
+        {"file": "Fixture/Uses.lean", "line": 37, "end": 39, "statement": "example : IsSmall 3 ∧ ¬ IsSmall 12",
+         "doc": "*Double.test_small*, *Double.test_twelve*: three is small, twelve is not.",
+         "checks": [view("Double.test_small", 18), view("test_twelve", 18)]}]}}}
+    checks = {"repo": "TauCetiProject/TauCetiRoadmap", "commit": "c0ffee", "library": "beef", "targets": {key: {
+        "roadmap": "Doubling", "target": "1.1 The double of a number", "file": "TauCetiRoadmap/Doubling/README.md",
+        "line": 8, "url": road + "#L8", "checks": [
+            {"tag": "test_double_three", "line": 15, "url": road + "#L15", "state": "passes",
+             "examples": [{"file": "Fixture/Uses.lean", "line": 28, "end": 29}]},
+            {"tag": "<img src=x onerror=\"window.pwned=1\">", "line": 16, "url": road + "#L16", "state": "missing"},
+            {"tag": "Double.test_small", "line": 18, "url": road + "#L18", "state": "passes",
+             "examples": [{"file": "Fixture/Uses.lean", "line": 37, "end": 39}]}]}}}
+    asked = []
+
+    def given(with_checks=True, roadmaps=True):
+        def before(page):
+            def meta(m):
+                m["shards"]["examples"] = 2048
+                m["packed"] = [*m.get("packed", ["m/", "u/"]), "examples/"]
+                if roadmaps:
+                    m["roadmaps"] = {"repo": "TauCetiProject/TauCetiRoadmap", "commit": "c0ffee"}
+            edited(("**/data/meta.json", meta))(page)
+            page.route("**/data/examples/0.json.gz", lambda route: route.fulfill(
+                status=200, content_type="application/json", body=json.dumps(shard, ensure_ascii=False)))
+            page.route("**/data/checks.json", lambda route: route.fulfill(
+                status=200, content_type="application/json", body=json.dumps(checks, ensure_ascii=False))
+                if with_checks else route.fulfill(status=404, body="Not Found"))
+            page.on("request", lambda r: asked.append(r.url) if "checks.json" in r.url else None)
+        return before
+    page = visit(browser, url, "#/d/Fixture.IsSmall", errors, before=given())
+    ex = page.locator(".review details.examples-box .example")
+    expect(ex.locator(".line").inner_text().count("roadmap check:") == 1
+           and ex.locator("a").nth(1).inner_text() == "Doubling §1.1 The double of a number ↗"
+           and ex.locator("a").nth(1).get_attribute("href") == road + "#L18"
+           and ex.locator("a").nth(1).get_attribute("title") == "Check Double.test_small, test_twelve",
+           "an example that is a roadmap Check says of which roadmap and target, once, linked to the Check's line")
+    group = page.locator(".review details.checks-box")
+    expect(group.count() == 1 and not group.evaluate("d => d.open")
+           and "roadmap checks · 2 of 3 tagged checks have an example" in " ".join(group.locator("summary").inner_text().lower().split()),
+           "Roadmap Checks: a group after the examples, closed, saying how many have an example")
+    group.locator("summary").click()
+    expect(group.locator(".target > .line a").first.get_attribute("href") == road + "#L8", "the target, linked to its heading")
+    expect([" ".join(t.split()) for t in group.locator(".check-row").all_inner_texts()] ==
+           ["passes · test_double_three · Uses.lean, lines 28–29 ↗", 'missing · <img src=x onerror="window.pwned=1">',
+            "passes · Double.test_small · Uses.lean, lines 37–39 ↗"],
+           "each tagged Check of the target: passes, with its example, or missing; a tag is text")
+    expect(group.locator("img").count() == 0 and not page.evaluate("window.pwned"), "and never HTML")
+    expect(group.locator(".check-row a").nth(1).get_attribute("href") == "https://github.com/test/fixture/blob/beef/Fixture/Uses.lean#L28-L29",
+           "an example linked at the commit its shard names")
+    # checks.json not there, or data that names no roadmaps: the examples as they were, and no group.
+    quiet = []
+    page = visit(browser, url, "#/d/Fixture.IsSmall", quiet, before=given(with_checks=False))
+    expect(page.locator(".review details.checks-box").count() == 0 and page.locator(".review details.examples-box .example").count() == 1
+           and "roadmap check:" in page.locator(".review details.examples-box").inner_text(),
+           "checks.json not there: the example still says which Check it is, and no Checks are listed")
+    asked.clear()
+    page = visit(browser, url, "#/d/Fixture.IsSmall", errors, before=given(roadmaps=False))
+    expect(not asked and page.locator(".review details.checks-box").count() == 0, "data that names no roadmaps: checks.json not asked for")
+
+
 def outside_statements(browser, url, errors):
     """A declaration outside the library that someone reviewed shows its statement too (`zero_smul` showed
     none on 2026-10-26), as the site's data has it."""

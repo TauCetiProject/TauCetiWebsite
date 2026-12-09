@@ -634,6 +634,8 @@
       : {url: URLS.mathlib(name, modName), label: "Read it in Mathlib's docs ↗", from: home};
     // The library's examples whose statement names it: its tests too, though no record lists them.
     const examples = project ? await TauData.examples(n.id) : null;
+    // And the roadmap targets whose tagged Checks its examples carry, with every tagged Check of those targets.
+    if (examples && examples.targets.length) examples.checks = await TauData.checks();
     if (gen !== generation) return;
     parts.push(reviewCard(meta, name, read, records, e.tests || [], questionWord(n.kind, e.kw), std, examples));
     // The map; then, as lists, how it is proved and what rests on it beyond the map's first level.
@@ -1234,6 +1236,17 @@
       line.append(ext(URLS.source(at, x.file, [x.line, x.end]),
                       `${x.file.split('/').pop()}, ${x.line === x.end ? 'line ' + x.line : `lines ${x.line}–${x.end}`} ↗`));
       line.lastChild.title = x.file;
+      // The roadmap Check it is, when its docstring's tag is a Check's tag: the roadmap and the target, linked to
+      // the Check's line in the roadmap's README at the commit the build read.
+      const said = new Set();  // an example of two Checks of one target names the target once
+      (x.checks || []).forEach(c => {
+        const where = `${c.roadmap} §${c.target}`;
+        if (said.has(where)) return;
+        said.add(where);
+        const a = ext(c.url, where + ' ↗');
+        a.title = 'Check ' + x.checks.filter(k => `${k.roadmap} §${k.target}` === where).map(k => k.tag).join(', ');
+        line.append(' · ', el('span', 'check', 'roadmap check: '), a);
+      });
       row.append(lean, line);
       return row;
     });
@@ -1244,6 +1257,38 @@
                      hint(`Each example of ${meta.library.name} whose statement names this declaration, as it is written, read from the source. They are checked whenever the library builds; no record lists them.`),
                      ...rows, more > 0 ? el('p', 'faint small', `and ${plural(more, 'more example')}, not listed here`) : null);
     d.open = true;
+    const targets = examples.checks ? examples.targets.map(k => examples.checks.targets[k]).filter(Boolean) : [];
+    if (!targets.length) return d;
+    const frag = document.createDocumentFragment();
+    frag.append(d, checkList(targets, at));
+    return frag;
+  }
+  /* Roadmap Checks: for each roadmap target that an example of the declaration is a Check of (its docstring's tag is
+     the Check's, letter for letter), the target's tagged Checks, each with where it stands in AI-REVIEWS.md's words:
+     passes, an example of the library carries its tag (linked), or missing, none does. A target's Checks are about
+     all it states, so some are about other declarations; and a Check with no tag is not listed, as nothing ties an
+     example to it. */
+  function checkList(targets, at) {
+    const all = targets.flatMap(t => t.checks), passing = all.filter(c => c.state === 'passes').length;
+    const words = el('span', 'std-line');
+    words.append(el('span', 'group', 'Roadmap Checks'), el('span', 'sep', ' · '),
+                 el('span', 'std-state', `${passing} of ${plural(all.length, 'tagged Check')} ${passing === 1 ? 'has' : 'have'} an example`));
+    const body = targets.map(t => {
+      const box = el('div', 'target'), head = el('p', 'line');
+      head.append(ext(t.url, `${t.roadmap} §${t.target} ↗`));
+      box.append(head);
+      t.checks.forEach(c => {
+        const row = el('p', 'line check-row'), tag = ext(c.url, c.tag, 'mono');
+        row.append(el('span', c.state === 'passes' ? 'pass' : 'fail', c.state), ' · ', tag);
+        (c.examples || []).forEach(x => row.append(' · ', ext(URLS.source(at, x.file, [x.line, x.end]),
+          `${x.file.split('/').pop()}, ${x.line === x.end ? 'line ' + x.line : `lines ${x.line}–${x.end}`} ↗`)));
+        box.append(row);
+      });
+      return box;
+    });
+    const d = twisty('checks-box', [words],
+                     hint('The tagged Checks of the roadmap targets this declaration\'s examples are Checks of. Passes: an example of the library carries the Check\'s tag. Missing: none does. Some are about other declarations of the target; a Check with no tag is not listed.'),
+                     ...body);
     return d;
   }
   /* A no or a suggestion (a question record): where it stands, who said it and when, what they said, the

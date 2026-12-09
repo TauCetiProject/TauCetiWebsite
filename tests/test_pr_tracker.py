@@ -704,9 +704,14 @@ class Queues(unittest.TestCase):
 class GitHubStandIn:
     """build() against a stand-in for GitHub: `repos` maps a repository to its pull-request nodes."""
 
-    def run_build(self, repos, cache, cfg, fail=(), asked=None, **how):
+    def run_build(self, repos, cache, cfg, fail=(), asked=None, fail_call=None, **how):
+        """`fail`: repositories whose every request fails; `fail_call`: the number of the one request
+        of the run (counting from 1) that fails."""
+        calls = [0]
+
         def graphql(query, owner=None, name=None, after=None):
-            if name in fail:
+            calls[0] += 1
+            if name in fail or calls[0] == fail_call:
                 raise RuntimeError("no answer")
             nodes = repos[name]
             if asked is not None and "reviewThreads" in query:
@@ -821,7 +826,7 @@ class Build(GitHubStandIn, unittest.TestCase):
 
 
 def commit(oid, at, *parents):
-    return {"commit": {"oid": oid, "committedDate": at, "parents": {"nodes": [{"oid": p} for p in parents]}}}
+    return {"commit": {"oid": oid, "committedDate": at, "parents": {"totalCount": len(parents), "nodes": [{"oid": p} for p in parents][:2]}}}
 
 
 def run(name, conclusion, status="COMPLETED", required=False):
@@ -934,6 +939,116 @@ class MergesOfTheTarget(unittest.TestCase):
         self.assertEqual(tracker.whose_turn(self.merged_in(reviews={"nodes": [approved]}), CFG)["stale_approval"], [])
         earlier = review("carol", "2026-12-07T19:00:00Z", "APPROVED", "9" * 40)
         self.assertEqual(tracker.whose_turn(self.merged_in(reviews={"nodes": [earlier]}), CFG)["stale_approval"], ["carol"])
+
+    def test_a_merge_of_an_old_side_branch_past_the_hundred_read_is_work(self):
+        # The review's case: a side-branch commit, 101 newer commits, bob approves their tip, then the
+        # side branch is merged in. GitHub sends the last hundred commits: the side commit is not among them.
+        def at(i):
+            return f"2026-12-0{1 + i // 1440}T{i // 60 % 24:02d}:{i % 60:02d}:00Z"
+        side, line = "5" * 40, [f"{i:040x}" for i in range(1, 103)]
+        nodes = [commit(side, at(0), "0" * 40)] + [commit(c, at(i + 1), line[i - 1] if i else "0" * 40) for i, c in enumerate(line)]
+        nodes.append(commit(HEAD, at(200), line[-1], side))
+        approval = review("bob", at(150), "APPROVED", line[-1])
+        commits = {"nodes": [{"commit": {"committedDate": at(200), "statusCheckRollup": {"contexts": {"nodes": [run("check", "SUCCESS")]}}}}]}
+        for history in ({"totalCount": len(nodes), "nodes": nodes[-100:]}, {"totalCount": len(nodes), "nodes": nodes}):
+            p = pr(history=history, tail={"nodes": nodes[-12:]}, commits=commits, reviews={"nodes": [approval]}, reviewDecision="APPROVED")
+            s = tracker.summarize("TauCetiWorker", p, CFG)
+            self.assertEqual((s["turn"]["stale_approval"], tracker.action(s)["do"]), (["bob"], "re_approve"), len(history["nodes"]))
+        # The same history with a merge of the target in place of the side branch: shown only when all of it was read.
+        nodes[-1] = commit(HEAD, at(200), line[-1], "f" * 40)
+        for history, stale in (({"totalCount": len(nodes), "nodes": nodes[-100:]}, ["bob"]), ({"totalCount": len(nodes), "nodes": nodes}, []),
+                               ({"nodes": nodes[-100:]}, ["bob"]), ({"nodes": nodes[-99:]}, [])):
+            p = pr(history=history, tail={"nodes": nodes[-12:]}, commits=commits, reviews={"nodes": [approval]}, reviewDecision="APPROVED")
+            self.assertEqual(tracker.whose_turn(p, CFG)["stale_approval"], stale, history.get("totalCount"))
+
+    def test_a_commit_after_the_work_is_only_ever_a_merge_of_the_target(self):
+        """Random histories: the pull request's own line, side branches of its own started anywhere
+        on it and merged back, merges of the target (two parents, or three with a side branch too),
+        commits dated out of order, and the commits read cut to the last few. Whatever `worked` says,
+        no commit it puts at or after the work has the author's work after it: everything the head
+        holds and it does not is a merge of the target, or the target's. When all the commits were
+        read and the line down from the head is in the last twelve, it finds all of that line; when
+        they were not all read, the head is the work."""
+        import random
+        rng, checked, found = random.Random(5), 0, 0
+        for case in range(3000):
+            parents, kind, own, n = {}, {}, [], [0]
+            tip, target, sides = None, "t" + "0" * 39, []
+
+            def new(k, *ps):
+                n[0] += 1
+                oid = f"{n[0]:040x}"
+                parents[oid], kind[oid] = list(ps), k
+                own.append(oid)
+                return oid
+
+            def new_target():
+                nonlocal target
+                n[0] += 1
+                target = "f" + f"{n[0]:039x}"
+                return target
+            tip = new("work", target)
+            for _ in range(rng.randint(0, 20)):
+                op = rng.choice(["work", "work", "target", "target", "target", "side", "side work", "side merge", "octopus"])
+                if op == "work":
+                    tip = new("work", tip)
+                elif op == "target":
+                    tip = new("target", tip, new_target())
+                elif op == "side":
+                    sides.append(new("work", rng.choice(own)))
+                elif op == "side work" and sides:
+                    i = rng.randrange(len(sides))
+                    sides[i] = new("work", sides[i])
+                elif op == "side merge" and sides:
+                    tip = new("merge", tip, sides.pop(rng.randrange(len(sides))))
+                elif op == "octopus" and sides:
+                    tip = new("merge", tip, new_target(), sides.pop(rng.randrange(len(sides))))
+
+            def reach(c):
+                out, todo = set(), [c]
+                while todo:
+                    x = todo.pop()
+                    if x in parents and x not in out:
+                        out.add(x)
+                        todo += parents[x]
+                return out
+            mine = reach(tip)   # the pull request's commits: its own, reachable from the head
+            # GitHub lists them by date; dates are mostly in the order made, some are not
+            dated = {c: i * 60 + (rng.choice([0, 0, 0, -1, 1]) * rng.randint(0, 300)) for i, c in enumerate(own)}
+            listed = sorted((c for c in own if c in mine), key=lambda c: (dated[c], c))
+            at = {c: f"2026-12-01T{dated[c] // 3600 % 24:02d}:{dated[c] // 60 % 60:02d}:{dated[c] % 60:02d}Z" if dated[c] >= 0 else "2026-11-30T23:59:00Z" for c in listed}
+            nodes = [commit(c, at[c], *parents[c]) for c in listed]
+            read = rng.choice([len(nodes)] * 3 + [rng.randint(1, len(nodes))])
+            history = {"totalCount": len(nodes), "nodes": nodes[-read:]}
+            p = pr(headRefOid=tip, history=history, tail={"nodes": nodes[-12:]})
+            when, after = tracker.worked(p)
+            for c in after:
+                extra = [x for x in reach(tip) - reach(c) if kind[x] != "target"]
+                self.assertEqual(extra, [], (case, c, after))
+            if read < len(nodes):
+                self.assertEqual(after, {tip}, case)
+            else:
+                line, c, last12 = [], tip, {x["commit"]["oid"] for x in nodes[-12:]}
+                while kind[c] == "target" and c in last12:
+                    line.append(c)
+                    c = parents[c][0]
+                want = set(line) | {c} if line and c in last12 else {tip}
+                self.assertEqual(after, want, case)
+                found += len(after) > 1
+            checked += 1
+        self.assertGreater(found, 300, "histories where the head is a merge of the target were tried")
+
+    def test_a_clean_review_of_a_commit_not_among_those_read_settles_nothing_said_since(self):
+        # bob asks about commit X (among the last hundred), then reports no findings in a review of
+        # commit Y that is not among them: Y may be older than X (more than a hundred commits), or
+        # rewritten. Only when every commit was read is Y known to be rewritten, and time decides.
+        x, y = "4" * 40, "6" * 40
+        window = [commit(f"{i:040x}", "2026-12-01T00:00:00Z") for i in range(1, 100)] + [commit(x, "2026-12-02T00:00:00Z")]
+        finding = review("bob", "2026-12-03T00:00:00Z", "COMMENTED", x, "Please fix the lock order.")
+        clean = review("bob", "2026-12-04T00:00:00Z", "COMMENTED", y, "No actionable issues.")
+        for total, settled in ((150, False), (100, True)):
+            t = tracker.whose_turn(pr(history={"totalCount": total, "nodes": window}, reviews={"nodes": [finding, clean]}), CFG)
+            self.assertEqual(t["who"] != "author" or t["reason"] != "review by bob", settled, total)
 
 
 class RelayedReviews(unittest.TestCase):
@@ -1242,6 +1357,92 @@ class Incremental(GitHubStandIn, unittest.TestCase):
         self.assertEqual((out["failed"], [p["number"] for p in out["prs"]]), (["Other"], [3]))
         out = self.run_build(repos, cache, cfg, asked=asked, incremental=True)
         self.assertEqual((sorted(asked), out["failed"], len(out["prs"])), ([8, 9], [], 3))
+
+    def test_a_rule_whose_first_read_failed_is_read_whole_when_it_succeeds(self):
+        # The review's case: a cache warmed under one rule, the rule changed, the mixed repository's
+        # first read under it fails while another succeeds, and the next run succeeds.
+        under = lambda outside: dict(CFG, owner="o", repos=[{"name": "Mixed", "outside": outside}, {"name": "Plain"}])
+        repos, cache = {"Mixed": [self.listed(3, ["Lib/A.lean"])], "Plain": [self.listed(8)]}, {}
+        self.assertEqual([p["id"] for p in self.run_build(repos, cache, under(["Lib/"]), incremental=True)["prs"]], ["Plain#8"])
+        out = self.run_build(repos, cache, under(["Other/"]), fail=["Mixed"], incremental=True)
+        self.assertEqual((out["failed"], out["full_at"]), (["Mixed"], cache["full_reads"]["Mixed"]["at"]), "every row is as old as Mixed's")
+        out = self.run_build(repos, cache, under(["Other/"]), incremental=True)
+        cold = self.run_build(repos, {}, under(["Other/"]))
+        self.assertEqual(([p["id"] for p in out["prs"]], out["failed"]), ([p["id"] for p in cold["prs"]], []))
+        self.assertEqual([p["id"] for p in out["prs"]], ["Mixed#3", "Plain#8"])
+
+    def test_a_failed_read_changes_nothing_the_next_run_depends_on(self):
+        """Random runs over a GitHub that changes between them (comments, pushes that change what a
+        pull request touches, merges, closes, reopens, new pull requests), with the rule for what is
+        infrastructure in the mixed repository changed now and then, and one request of the run, or
+        the summary of one pull request, failing. A repository whose read fails keeps its rows and
+        its closed ones as they were; and every run in which nothing failed publishes what a run with
+        no cache makes of GitHub as it is then."""
+        import random
+        rng = random.Random(7)
+        T = lambda m: f"2999-01-01T00:{m:02d}:00Z"
+        rules = {"Lib": dict(CFG, owner="o", repos=[{"name": "Mixed", "outside": ["Lib/"]}, {"name": "Plain"}]),
+                 "Other": dict(CFG, owner="o", repos=[{"name": "Mixed", "outside": ["Other/"]}, {"name": "Plain"}])}
+
+        def github(step):
+            """Both repositories after `step` minutes of changes."""
+            nodes = {"Mixed": {3: self.listed(3, ["Lib/A.lean"]), 4: self.listed(4, ["scripts/x.py"])},
+                     "Plain": {8: self.listed(8), 9: self.listed(9)}}
+            done = lambda n, m, state: dict(n, state=state, closedAt=T(m), updatedAt=T(m), **({"mergedAt": T(m)} if state == "MERGED" else {}))
+            for m in range(1, step + 1):
+                k = (m * 7) % 6
+                if k == 0:
+                    nodes["Plain"][8] = self.listed(8, updatedAt=T(m), comments={"nodes": [comment("bob", T(m))]})
+                elif k == 1:
+                    nodes["Mixed"][4] = self.listed(4, ["Lib/B.lean"] if m % 2 else ["scripts/y.py"], headRefOid=f"{m:040x}", updatedAt=T(m))
+                elif k == 2:
+                    n = nodes["Plain"][9]
+                    nodes["Plain"][9] = done(n, m, "MERGED") if n["state"] == "OPEN" else n
+                elif k == 3:
+                    nodes["Mixed"][6] = self.listed(6, [".github/ci.yml"], updatedAt=T(m), createdAt=T(m)) if 6 not in nodes["Mixed"] or nodes["Mixed"][6]["state"] != "OPEN" \
+                        else done(nodes["Mixed"][6], m, "CLOSED")
+                elif k == 4:
+                    nodes["Mixed"][3] = self.listed(3, ["Lib/A.lean"], updatedAt=T(m), comments={"nodes": [comment("carol", T(m))]})
+                else:
+                    nodes["Plain"][10 + m] = self.listed(10 + m, updatedAt=T(m), createdAt=T(m))
+            return {r: list(ns.values()) for r, ns in nodes.items()}
+
+        def seen(out, repo=None):
+            return (sorted((p["id"], p["updated"], p["head"], p["turn"]["reason"]) for p in out["prs"] if repo in (None, p["repo"])),
+                    sorted((r["id"], r["outcome"]) for r in out["resolved"] if repo in (None, r["repo"])))
+        real, broken = tracker.summarize, [0]
+        compared = failed = 0
+        try:
+            for case in range(150):
+                cache, step, rule, last = {}, 0, "Lib", {}
+                for run in range(6):
+                    step = min(step + rng.choice([0, 1, 1, 2]), 12)
+                    if rng.random() < 0.3:
+                        rule = "Other" if rule == "Lib" else "Lib"
+                    repos, how = github(step), rng.choice(["none", "none", "call", "call", "summary"])
+                    victim = rng.choice([n["number"] for ns in repos.values() for n in ns])
+
+                    def summarize(repo, pr, cfg):
+                        if how == "summary" and pr["number"] == victim:
+                            raise RuntimeError("could not summarize")
+                        return real(repo, pr, cfg)
+                    tracker.summarize = summarize
+                    out = self.run_build(repos, cache, rules[rule], fail_call=rng.randint(1, 14) if how == "call" else None, incremental=rng.random() < 0.8)
+                    tracker.summarize = real
+                    where = (case, run, step, rule, how)
+                    for repo in ("Mixed", "Plain"):
+                        if repo in out["failed"]:
+                            failed += 1
+                            self.assertEqual(seen(out, repo), last.get(repo, ([], [])), where)
+                        else:
+                            last[repo] = seen(out, repo)
+                    if not out["failed"]:
+                        compared += 1
+                        self.assertEqual(seen(out), seen(self.run_build(repos, {}, rules[rule])), where)
+        finally:
+            tracker.summarize = real
+        self.assertGreater(failed, 100)
+        self.assertGreater(compared, 300)
 
     def test_the_snapshot_says_where_it_is_published_and_how_often(self):
         out = self.run_build({"Plain": []}, {}, self.CFG_ONE, incremental=True, live=True)

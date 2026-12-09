@@ -44,8 +44,8 @@ FIELDS = """
     statusCheckRollup { state contexts(first: 100) { totalCount nodes {
     __typename ... on CheckRun { name conclusion status startedAt isRequired(pullRequestNumber: $NUMBER) }
     ... on StatusContext { context state createdAt description isRequired(pullRequestNumber: $NUMBER) } } } } } } }
-  history: commits(last: 100) { nodes { commit { oid } } }
-  tail: commits(last: 12) { nodes { commit { oid committedDate parents(first: 2) { nodes { oid } } } } }
+  history: commits(last: 100) { totalCount nodes { commit { oid } } }
+  tail: commits(last: 12) { nodes { commit { oid committedDate parents(first: 2) { totalCount nodes { oid } } } } }
   forced: timelineItems(last: 1, itemTypes: [HEAD_REF_FORCE_PUSHED_EVENT]) { nodes {
     ... on HeadRefForcePushedEvent { createdAt actor { login } } } }
   comments(last: 25) { nodes { author { login } createdAt body url } }
@@ -316,26 +316,54 @@ def pushed_at(pr: dict) -> str:
     return min([pushed] + seen)
 
 
+HISTORY = 100   # how many of the pull request's own commits are read: `history` in FIELDS
+
+
+def complete_history(pr: dict) -> bool:
+    """Were all of the pull request's commits read? GitHub says how many there are; fewer sent than
+    were asked for are all of them too."""
+    h = pr.get("history") or {}
+    n = len(h.get("nodes") or [])
+    return h["totalCount"] <= n if h.get("totalCount") is not None else n < HISTORY
+
+
 def worked(pr: dict) -> tuple[str, set[str]]:
     """(when the author's last work arrived, the commits at or after it). A merge of the target
     branch into the pull request brings in other people's commits and answers nobody: when the head
-    is such a merge, and the commits before it too, the work is the last commit that is not one. A
-    merge of the target has two parents, and one of them is not among the pull request's own commits
-    (those of a merged-in stacked parent are). That commit's push is not recorded, so its own date
-    stands for it, which is never later. With no such merge at the head this is `pushed_at`."""
-    own = {n["commit"]["oid"] for n in ((pr.get("history") or {}).get("nodes") or [])}
-    tail = [n["commit"] for n in ((pr.get("tail") or {}).get("nodes") or [])]
+    is such a merge, and its own parent too, and so on, the work is the first commit down that line
+    that is not one. That commit's push is not recorded, so its own date stands for it, which is
+    never later. With no such merge at the head this is `pushed_at`.
 
-    def merges_target(c):
-        parents = [p["oid"] for p in ((c.get("parents") or {}).get("nodes") or [])]
-        return len(parents) == 2 and any(p not in own for p in parents)
-    after = {pr["headRefOid"]}
-    if not tail or tail[-1]["oid"] != pr["headRefOid"] or not merges_target(tail[-1]):
-        return pushed_at(pr), after
-    for c in reversed(tail):
+    A commit counts as a merge of the target only when that is shown: it has exactly two parents,
+    one of them among the pull request's commits (the line goes on through it) and the other not:
+    a commit the head contains that is not the pull request's is the target's. Absence says that
+    only when every commit of the pull request was read (`complete_history`): of a longer one only
+    the last hundred are, and an older commit of its own, merged in from a side branch, would look
+    like the target's. A merge of a stacked parent brings in commits of the pull request's own.
+    Whatever is not shown (a longer history, three parents, a parent not read) is taken for work: an
+    approval given before it does not stand, and it answers what was said before it, as any push does."""
+    own = {n["commit"]["oid"] for n in ((pr.get("history") or {}).get("nodes") or [])}
+    tail = {n["commit"]["oid"]: n["commit"] for n in ((pr.get("tail") or {}).get("nodes") or [])}
+    whole = complete_history(pr)
+
+    def through(c):
+        """The pull request's own parent of `c`, when `c` is shown to merge the target into it."""
+        parents = c.get("parents") or {}
+        oids = [p["oid"] for p in parents.get("nodes") or []]
+        mine = [p for p in oids if p in own]
+        if not whole or len(oids) != 2 or parents.get("totalCount") != 2 or len(mine) != 1:
+            return None
+        return mine[0]
+    head = tail.get(pr["headRefOid"])
+    if not head or not through(head):
+        return pushed_at(pr), {pr["headRefOid"]}
+    after, c = set(), head
+    while c is not None and c["oid"] not in after:
         after.add(c["oid"])
-        if not merges_target(c):
+        parent = through(c)
+        if parent is None:
             return min(c["committedDate"], pushed_at(pr)), after
+        c = tail.get(parent)
     return pushed_at(pr), {pr["headRefOid"]}  # merges as far back as was read: nothing says where the work is
 
 
@@ -488,19 +516,24 @@ def whose_turn(pr: dict, cfg: dict, repo: str | None = None) -> dict:
         the author's last work arrived (`worked`) is about the head; of an earlier comment it is not known."""
         return x.get("commit") or (head if x["at"] >= work else None)
 
+    whole = complete_history(pr)
+
     def not_older(c, e):
         """Is clean review `c` about the commit `e` was about, or a later one? A clean result for an
         earlier commit, however late it arrives, says nothing about a later one. The head is the
         latest; otherwise their places in the history decide. A commit no longer in the history was
         rewritten (amended, rebased): nothing says where it stood, so it is not taken to be the
-        older, and time decides, as it does when either commit is not known."""
+        older, and time decides, as it does when either commit is not known. That a commit is not in
+        the history is known only when all of it was read (`complete_history`): otherwise one that
+        is not among the last hundred may be older, and a clean review of it settles nothing that
+        was said about one that is."""
         ce, ee = about(c), about(e)
         if ce is None or ee is None or ce in (ee, head):
             return True
         if ee == head:
             return False
         a, b = position.get(ce), position.get(ee)
-        return a > b if a is not None and b is not None else True
+        return a > b if a is not None and b is not None else whole or a is not None
     current = [c for c in pr.get("_clean", []) if about(c) in since_work]
     # An AI review run from the author's own account is the author's tool: someone else's approval of
     # the head, given after it, has looked at what it raised.
@@ -881,9 +914,10 @@ def resolution(repo: str, pr: dict, cfg: dict) -> dict:
     said = [c for c in pr["comments"]["nodes"] if login(c) not in bots and "<!--tauceti-scoreboard" not in (c["body"] or "")]
     last = said[-1] if said else None
     merged = bool(pr["mergedAt"]) or queued
+    # `updated`: GitHub's update time when it was read, which the page weighs against what it is told later.
     out = {"id": f"{repo}#{pr['number']}", "repo": repo, "number": pr["number"], "url": pr["url"], "author": login(pr),
            "title": title[len(BORS_PREFIX):] if queued else title, "outcome": "merged" if merged else "closed",
-           "at": pr["mergedAt"] or pr["closedAt"]}
+           "at": pr["mergedAt"] or pr["closedAt"], "updated": pr.get("updatedAt")}
     if last and not merged:
         out["last_comment"] = {"by": login(last), "at": last["createdAt"], "url": last["url"],
                                "excerpt": re.sub(r"\s+", " ", last["body"] or "").strip()[:400]}
@@ -959,11 +993,20 @@ def build(cfg: dict, notes: dict, cache: dict, incremental: bool = False, live: 
     takes five. The rows it keeps are as good as read at `generated_at`, as far as the listing can
     tell; what it cannot tell (a review thread resolved, a second check failing after the first) is
     caught by the full run that replaces the incremental one every `live.full_hours`, when the cache
-    is another version's, and for a repository the cache has no rows of."""
+    is another version's, and for a repository the cache has no rows of.
+
+    A repository's read counts only once all of it has succeeded. One that fails changes nothing
+    that decides what the next run reads of it: when it was last read (`collected`), its listing's
+    signatures, its closed ones, and its last whole read (`full_reads`: when, and under which rule
+    for what is infrastructure). A repository is read whole, every row read again and a mixed one's
+    pull requests all listed and classified, on a full run; on any run after a full run in which
+    its read failed; and when its rule is not the one its last whole read was made under. The
+    snapshot's `full_at` is the oldest of the repositories' whole reads."""
     now = now_iso()
     cutoff = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=cfg.get("resolved_days", 3))).isoformat().replace("+00:00", "Z")
     heads = cache.setdefault("heads", {})
     collected = cache.setdefault("collected", {})  # when each repository's rows were last read
+    fulls = cache.setdefault("full_reads", {})  # name -> {"at", "rule"}: its last whole read that succeeded
     full_every = (cfg.get("live") or {}).get("full_hours", 3) * 3600
     full = not incremental or cache.get("version") != version(cfg) or not cache.get("full_at") or _later(cache["full_at"], full_every) <= now
     if full:
@@ -974,19 +1017,21 @@ def build(cfg: dict, notes: dict, cache: dict, incremental: bool = False, live: 
     for repo in cfg["repos"]:
         name, owner = repo_key(repo, cfg), repo.get("owner", cfg["owner"])
         old = {p["number"]: p for p in cache.get("prs", []) if p["repo"] == name}
+        # The answers are kept per comparison and per rule: a changed rule asks again.
+        rule = name + ":" + hashlib.sha256(json.dumps(repo, sort_keys=True).encode()).hexdigest()[:12] if "outside" in repo else None
+        done = fulls.get(name) or {}
+        whole = full or not done or done.get("rule") != rule or done["at"] < (cache.get("full_at") or "")
         try:
             # An overlap with the last read, for clocks and for updates made while it ran: an hour for
             # a full run, which takes minutes, and a quarter of one between incremental runs.
-            partial = not full and bool(collected.get(name))
+            partial = not whole and bool(collected.get(name))
             since = _later(collected[name], -900 if partial else -3600) if collected.get(name) else ""
             if "outside" in repo:
-                # The answers are kept per comparison and per rule: a changed rule asks again.
-                rule = name + ":" + hashlib.sha256(json.dumps(repo, sort_keys=True).encode()).hexdigest()[:12]
                 for stale in [k for k in heads if k.split(":")[0] == name and k != rule]:
                     del heads[stale]
-                partial = partial and rule in heads
                 keep = {r["number"] for r in resolved.values() if r["repo"] == name}
-                listed_since = since if rule in heads else ""   # a new rule asks about everything again
+                # A rule no whole read has been made under asks about everything again.
+                listed_since = since if done.get("rule") == rule else ""
                 infra, closed, other = classify(owner, repo, heads.setdefault(rule, {}), cutoff, listed_since, keep, updated_only=partial)
                 if partial:
                     # The rows of last time, less what is no longer infrastructure, and what is newly so.
@@ -1005,33 +1050,39 @@ def build(cfg: dict, notes: dict, cache: dict, incremental: bool = False, live: 
             kept = [n for n in still_open if partial and n in old and same(signature(listed[n]), sigs.get(f"{name}#{n}"))
                     and not old[n]["ci"].get("pending")]
             wanted = [n for n in still_open if n not in kept] + closed
-            fresh = [old[n] for n in kept]
+            fresh, signed, ended = [old[n] for n in kept], {}, {}
             for pr in read(owner, repo["name"], wanted):
                 ident = f"{name}#{pr['number']}"
                 if pr["state"] == "OPEN":
                     fresh.append(summarize(name, pr, cfg))
-                    resolved.pop(ident, None)  # reopened: it is no longer a closed one
                     # The listing's word where there is one, so the next run compares like with like.
-                    sigs[ident] = signature(listed[pr["number"]]) if pr["number"] in listed else signature(dict(pr, tip=pr["commits"]))
-                    if sigs[ident][3] == "UNKNOWN":
-                        sigs[ident][3] = pr["mergeable"]
+                    sig = signed[ident] = signature(listed[pr["number"]]) if pr["number"] in listed else signature(dict(pr, tip=pr["commits"]))
+                    if sig[3] == "UNKNOWN":
+                        sig[3] = pr["mergeable"]
                     elif pr["mergeable"] == "UNKNOWN":
-                        sigs[ident][3] = "UNKNOWN"  # the row does not know yet: read it again when the listing does
+                        sig[3] = "UNKNOWN"  # the row does not know yet: read it again when the listing does
                 elif (pr["mergedAt"] or pr["closedAt"] or "") >= cutoff:
-                    resolved[ident] = resolution(name, pr, cfg)
+                    ended[ident] = resolution(name, pr, cfg)
+            # All of it read: only now does any of it count.
+            for ident in signed:
+                resolved.pop(ident, None)  # reopened: it is no longer a closed one
+            resolved.update(ended)
+            sigs.update(signed)
+            for gone in [k for k in sigs if k.rsplit("#", 1)[0] == name and int(k.rsplit("#", 1)[1]) not in still_open]:
+                del sigs[gone]
             prs += fresh
             reread += len(wanted)
             collected[name] = now
-            for gone in [k for k in sigs if k.rsplit("#", 1)[0] == name and int(k.rsplit("#", 1)[1]) not in still_open]:
-                del sigs[gone]
+            if whole:
+                fulls[name] = {"at": now, "rule": rule}
             log(f"{name}: {len(fresh)} open infrastructure pull requests, {len(wanted)} read" + (" (incremental)" if partial else ""))
         except Exception as e:  # one repository's failure keeps the others, and its own earlier rows
             log(f"::warning::{name} failed: {e}")
             failures.append(name)
             prs += list(old.values())
     if full:
-        # Also when a repository failed: its rows are kept with no listing to compare them with, so
-        # the next run reads all of them again, and only them.
+        # Also when a repository failed: its last whole read is then older than this, so the next run
+        # reads it whole again, and only it.
         cache["full_at"] = now
     stacks(prs, cache.setdefault("stacks", {}))
     shared_failures(prs)
@@ -1052,9 +1103,9 @@ def build(cfg: dict, notes: dict, cache: dict, incremental: bool = False, live: 
             "mixed": [repo_key(r, cfg) for r in cfg["repos"] if "outside" in r], "refresh_hours": cfg.get("refresh_hours", 3),
             # Where this copy is published (the site's build, or the data branch a frequent run writes),
             # how often that is meant to happen, where the other copy is, and how much of this one was
-            # read afresh: `full_at` is when every row last was.
+            # read afresh: `full_at` is when every row last was (null: some repository never was whole).
             "source": "live" if live else "site", "refresh_minutes": minutes, "live": (cfg.get("live") or {}).get("url"),
-            "full_at": cache.get("full_at"), "read": reread,
+            "full_at": min(((fulls.get(n) or {}).get("at") or "" for n in names), default="") or None, "read": reread,
             "failed": failures, "collected": {k: v for k, v in collected.items() if k in names},
             "groups": notes.get("groups", []), "prs": sorted(prs, key=lambda p: (p["repo"], -p["number"])),
             "hidden": sorted(hidden, key=lambda p: p["id"]),

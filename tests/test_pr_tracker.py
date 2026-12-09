@@ -803,6 +803,20 @@ class Build(GitHubStandIn, unittest.TestCase):
         self.assertEqual(sorted(p["id"] for p in cache["prs"]), ["Plain#3", "Plain#4"], "a failed read next time still knows it is open")
         json.dumps(out, allow_nan=False)
 
+    def test_a_repository_the_configuration_drops_is_forgotten(self):
+        # Its closed ones are not published under a list of repositories without it, and when it is
+        # listed again and cannot be read it has no last read: that read's rows left the cache with it.
+        both = dict(CFG, owner="o", repos=[{"name": "Plain"}, {"name": "Other"}])
+        merged = self.node(9, state="MERGED", mergedAt=self.SOON, closedAt=self.SOON, updatedAt=self.SOON)
+        repos, cache = {"Plain": [self.node(3), merged], "Other": [self.node(4)]}, {}
+        first = self.run_build(repos, cache, both)
+        self.assertEqual(([p["id"] for p in first["prs"]], [r["id"] for r in first["resolved"]]), (["Other#4", "Plain#3"], ["Plain#9"]))
+        without = self.run_build(repos, cache, dict(both, repos=[{"name": "Other"}]))
+        self.assertEqual((without["repos"], [p["id"] for p in without["prs"]], without["resolved"], sorted(without["collected"])), (["Other"], ["Other#4"], [], ["Other"]))
+        again = self.run_build(repos, cache, both, fail=["Plain"])
+        self.assertEqual((again["failed"], again["collected"].get("Plain"), [p["id"] for p in again["prs"]], again["resolved"]), (["Plain"], None, ["Other#4"], []))
+        self.assertEqual(tracker.completeness(again)["failed"], [{"repo": "Plain", "last_read": None}])
+
     def test_a_reopened_pull_request_leaves_the_closed_list(self):
         cache = {"resolved": [{"id": "Plain#3", "repo": "Plain", "number": 3, "at": self.SOON, "outcome": "closed", "title": "t", "url": "u", "author": "alice"}]}
         out = self.run_build({"Plain": [self.node(3)]}, cache, self.CFG_ONE)

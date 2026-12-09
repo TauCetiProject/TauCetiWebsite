@@ -6,22 +6,28 @@
    snapshot's `live`) is rewritten every few minutes without a build, and the page looks for it
    again every five minutes. The two are made by separate runs from separate caches, and a run that
    cannot read a repository carries that repository's rows from its own last read, so a copy is not
-   one reading of GitHub but one per repository, each with its own time (`collected`). The page
-   holds, for each repository, the rows and closed entries of the copy that read it last, whichever
-   copy that is and in whatever order the copies come; the settings and the chores are the newest
-   copy's. On top of that, the page asks GitHub directly what has changed since, within what GitHub
-   allows a browser that is not signed in: one search each time (its own allowance), and a few
-   questions about single pull requests out of sixty an hour for the reader's address. When that is
-   used up the page says so and shows the snapshot as it is. */
+   one reading of GitHub but one per repository, each with its own time (`collected`). What a copy
+   says has three clocks, and the page takes each part by its own: what GitHub said of a
+   repository's pull requests (rows, closed entries, which ones are open), from the copy that read
+   that repository last, whichever copy that is and in whatever order the copies come; the
+   annotations (hidden, topic group, note, rank), which a run applies whether or not it could read
+   the repository, from the newest copy (`generated_at`) that lists the pull request, applied to
+   those rows; and the settings (the repositories, which are mixed, how often it is remade, how many
+   days of closed ones) and the chores from the newest copy, with nothing shown of a repository it
+   no longer lists. On top of that, the page asks GitHub directly what has changed since, within
+   what GitHub allows a browser that is not signed in: one search each time (its own allowance), and
+   a few questions about single pull requests out of sixty an hour for the reader's address. When
+   that is used up the page says so and shows the snapshot as it is. */
 document.addEventListener("DOMContentLoaded", function () {
   "use strict";
   var TC = window.TC;
   var FILTERS = ["person", "role", "repo", "show", "group"];
-  // What is shown (`data`): the newest copy's settings (`frame`: repositories, groups, how often it is
-  // remade, which copy it is, and its chores), with each repository's rows, closed entries and hidden
-  // pull requests from `held`.
+  // What is shown (`data`, made by `compose`): the newest copy's settings (`frame`: repositories,
+  // groups, how often it is remade, which copy it is, and its chores), with each repository's rows,
+  // closed entries and hidden pull requests from `held`, placed as `placed` says.
   var data = null, frame = null;
   var held = {};   // repository -> {at, received, source, rows: {id: row}, closures: {id: entry}, hidden: {id: entry}}: its latest read (by `at`, when the run began) among the copies received
+  var placed = {}; // id -> {made, hidden, why, group, note, rank, row}: the annotations of the newest copy received (by `made`, its generated_at) that lists the pull request, as a row or hidden
 
   function state() {
     var s = {};
@@ -221,7 +227,7 @@ document.addEventListener("DOMContentLoaded", function () {
   }
   // What a row shows besides itself: the newest word, when that is not the row; and whether it says
   // the pull request changed (closed, new commits, or updated after the row was read).
-  function newer(pr) { var v = view(pr.id); return v && v.row !== pr ? v : null; }
+  function newer(pr) { var v = view(pr.id); return v && v.row !== (pr.asRead || pr) ? v : null; }
   function moved(pr, v) { return !!v && (v.state !== "open" || !!(v.head && pr.head && v.head !== pr.head) || v.updated > (pr.updated || "")); }
   function repoOf(id) { return id.slice(0, id.lastIndexOf("#")); }
   // The read of a repository the page holds, if the repository is shown; and when that read began
@@ -237,11 +243,12 @@ document.addEventListener("DOMContentLoaded", function () {
   // What changed since the snapshot, in the repositories the search covers: {changed: {id: "merged" |
   // "closed" | "updated"}, at: {id: its updated_at}, opened: [...]}. Each from the newest word.
   function changes() {
-    var hidden = {}, out = { changed: {}, at: {}, opened: [] }, seen = {};
-    // A hidden pull request is open and deliberately not shown: an update to it is not news.
-    (data.hidden || []).forEach(function (h) { hidden[h.id] = true; });
+    var out = { changed: {}, at: {}, opened: [] }, seen = {};
     Object.keys(found).concat(Object.keys(details), Object.keys(said)).forEach(function (id) {
-      if (seen[id] || hidden[id] || data.mixed.indexOf(repoOf(id)) >= 0) return;
+      var repo = repoOf(id);
+      // Only the repositories the newest copy lists. A hidden pull request (as the newest annotations
+      // of it say, open or not) is deliberately not shown: an update to it is not news.
+      if (seen[id] || data.repos.indexOf(repo) < 0 || data.mixed.indexOf(repo) >= 0 || (placed[id] || {}).hidden) return;
       seen[id] = true;
       var v = view(id);
       if (rows[id]) {
@@ -436,6 +443,8 @@ document.addEventListener("DOMContentLoaded", function () {
     var prs = data.prs.filter(function (p) { return matches(p, s); });
     var shown = sections(prs, s.group);
     ageBox();
+    tiles();
+    resolved();
     var root = TC.$("#infra");
     if (!prs.length) { root.replaceChildren(TC.el("p", { class: "muted", text: "No open pull request matches." })); return; }
     root.replaceChildren.apply(root, shown.map(function (sec) {
@@ -506,29 +515,50 @@ document.addEventListener("DOMContentLoaded", function () {
     root.replaceChildren.apply(root, kids);
   }
 
+  // The tiles: the open rows the newest word still says are open (one it says merged or closed since
+  // stays listed, marked, and is counted apart), and the closed entries as `resolved` heads them.
+  function tiles() {
+    var prs = data.prs.filter(function (p) { var v = newer(p); return !v || v.state === "open"; }), gone = data.prs.length - prs.length;
+    function count(f) { return prs.filter(f).length; }
+    TC.set("open", TC.fmt(prs.length), count(function (p) { return p.draft; }) + " drafts · " + count(function (p) { return p.conflict; }) + " with conflicts" +
+      (gone ? " · not counting " + gone + " merged or closed since (marked below)" : ""));
+    TC.set("ready", TC.fmt(count(function (p) { return p.ready; })), count(function (p) { return p.ready && p.turn.approved_by.length && !p.turn.stale_approval.length; }) + " of them approved");
+    TC.set("author", TC.fmt(count(function (p) { return p.turn.who === "author" && !p.draft; })), "not counting drafts");
+    TC.set("reviewer", TC.fmt(count(function (p) { return p.turn.who === "reviewer"; })), count(function (p) { return p.turn.code_only; }) + " pushed without a reply");
+  }
+
+  // The closed entries of the reads held, each under what the newest word says of it now (`view`):
+  // merged, closed, or reopened since. An entry read before a newer word keeps what it says (when it
+  // closed, the last thing said) and is marked with the newer state.
   function resolved() {
-    var list = data.resolved;
-    var merged = list.filter(function (r) { return r.outcome === "merged"; }), closed = list.filter(function (r) { return r.outcome !== "merged"; });
+    var by = { closed: [], merged: [], open: [] };
     function item(r) {
+      var v = view(r.id), was = r.outcome === "merged" ? "merged" : "closed", now = v && by[v.state] ? v.state : was;
       var kids = [TC.el("a", { href: r.url, text: short(r.repo) + "#" + r.number, class: "pr-id" }), document.createTextNode(" " + r.title + " "),
-        TC.el("span", { class: "muted small", text: "(" + r.author + ", " + TC.ago(r.at) + ")" })];
+        TC.el("span", { class: "muted small", text: "(" + r.author + ", " + (now !== was ? was + " " : "") + TC.ago(r.at) + ")" })];
+      if (now !== was) kids.push(document.createTextNode(" "), TC.el("span", { class: "status-pill " + (now === "open" ? "warning" : "critical"),
+        text: (now === "open" ? "reopened" : now === "merged" ? "reopened and merged" : now) + " since", title: "GitHub said so of it at " + when(v.updated) + ", after this entry was read" }));
       if (r.last_comment) kids.push(TC.el("div", { class: "muted small" }, [TC.el("a", { href: r.last_comment.url, text: r.last_comment.by }), document.createTextNode(": " + r.last_comment.excerpt)]));
-      return TC.el("li", null, kids);
+      by[now].push(TC.el("li", null, kids));
     }
+    data.resolved.forEach(item);
     TC.$("#resolved-days").textContent = "last " + data.resolved_days + " days";
-    TC.$("#resolved").replaceChildren(
-      TC.el("h3", { text: "Closed without merging (" + closed.length + ")" }), TC.el("ul", { class: "resolved" }, closed.map(item)),
-      TC.el("h3", { text: "Merged (" + merged.length + ")" }), TC.el("ul", { class: "resolved" }, merged.map(item)));
+    TC.set("resolved", TC.fmt(by.closed.length + by.merged.length), "in the last " + data.resolved_days + " days");
+    var parts = [TC.el("h3", { text: "Closed without merging (" + by.closed.length + ")" }), TC.el("ul", { class: "resolved" }, by.closed),
+      TC.el("h3", { text: "Merged (" + by.merged.length + ")" }), TC.el("ul", { class: "resolved" }, by.merged)];
+    if (by.open.length) parts.push(TC.el("h3", { text: "Reopened since (" + by.open.length + ")" }), TC.el("ul", { class: "resolved" }, by.open));
+    TC.$("#resolved").replaceChildren.apply(TC.$("#resolved"), parts);
   }
 
   // Take what a copy has that the page does not: its words on every pull request it lists, by the
   // rule above; a repository's rows, closed entries and hidden pull requests, whole, when the copy
   // read it later than the read held (`collectedAt`; one read as late or earlier changes nothing of
-  // it); and its settings (and chores) when it was made later than the newest copy so far. A read the
+  // it); the annotations it applied to each pull request it lists, when no copy made later lists that
+  // one; and its settings (and chores) when it was made later than the newest copy so far. A read the
   // page has had before, in this copy or another (a run that could not read a repository carries its
   // last read of it), keeps the number it first came under. Says whether anything changed.
   function take(d) {
-    var n = 0, changed = false, fresh = [];
+    var n = 0, changed = false, fresh = [], replaced = false;
     (d.repos || []).forEach(function (r) {
       var at = collectedAt(d, r), k = r + " " + at;
       if (!at) return;
@@ -541,8 +571,19 @@ document.addEventListener("DOMContentLoaded", function () {
       w.seq = at > w.updated ? reads[x.repo + " " + at] : 0; w.at = at;
       if (!said[x.id] || above(w, said[x.id])) { said[x.id] = w; changed = true; }
     }
-    d.prs.forEach(function (p) { offer(p, { state: "open", updated: p.updated || "", head: p.head, row: p, url: p.url, title: p.title, author: p.author, created: p.created }); });
+    // The annotations of the newest copy that lists a pull request: as a row (shown, with its group,
+    // note and rank) or among the hidden. Of two copies made at the same time, the first received.
+    function place(x, a) {
+      var had = placed[x.id];
+      if ((d.repos || []).indexOf(x.repo) < 0 || had && had.made >= d.generated_at) return;
+      placed[x.id] = Object.assign({ made: d.generated_at }, a); replaced = true;
+    }
+    d.prs.forEach(function (p) {
+      offer(p, { state: "open", updated: p.updated || "", head: p.head, row: p, url: p.url, title: p.title, author: p.author, created: p.created });
+      place(p, { hidden: false, group: p.group, note: p.note, rank: p.rank, row: p });
+    });
     (d.resolved || []).forEach(function (c) { offer(c, { state: c.outcome === "merged" ? "merged" : "closed", updated: c.updated || c.at || "", url: c.url, title: c.title, author: c.author }); });
+    (d.hidden || []).forEach(function (x) { place(x, { hidden: true, why: x.why }); });
     fresh.forEach(function (r) {
       var at = collectedAt(d, r), h = held[r] = { at: at, received: reads[r + " " + at], source: d.source, rows: {}, closures: {}, hidden: {} };
       d.prs.forEach(function (p) { if (p.repo === r) h.rows[p.id] = p; });
@@ -552,21 +593,46 @@ document.addEventListener("DOMContentLoaded", function () {
       Object.keys(details).forEach(function (id) { if (details[id].error && repoOf(id) === r) delete details[id]; });
     });
     var framed = !frame || d.generated_at > frame.generated_at;
-    if (!fresh.length && !framed) return changed;
+    if (!fresh.length && !framed && !replaced) return changed;
     if (framed) frame = d;
-    var shown = frame.repos.filter(function (r) { return held[r]; });
-    function all(key) { return [].concat.apply([], shown.map(function (r) { return Object.keys(held[r][key]).map(function (id) { return held[r][key][id]; }); })); }
+    compose();
+    // How the last search went was about what was shown before.
+    searched = null;
+    return true;
+  }
+  // What is shown, from what the page holds: the newest copy's settings; of each repository it lists,
+  // the pull requests the read held has open (rows and hidden ones), each hidden, or shown with its
+  // group, note and rank, as `placed` says (a hidden one's row comes from the copies' newest word, or
+  // the copy that placed it, since a copy that hides one does not give its row); the read's closed
+  // entries of the newest copy's last days; and, as a run would, a row's stacks and what it is behind
+  // only among the rows shown.
+  function compose() {
+    var prs = [], hidden = [], shut = [], shown = {};
+    var cutoff = frame.resolved_days ? new Date(Date.parse(frame.generated_at) - frame.resolved_days * 86400000).toISOString().replace(/\.\d+Z$/, "Z") : "";
+    frame.repos.forEach(function (r) {
+      var h = held[r];
+      if (!h) return;
+      Object.keys(h.rows).concat(Object.keys(h.hidden)).forEach(function (id) {
+        var fact = h.rows[id] || h.hidden[id], a = placed[id] || { hidden: !h.rows[id], why: fact.why, group: fact.group, note: fact.note, rank: fact.rank };
+        if (a.hidden) { hidden.push({ id: id, repo: r, number: fact.number, title: fact.title, url: fact.url, author: fact.author, why: a.why }); return; }
+        var own = h.rows[id] || (said[id] || {}).row || a.row;
+        if (!own) return;
+        prs.push(Object.assign({}, own, { group: a.group, note: a.note, rank: a.rank, asRead: own }));
+        shown[id] = true;
+      });
+      Object.keys(h.closures).forEach(function (id) { if (!(h.closures[id].at < cutoff)) shut.push(h.closures[id]); });
+    });
+    prs.forEach(function (p) {
+      ["stacked_on", "dependents", "behind"].forEach(function (k) { if (p[k]) p[k] = p[k].filter(function (x) { return shown[x]; }); });
+    });
     data = Object.assign({}, frame, {
-      prs: all("rows").sort(function (a, b) { return a.repo < b.repo ? -1 : a.repo > b.repo ? 1 : b.number - a.number; }),
-      resolved: all("closures").sort(function (a, b) { return a.at < b.at ? 1 : a.at > b.at ? -1 : 0; }),
-      hidden: all("hidden"),
+      prs: prs.sort(function (a, b) { return a.repo < b.repo ? -1 : a.repo > b.repo ? 1 : b.number - a.number; }),
+      resolved: shut.sort(function (a, b) { return a.at < b.at ? 1 : a.at > b.at ? -1 : 0; }),
+      hidden: hidden.sort(function (a, b) { return a.id < b.id ? -1 : a.id > b.id ? 1 : 0; }),
     });
     rows = {}; closures = {};
     data.prs.forEach(function (p) { rows[p.id] = p; });
     data.resolved.forEach(function (c) { closures[c.id] = c; });
-    // How the last search went was about what was shown before.
-    searched = null;
-    return true;
   }
 
   // Show a copy: the first one, or what a later one has that is newer.
@@ -584,14 +650,7 @@ document.addEventListener("DOMContentLoaded", function () {
     // can name a person or a repository that only the newer copy has.
     if (chosen) FILTERS.forEach(function (k) { var el = TC.$("#f-" + k); if (Array.prototype.some.call(el.options, function (o) { return o.value === chosen[k]; })) el.value = chosen[k]; });
     readHash();
-    function count(f) { return prs.filter(f).length; }
-    TC.set("open", TC.fmt(prs.length), count(function (p) { return p.draft; }) + " drafts · " + count(function (p) { return p.conflict; }) + " with conflicts");
-    TC.set("ready", TC.fmt(count(function (p) { return p.ready; })), count(function (p) { return p.ready && p.turn.approved_by.length && !p.turn.stale_approval.length; }) + " of them approved");
-    TC.set("author", TC.fmt(count(function (p) { return p.turn.who === "author" && !p.draft; })), "not counting drafts");
-    TC.set("reviewer", TC.fmt(count(function (p) { return p.turn.who === "reviewer"; })), count(function (p) { return p.turn.code_only; }) + " pushed without a reply");
-    TC.set("resolved", TC.fmt(data.resolved.length), "in the last " + data.resolved_days + " days");
     render();
-    resolved();
     chores();
     wired = true;
     return true;

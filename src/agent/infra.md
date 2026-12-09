@@ -40,6 +40,14 @@ Every file starts with `generated_at`, `complete` and `failed`. `failed` lists t
 be read this time, each with `last_read`: its entries in the file are that old, or absent if `last_read` is
 null. When `complete` is false, work may be missing from a list, and an empty list does not mean there is none.
 
+The person files, `index.json` and `chores.*` (and `chores` in `infra-prs.json`) also have `unread`: what the
+chores depend on that GitHub could not be asked about this time, each with a `kind` (`pull request`: one a
+chore names; `owner`: how GitHub spells an owner's login, which names their file; `pin`, listed only where the
+pins are; `chores`: the chores could not be worked out at all) and `last_read`, when GitHub last answered
+(null: never). A failed request changes nothing:
+the files show that last answer, and `complete` is false while `unread` is not empty. Each Markdown file says
+the same as its JSON sibling, in an **Incomplete** paragraph at the top.
+
 A login with nothing waiting on it and no open pull request has no file. A 404 for `LOGIN.json` therefore
 means an empty list only if `index.json` has `"complete": true`; read `index.json` first if you get one.
 
@@ -95,17 +103,20 @@ In `infra-prs.json` each pull request also has:
 
 ## Chores
 
-`chores.json` (and `chores` in `infra-prs.json`) has two lists. `LOGIN.md` ends with the declared chores that
-name that login as `owner` and are due.
+`chores.json` (and `chores` in `infra-prs.json`) has two lists, and `unread` (above). `LOGIN.md` ends with the
+declared chores that name that login as `owner` and are due; `LOGIN.json` has them as `chores` (null when the
+chores could not be worked out, which is not "none").
 
 `declared` are follow-ups someone wrote down, each with `text`, `owner` (may be absent; the login as GitHub spells it, which names its file), `after` (the pull
-requests it waits for, each with its `state`) and a `state`:
+requests it waits for, each with its `state`: `open`, `merged`, `closed`, `unknown` when GitHub says there is no
+such pull request, or `unread` when GitHub could not be asked and never has been; one it could not be asked
+about this time keeps its last answer and has `last_read`, when that was) and a `state`:
 
 | `state` | Meaning |
 |---|---|
 | `blocked` | A pull request in `after` is still open. Nothing to do yet. |
 | `due` | Every pull request in `after` has merged, `since` when. It can be done now. |
-| `check` | A pull request in `after` was closed without merging, or was not found: the chore may no longer make sense. Tell your person. |
+| `check` | A pull request in `after` was closed without merging, or was not found: the chore may no longer make sense. Tell your person. Or it has never been read (`unread`): look at it on GitHub. |
 | `done` | Its `done_when` pull requests have merged. It disappears at the next annotation pass. |
 
 Nothing verifies that a `due` chore has not already been done, unless it has `done_when`. Before doing one,
@@ -114,8 +125,10 @@ one, remove it or give it a `done_when` (how: https://taucetiproject.org/infra-a
 
 `pins` are the places config lists where one repository holds another's commit. `state` is `current`,
 `behind` (the pinned branch has moved, and the pin is younger than its `due_days`), `due` (behind, and
-older than that), `differs` (files that must hold the same commit do not: fix this first) or `unread` (the
-file or the rule has changed: the tracker's configuration needs mending, not the pin). `commits` counts the
+older than that), `differs` (files that must hold the same commit do not: fix this first) or `unread` (GitHub
+says a file, a repository or the branch is not there, or the rule matches nothing: the tracker's configuration
+needs mending, not the pin). `read_at` is when a pin was read; one GitHub could not be asked about on the last
+read keeps what it said then and has `last_read` (null: never read, and its state is `unread`). `commits` counts the
 branch's commits dated after the pinned one. A pin's `why` says what depends on it and in what order to
 move several. A bump is a pull request in the pinning repository, like any other change.
 

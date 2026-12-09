@@ -361,13 +361,18 @@ document.addEventListener("DOMContentLoaded", function () {
   function chores() {
     var work = data.chores || {}, declared = work.declared, pinned = work.pins || [], root = TC.$("#chores");
     if (!root) return;
-    function prLink(a) { return a.url ? TC.el("a", { href: a.url, text: short(a.id.split("#")[0]) + "#" + a.id.split("#")[1] }) : document.createTextNode(a.id); }
+    // A snapshot made before chores were tracked says nothing about them, which is not "nothing is due".
+    if (!data.chores) { root.replaceChildren(TC.el("p", { class: "muted", text: "This snapshot was made before chores were tracked: it says nothing about them." })); return; }
+    function named(id) { return short(id.split("#")[0]) + "#" + id.split("#")[1]; }
+    function prLink(a) { return a.url ? TC.el("a", { href: a.url, text: named(a.id) }) : document.createTextNode(a.id); }
+    // A pull request GitHub could not be asked about this time shows what it said when last asked.
+    function stateOf(a) { return a.last_read ? a.state + " when last read, " + age(a.last_read) + " ago" : a.state; }
     function chore(c) {
       var kids = [TC.el("span", { class: "status-pill " + ({ due: "warning", check: "critical", blocked: "" }[c.state] || ""), text: c.state === "check" ? "look" : c.state }),
         document.createTextNode(" " + c.text + (c.owner ? " (" + c.owner + ")" : ""))];
       if (c.after.length) {
         var line = TC.el("div", { class: "muted small" }, [document.createTextNode(c.state === "due" ? "After " : "Waits for ")]);
-        c.after.forEach(function (a, i) { if (i) line.append(document.createTextNode(", ")); line.append(prLink(a), document.createTextNode(" (" + a.state + ")")); });
+        c.after.forEach(function (a, i) { if (i) line.append(document.createTextNode(", ")); line.append(prLink(a), document.createTextNode(" (" + stateOf(a) + ")")); });
         if (c.since) line.append(document.createTextNode("; due for " + age(c.since)));
         kids.push(line);
       }
@@ -376,22 +381,32 @@ document.addEventListener("DOMContentLoaded", function () {
     function pin(p) {
       var where = p.places.map(function (x) { return short(x.repo) + "/" + x.path.replace(/^.*\//, "") + (x.values.length ? "" : " (the rule matches nothing)"); });
       var held = {}; p.places.forEach(function (x) { x.values.forEach(function (v) { held[v.slice(0, 10)] = 1; }); });
-      var says = { due: "behind", differs: "places disagree", unread: "could not be read", behind: "behind, not yet due", current: "up to date" }[p.state];
+      // `unread`: the rule needs mending, or (with `last_read` null) GitHub could not be asked and never has been.
+      var says = { due: "behind", differs: "places disagree", unread: "last_read" in p ? "could not be read" : "rule needs mending", behind: "behind, not yet due", current: "up to date" }[p.state];
       var detail = p.head ? "Pinned at " + Object.keys(held).join(" and ") + (p.pinned_at ? " (" + TC.day(p.pinned_at) + ")" : "") + "; " + short(p.pinned) + " " + p.branch + " is at " + p.head.slice(0, 10) +
         (p.commits ? ", " + TC.fmt(p.commits) + " commits later" : "") + ". In " + where.filter(function (w, i) { return where.indexOf(w) === i; }).join(", ") + "." : "In " + where.join(", ") + ".";
       return TC.el("li", null, [TC.el("span", { class: "status-pill " + ({ due: "warning", differs: "critical", unread: "critical", current: "good" }[p.state] || ""), text: says }),
-        document.createTextNode(" " + p.name), TC.el("div", { class: "muted small", text: detail + (p.why ? " " + p.why : "") })]);
+        document.createTextNode(" " + p.name), TC.el("div", { class: "muted small", text: (p.last_read ? "GitHub could not be asked on the last read; this is as read " + age(p.last_read) + " ago. " : "") + detail + (p.why ? " " + p.why : "") })]);
     }
     function list(title, items, make, empty) {
       return [TC.el("h3", { text: title + " (" + items.length + ")" }), items.length ? TC.el("ul", { class: "resolved chores" }, items.map(make)) : TC.el("p", { class: "muted small", text: empty })];
     }
     function of(states) { return (declared || []).filter(function (c) { return states.indexOf(c.state) >= 0; }); }
     function pins(states) { return pinned.filter(function (p) { return states.indexOf(p.state) >= 0; }); }
+    // What the chores could not read this time: the page says so here, as the files do, and not only at the top.
+    var gaps = (data.failed || []).map(function (r) { return "the pull requests of " + short(r) + " (rows from an earlier read)"; }).concat((work.unread || []).filter(function (u) { return u.kind !== "chores"; }).map(function (u) {
+      var when = u.last_read ? " (as last read, " + age(u.last_read) + " ago)" : " (never read)";
+      if (u.kind === "pin") return "the pin " + ((pinned.filter(function (p) { return p.id === u.id; })[0] || {}).name || u.id) + when;
+      return u.kind === "owner" ? "how GitHub spells " + u.id + (u.last_read ? when : " (never answered: as declared)") : named(u.id) + when;
+    }));
     var kids = [];
-    if (declared === null) kids.push(TC.el("p", { class: "muted", text: "The declared chores could not be worked out this time." }));
-    kids = kids.concat(list("Due now", of(["due", "check"]), chore, "Nothing declared is due."),
-      list("Waiting for a pull request to merge", of(["blocked"]), chore, "Nothing."),
-      list("Pins to move", pins(["due", "differs", "unread"]), pin, "No pin is due."),
+    if (gaps.length) kids.push(TC.el("p", { class: "callout stale", id: "chores-incomplete", text: "Incomplete: GitHub could not be asked about " + gaps.join(", ") +
+      " this time, and what is shown is what it said when last asked. A chore may have fallen due, or a pin moved, since." }));
+    // Chores that could not be worked out are not "nothing declared": no list is shown for them.
+    if (declared === null) kids.push(TC.el("p", { class: "callout stale", text: "The declared chores could not be worked out this time." }));
+    else kids = kids.concat(list("Due now", of(["due", "check"]), chore, "Nothing declared is due."),
+      list("Waiting for a pull request to merge", of(["blocked"]), chore, "Nothing."));
+    kids = kids.concat(list("Pins to move", pins(["due", "differs", "unread"]), pin, "No pin is due."),
       list("Other pins", pins(["behind", "current"]), pin, "None."));
     root.replaceChildren.apply(root, kids);
   }

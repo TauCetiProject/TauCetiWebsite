@@ -818,25 +818,65 @@ def every(result: dict) -> str:
     return f"{m} minutes" if m < 120 else f"{m / 60:g} hours"
 
 
-def completeness(result: dict) -> dict:
-    """What the per-person files say about the snapshot: when it was made, and which repositories
-    could not be read this time, each with when its rows were last read (null: there are none)."""
-    return {"generated_at": result["generated_at"], "refresh_hours": result["refresh_hours"],
+# What of the chores a file depends on (`completeness`): who has a file and what it holds depend on
+# the pull requests the chores name, the owners' spelling and whether they could be worked out at
+# all; the chores' own files also on the pins.
+PEOPLE = ("pull request", "owner", "chores")
+CHORES = PEOPLE + ("pin",)
+
+
+def completeness(result: dict, chores: tuple = ()) -> dict:
+    """What the files say about the snapshot: when it was made, and which repositories could not be
+    read this time, each with when its rows were last read (null: there are none). A file that
+    depends on the chores (`chores`: the kinds of what they read that it depends on) also lists what
+    of them GitHub could not be asked this time (`unread`), and is complete only if that is nothing.
+    The Markdown files say the same in words (`incomplete`)."""
+    head = {"generated_at": result["generated_at"], "refresh_hours": result["refresh_hours"],
             "refresh_minutes": result.get("refresh_minutes"), "source": result.get("source"), "live": result.get("live"), "complete": not result["failed"],
             "failed": [{"repo": r, "last_read": result["collected"].get(r)} for r in result["failed"]]}
+    if chores:
+        work = result.get("chores") or {}
+        gaps = [u for u in work.get("unread") or [] if u["kind"] in chores]
+        if "declared" in work and work["declared"] is None and not any(u["kind"] == "chores" for u in gaps):   # not worked out at all
+            gaps.append({"kind": "chores", "id": None, "last_read": None})
+        head.update(complete=head["complete"] and not gaps, unread=gaps)
+    return head
 
 
-def markdown(title: str, sections: list[tuple[str, list[dict]]], result: dict, site: str) -> str:
-    fresher = (f" The site's copy of this file can be hours old; a fresher one, when its `generated_at` is later, is under {result['live']}"
-               if result.get("live") and result.get("source") != "live" else "")
-    lines = [f"# {title}", "", NOTE.format(at=result["generated_at"], every=every(result), fresher=fresher, guide=site + "infra.md"), ""]
-    if result["failed"]:
-        stale = "; ".join(f"{r} (its entries are from {result['collected'][r]})" if result["collected"].get(r) else f"{r} (no entries at all)"
-                          for r in result["failed"])
+def incomplete(head: dict) -> list[str]:
+    """The warning of a Markdown file, from what its JSON sibling says (`completeness`)."""
+    lines = []
+    if head["failed"]:
+        stale = "; ".join(f"{f['repo']} (its entries are from {f['last_read']})" if f["last_read"] else f"{f['repo']} (no entries at all)"
+                          for f in head["failed"])
         lines += [f"**Incomplete.** These repositories could not be read this time: {stale}. Work in them may be missing "
                   "from the lists below, and an empty list does not mean there is none.", ""]
-    for head, items in sections:
-        lines += [f"## {head} ({len(items)})", ""]
+    gaps = head.get("unread") or []
+    if any(u["kind"] == "chores" for u in gaps):
+        lines += ["**Incomplete.** The declared chores could not be worked out this time: chores may be missing from what follows.", ""]
+
+    def what(u):
+        when = f"as GitHub answered at {u['last_read'][:16]}Z" if u["last_read"] else "never answered"
+        if u["kind"] == "owner":
+            return f"the spelling of the login {u['id']} " + (f"({when})" if u["last_read"] else "(never answered: as declared)")
+        return f"the pin {u['id']} ({when})" if u["kind"] == "pin" else f"{u['id']} ({when})"
+    asked = [what(u) for u in gaps if u["kind"] != "chores"]
+    if asked:
+        lines += [f"**Incomplete.** GitHub could not be asked about these this time, and the chores say what it last answered: "
+                  f"{'; '.join(asked)}. A chore may have fallen due, or a pin moved, since.", ""]
+    return lines
+
+
+def preamble(title: str, result: dict, site: str, head: dict) -> list[str]:
+    fresher = (f" The site's copy of this file can be hours old; a fresher one, when its `generated_at` is later, is under {result['live']}"
+               if result.get("live") and result.get("source") != "live" else "")
+    return [f"# {title}", "", NOTE.format(at=result["generated_at"], every=every(result), fresher=fresher, guide=site + "infra.md"), ""] + incomplete(head)
+
+
+def markdown(title: str, sections: list[tuple[str, list[dict]]], result: dict, site: str, head: dict | None = None) -> str:
+    lines = preamble(title, result, site, head or completeness(result))
+    for heading, items in sections:
+        lines += [f"## {heading} ({len(items)})", ""]
         for i in items:
             a = i["action"]
             more = "".join(f" [{k}]({v})" for k, v in a["links"].items() if k not in ("pr",))
@@ -851,8 +891,14 @@ def markdown(title: str, sections: list[tuple[str, list[dict]]], result: dict, s
     return "\n".join(lines).rstrip() + "\n"
 
 
+def stated(a: dict) -> str:
+    """A pull request a chore names, and its state: as GitHub last answered, when it could not be asked this time."""
+    name = f"[{a['id']}]({a['url']})" if a.get("url") else a["id"]
+    return f"{name} {a['state']}" + (f" when last read, {a['last_read'][:16]}Z" if a.get("last_read") else "")
+
+
 def chore_line(c: dict) -> str:
-    after = ", ".join(f"[{a['id']}]({a['url']}) {a['state']}" if a.get("url") else f"{a['id']} {a['state']}" for a in c["after"])
+    after = ", ".join(stated(a) for a in c["after"])
     return (f"- `{c['state']}` {c['text']}" + (f" (for {c['owner']})" if c.get("owner") else "")
             + (f": after {after}" if after else "") + (f"; due since {c['since'][:16]}Z" if c.get("since") else "") + "\n")
 
@@ -860,21 +906,22 @@ def chore_line(c: dict) -> str:
 def pin_line(p: dict) -> str:
     where = "; ".join(f"{x['repo']}/{x['path']} has {', '.join(v[:12] for v in x['values']) or 'nothing the rule matches'}" for x in p["places"])
     moved = f"{p['pinned']} {p['branch']} is at {p['head'][:12]}" + (f", {p['commits']} commits later" if p.get("commits") else "") if p.get("head") else f"{p['pinned']} was not read"
-    return f"- `{p['state']}` {p['name']}: {moved}. {where}\n"
+    then = (f" (as read at {p['last_read'][:16]}Z: GitHub could not be asked this time)" if p.get("last_read") else
+            " (GitHub could not be asked)" if "last_read" in p else "")
+    return f"- `{p['state']}` {p['name']}{then}: {moved}. {where}".rstrip() + "\n"
 
 
-def chores_markdown(title: str, work: dict, result: dict, site: str) -> str:
+def chores_markdown(title: str, work: dict, result: dict, site: str, head: dict | None = None) -> str:
     """data/infra/chores.md: what is due, what waits for a pull request, and the pins."""
     declared, pinned = work.get("declared"), work.get("pins") or []
-    lines = [f"# {title}", "", NOTE.format(at=result["generated_at"], every=every(result), fresher="", guide=site + "infra.md"), ""]
-    if declared is None:
-        lines += ["The declared chores could not be worked out this time.", ""]
-    for head, keep in (("Due", ("due", "check")), ("Waiting for a pull request to merge", ("blocked",))):
-        rows = [c for c in declared or [] if c["state"] in keep]
-        lines += [f"## {head} ({len(rows)})", "", "".join(chore_line(c) for c in rows) or "Nothing.\n"]
-    for head, keep in (("Pins to move", ("due", "differs", "unread")), ("Pins behind, not yet due", ("behind",)), ("Pins up to date", ("current",))):
+    lines = preamble(title, result, site, head or completeness(result, CHORES))
+    # Chores that could not be worked out are not "nothing": the warning above says so, and no list is shown.
+    for heading, keep in (("Due", ("due", "check")), ("Waiting for a pull request to merge", ("blocked",))) if declared is not None else ():
+        rows = [c for c in declared if c["state"] in keep]
+        lines += [f"## {heading} ({len(rows)})", "", "".join(chore_line(c) for c in rows) or "Nothing.\n"]
+    for heading, keep in (("Pins to move", ("due", "differs", "unread")), ("Pins behind, not yet due", ("behind",)), ("Pins up to date", ("current",))):
         rows = [p for p in pinned if p["state"] in keep]
-        lines += [f"## {head} ({len(rows)})", "", "".join(pin_line(p) for p in rows) or "Nothing.\n"]
+        lines += [f"## {heading} ({len(rows)})", "", "".join(pin_line(p) for p in rows) or "Nothing.\n"]
     return "\n".join(lines).rstrip() + "\n"
 
 
@@ -886,8 +933,11 @@ def write_queues(out: Path, result: dict, site: str) -> None:
             f.unlink()
     d.mkdir(parents=True, exist_ok=True)
     head = completeness(result)
+    # Who has a file, and their chores, depend on what the chores read: those files say whether it all was.
+    people = completeness(result, PEOPLE)
     qs = queues(result["prs"])
-    declared = (result.get("chores") or {}).get("declared") or []
+    worked_out = (result.get("chores") or {}).get("declared", [])
+    declared = worked_out or []
     # The owner of a chore that is due has a file even with no pull request waiting: without one,
     # the index would say that nothing waits on them. A login is one account whatever its case:
     # a chore goes to the file its owner already has (`chores` spells owners as GitHub does).
@@ -898,10 +948,11 @@ def write_queues(out: Path, result: dict, site: str) -> None:
     for who, q in qs.items():
         if not LOGIN.fullmatch(who):
             continue
-        mine = [c for c in declared if (c.get("owner") or "").lower() == who.lower() and c["state"] in ("due", "check")]
-        (d / f"{who}.json").write_text(json.dumps({**head, "login": who, **q, "chores": mine}, separators=(",", ":")))
+        # null, as in chores.json: the chores could not be worked out, which is not "none"
+        mine = None if worked_out is None else [c for c in declared if (c.get("owner") or "").lower() == who.lower() and c["state"] in ("due", "check")]
+        (d / f"{who}.json").write_text(json.dumps({**people, "login": who, **q, "chores": mine}, separators=(",", ":")))
         text = markdown(f"Tau Ceti infrastructure pull requests: {who}", [
-            ("Waiting on you", q["waiting_on_you"]), ("Yours, waiting on someone else", q["yours_waiting_on_others"])], result, site)
+            ("Waiting on you", q["waiting_on_you"]), ("Yours, waiting on someone else", q["yours_waiting_on_others"])], result, site, people)
         if mine:
             text += f"\n## Chores of yours that are due ({len(mine)})\n\n" + "".join(chore_line(c) for c in mine)
         (d / f"{who}.md").write_text(text)
@@ -919,12 +970,12 @@ def write_queues(out: Path, result: dict, site: str) -> None:
         ("Approved by someone, more review required", further),
         ("Waiting for a maintainer's approval", maintainer),
         ("Approved, from a fork: a maintainer has to let the workflows run", run),
-        ("Approved and ready, not merged", merge)], result, site))
-    work = result.get("chores") or {}
-    (d / "chores.json").write_text(json.dumps({**head, **work}, separators=(",", ":")))
-    (d / "chores.md").write_text(chores_markdown("Tau Ceti infrastructure chores", work, result, site))
+        ("Approved and ready, not merged", merge)], result, site, head))
+    work, everything = result.get("chores") or {}, completeness(result, CHORES)
+    (d / "chores.json").write_text(json.dumps({**everything, **{k: v for k, v in work.items() if k != "unread"}}, separators=(",", ":")))
+    (d / "chores.md").write_text(chores_markdown("Tau Ceti infrastructure chores", work, result, site, everything))
     # A login with no file has nothing waiting only if the snapshot is complete: index.json says which.
-    (d / "index.json").write_text(json.dumps({**head, "people": sorted(w for w in qs if (d / f"{w}.json").exists())}, separators=(",", ":")))
+    (d / "index.json").write_text(json.dumps({**people, "people": sorted(w for w in qs if (d / f"{w}.json").exists())}, separators=(",", ":")))
 
 
 def resolution(repo: str, pr: dict, cfg: dict) -> dict:
@@ -950,11 +1001,12 @@ def resolution(repo: str, pr: dict, cfg: dict) -> dict:
 ID = re.compile(r"((?:[\w.-]+/)?[\w.-]+)#(\d+)")
 
 
-def states(ids: list[str], cfg: dict) -> dict[str, dict]:
-    """{id: {"state": open | merged | closed, "at", "url", "title"}} for pull requests that are not
-    among the open rows or the recently merged ones: one request for a repository. One that does not
-    exist (a typo, an issue's number, a repository that is not there) is left out, and the others of
-    its request are kept; a request that fails otherwise leaves out its repository's."""
+def states(ids: list[str], cfg: dict) -> dict[str, dict | None]:
+    """{id: {"state": open | merged | closed, "at", "url"}} for pull requests that are not among the
+    open rows or the recently merged ones: one request for a repository. One that GitHub says does
+    not exist (a typo, an issue's number, a repository that is not there) is left out, and the
+    others of its request are kept. One whose request fails (GitHub could not be asked) is None: a
+    failed request is not an answer that the pull request does not exist."""
     by_repo: dict[str, list[int]] = {}
     for i in ids:
         m = ID.fullmatch(i)
@@ -968,6 +1020,7 @@ def states(ids: list[str], cfg: dict) -> dict[str, dict]:
             data = graphql(FILES_QUERY % parts, missing=[], owner=owner, name=name)["repository"] or {}
         except Exception as e:
             log(f"::warning::chores: could not read {repo} {numbers}: {e}")
+            out.update({f"{repo}#{n}": None for n in numbers})
             continue
         for v in data.values():
             if v:
@@ -982,54 +1035,107 @@ LOGIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*")
 
 def accounts(logins: list[str], cfg: dict) -> dict[str, str]:
     """{login as written: as GitHub spells it} for the logins GitHub knows: one request. GitHub does
-    not tell logins apart by case; a file named for one has to be spelled as GitHub spells it."""
+    not tell logins apart by case; a file named for one has to be spelled as GitHub spells it. A
+    login GitHub says is no account is left out; a request that fails raises, since that is no
+    answer about any of them."""
     logins = [w for w in logins if LOGIN.fullmatch(w)]
     if not logins:
         return {}
-    try:
-        data = graphql("query { %s }" % " ".join(f'u{i}: user(login: "{w}") {{ login }}' for i, w in enumerate(logins)), missing=[])
-    except Exception as e:
-        log(f"::warning::chores: could not ask how {', '.join(logins)} are spelled: {e}")
-        return {}
+    data = graphql("query { %s }" % " ".join(f'u{i}: user(login: "{w}") {{ login }}' for i, w in enumerate(logins)), missing=[])
     return {w: data[f"u{i}"]["login"] for i, w in enumerate(logins) if (data.get(f"u{i}") or {}).get("login")}
 
 
-def chores(notes: dict, prs: list[dict], resolved: list[dict], cfg: dict, memo: dict, lookup=states, spell=accounts) -> list[dict]:
+def chores(notes: dict, prs: list[dict], resolved: list[dict], cfg: dict, memo: dict, lookup=states, spell=accounts,
+           owners: dict | None = None, failed=(), unread: list | None = None, now: str | None = None) -> list[dict]:
     """The declared chores (the annotations' `chores`), each with where it stands:
 
       blocked   a pull request it comes `after` is still open
       due       every one of them has merged: the chore can be done now, `since` the last merge
-      check     one of them was closed without merging, or cannot be found: someone has to look
+      check     one of them was closed without merging, cannot be found, or has never been read: someone has to look
       done      every pull request of its `done_when` has merged; the next annotation pass drops it
 
     A chore with no `after` is due from the start. A pull request's state is what this run read of
     it: its row, or GitHub's answer when it has none. Only a merge, which cannot change, is carried
     from earlier runs (the recently resolved, and `memo`, kept in the cache): each is asked after once.
     One closed without merging can reopen, and stop being infrastructure (it then leaves the rows and
-    keeps its old resolution), and merge: it is asked after on every run while it has no row, and the
-    closure on record stands in only when GitHub cannot be asked.
+    keeps its old resolution), and merge: it is asked after on every run while it has no row.
 
     `owner` is spelled as GitHub spells the account (`spell`), whatever case the annotation wrote it
-    in: as the rows spell it, or as GitHub answers for one with no row. Files are named after it."""
+    in: as the rows spell it, or as GitHub answers for one with no row. Files are named after it.
+
+    A request that fails is no answer, and changes nothing an earlier answer said. `memo` keeps the
+    last answer about each pull request the chores name (its row, or GitHub's), and `owners` the
+    spelling GitHub last gave each owner (both in the cache). A pull request GitHub cannot be asked
+    about keeps the state of its last answer, or the closure on record if that is later, and carries
+    `last_read`, when that was (null: never, and its state is `unread`); an owner keeps the spelling
+    of the last answer, or the declared one if there is none. Each is added to `unread`, which the
+    files carry to say that they are incomplete. `failed`: the repositories whose rows were not read
+    this time (an earlier run's rows, which are no answer either)."""
+    now = now or now_iso()
+    owners = {} if owners is None else owners
+    unread = [] if unread is None else unread
+    declared = notes.get("chores") or {}
+    named = {i for c in declared.values() for i in (c.get("after") or []) + (c.get("done_when") or [])}
+    for i in [i for i in memo if i not in named]:
+        del memo[i]
     known = {p["id"]: {"state": "open", "url": p["url"], "at": None} for p in prs}
     known.update({r["id"]: {"state": "merged", "url": r["url"], "at": r["at"]} for r in resolved if r["outcome"] == "merged"})
     closed = {r["id"]: {"state": r["outcome"], "url": r["url"], "at": r["at"]} for r in resolved if r["outcome"] != "merged"}
-    declared = notes.get("chores") or {}
-    for i in [i for i, s in memo.items() if s["state"] != "merged"]:
-        del memo[i]  # an earlier version remembered closed ones too
-    wanted = sorted({i for c in declared.values() for i in (c.get("after") or []) + (c.get("done_when") or [])} - set(known) - set(memo))
+    stale = {p["id"] for p in prs if p.get("repo") in failed}
+    final = {i for i, s in memo.items() if s["state"] == "merged"}
+    wanted = sorted(named - set(known) - final)
     asked = lookup(wanted, cfg) if wanted else {}
-    memo.update({i: s for i, s in asked.items() if s["state"] == "merged"})
-    found = {**closed, **asked, **memo, **known}
-    spelled = {}
+    found = {}
+    for i in wanted:
+        if i in asked and asked[i] is None:   # GitHub could not be asked
+            seen, shut = memo.get(i), closed.get(i)
+            if shut and (not seen or (shut["at"] or "") > (seen.get("read") or "")):
+                found[i] = dict(shut, last_read=shut["at"])
+            elif seen:
+                found[i] = {"state": seen["state"], "url": seen["url"], "at": seen["at"], "last_read": seen.get("read")}
+            else:
+                found[i] = {"state": "unread", "url": None, "at": None, "last_read": None}
+            unread.append({"kind": "pull request", "id": i, "last_read": found[i]["last_read"]})
+        else:   # GitHub's answer; none: it says there is no such pull request
+            found[i] = dict(asked.get(i) or {"state": "unknown", "url": None, "at": None})
+            memo[i] = dict(found[i], read=now)
+    for i in named & set(known):
+        found[i] = known[i]
+        if i not in stale:
+            memo[i] = dict(known[i], read=now)
+    for i in named & final - set(known):
+        found[i] = {k: memo[i].get(k) for k in ("state", "url", "at")}
+    spelled, answered = {}, {}
     for p in prs:
         for w in [p.get("author")] + list((p.get("turn") or {}).get("on") or []):
             if w:
                 spelled.setdefault(w.lower(), w)
-    unspelled = sorted({c["owner"] for c in declared.values() if c.get("owner") and c["owner"].lower() not in spelled})
+                if p.get("repo") not in failed:
+                    answered.setdefault(w.lower(), w)
+    named_owners = {c["owner"] for c in declared.values() if c.get("owner")}
+    lower = {w.lower() for w in named_owners}
+    for w in [w for w in owners if w not in lower]:
+        del owners[w]
+    owners.update({w: {"login": answered[w], "read": now} for w in lower & set(answered)})
+    unspelled = sorted(w for w in named_owners if w.lower() not in spelled)
     if unspelled:
-        for w, as_github in spell(unspelled, cfg).items():
-            spelled.setdefault(w.lower(), as_github)
+        try:
+            answer = spell(unspelled, cfg)
+        except Exception as e:
+            log(f"::warning::chores: could not ask how {', '.join(unspelled)} are spelled: {e}")
+            answer = None
+        for w in unspelled:
+            if answer is None:
+                last = owners.get(w.lower())
+                if last:
+                    spelled.setdefault(w.lower(), last["login"])
+                if not any(u["kind"] == "owner" and u["id"].lower() == w.lower() for u in unread):
+                    unread.append({"kind": "owner", "id": spelled.get(w.lower(), w), "last_read": last["read"] if last else None})
+            elif w in answer:
+                spelled.setdefault(w.lower(), answer[w])
+                owners[w.lower()] = {"login": answer[w], "read": now}
+            else:
+                owners.pop(w.lower(), None)   # GitHub says there is no such account: as declared
     out = []
     for ident, c in declared.items():
         def of(ids):
@@ -1054,7 +1160,11 @@ BLOBS_QUERY = """
 query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { %s } }"""
 
 
-def pins(cfg: dict, now: str, read=None) -> list[dict]:
+class Unanswered(Exception):
+    """GitHub could not be asked: no answer about anything."""
+
+
+def pins(cfg: dict, now: str, read=None, earlier=None) -> list[dict]:
     """Where one repository pins another by commit (config `pins`), and whether the pin is behind.
 
     Each pin names the repository pinned, its branch, and the `places` that hold the commit: a file
@@ -1064,16 +1174,28 @@ def pins(cfg: dict, now: str, read=None) -> list[dict]:
       behind    the branch has moved past the pin, which is younger than the pin's `due_days`
       due       behind, and the pinned commit is older than `due_days` (0: due as soon as the branch moves)
       differs   the places do not hold the same commit, where they must
-      unread    a file could not be read or its pattern no longer matches: the rule needs mending
+      unread    GitHub says a file, a repository or the branch is not there, or a pattern no longer
+                matches: the rule needs mending
 
     `commits` counts the branch's commits dated after the pinned one. How far behind a pin may fall
     before anyone should care differs from pin to pin, which is what `due_days` says; the count
-    alone is noise for a repository that lands hundreds of commits a day."""
+    alone is noise for a repository that lands hundreds of commits a day.
+
+    `read_at` is when a row was read. A request that fails is no answer: the pin keeps its row of
+    `earlier` (the last run's), with `last_read` set to when that was read; a pin with no earlier row
+    is `unread` with `last_read` null."""
     read = read or graphql
+    before = {p["id"]: p for p in earlier or [] if "id" in p}
     out = []
+
+    def ask(query, name):
+        try:
+            return read(BLOBS_QUERY % query, missing=[], owner=cfg["owner"], name=name)["repository"]
+        except Exception as e:
+            raise Unanswered(e) from e
     for pin in cfg.get("pins", []):
         row = {"id": pin["id"], "name": pin["name"], "pinned": pin["pinned"], "branch": pin.get("branch", "main"), "why": pin.get("why"),
-               "due_days": pin.get("due_days", 0), "places": [], "state": "unread", "head": None, "head_at": None, "commits": None}
+               "due_days": pin.get("due_days", 0), "places": [], "state": "unread", "head": None, "head_at": None, "commits": None, "read_at": now}
         try:
             values = set()
             by_repo: dict[str, list[dict]] = {}
@@ -1082,7 +1204,7 @@ def pins(cfg: dict, now: str, read=None) -> list[dict]:
             for repo, places in by_repo.items():
                 paths = list(dict.fromkeys(p["path"] for p in places))
                 parts = " ".join(f'f{i}: object(expression: "HEAD:{path}") {{ ... on Blob {{ text }} }}' for i, path in enumerate(paths))
-                data = read(BLOBS_QUERY % parts, owner=cfg["owner"], name=repo)["repository"]
+                data = ask(parts, repo)
                 for place in places:
                     text = (data.get(f"f{paths.index(place['path'])}") or {}).get("text") or ""
                     found = sorted({m if isinstance(m, str) else next(x for x in m if x) for m in re.findall(place["pattern"], text)})
@@ -1093,7 +1215,7 @@ def pins(cfg: dict, now: str, read=None) -> list[dict]:
                 continue
             part = f'ref(qualifiedName: "refs/heads/{row["branch"]}") {{ target {{ oid ... on Commit {{ committedDate }} }} }} ' + " ".join(
                 f'c{i}: object(oid: "{v}") {{ ... on Commit {{ committedDate }} }}' for i, v in enumerate(sorted(values)))
-            data = read(BLOBS_QUERY % part, owner=cfg["owner"], name=pin["pinned"])["repository"]
+            data = ask(part, pin["pinned"])
             head = data["ref"]["target"]
             dates = [(data.get(f"c{i}") or {}).get("committedDate") for i, _ in enumerate(sorted(values))]
             row.update(head=head["oid"], head_at=head["committedDate"], pinned_at=min((d for d in dates if d), default=None))
@@ -1104,13 +1226,19 @@ def pins(cfg: dict, now: str, read=None) -> list[dict]:
             else:
                 since = _later(row["pinned_at"], 1) if row["pinned_at"] else None
                 if since:
-                    count = read(BLOBS_QUERY % f'ref(qualifiedName: "refs/heads/{row["branch"]}") {{ target {{ ... on Commit {{ history(since: "{since}") {{ totalCount }} }} }} }}',
-                                 owner=cfg["owner"], name=pin["pinned"])["repository"]["ref"]["target"]["history"]["totalCount"]
+                    count = ask(f'ref(qualifiedName: "refs/heads/{row["branch"]}") {{ target {{ ... on Commit {{ history(since: "{since}") {{ totalCount }} }} }} }}',
+                                pin["pinned"])["ref"]["target"]["history"]["totalCount"]
                     row["commits"] = count
                 old = not row["pinned_at"] or _later(row["pinned_at"], row["due_days"] * 86400) <= now
                 row["state"] = "due" if old else "behind"
-        except Exception as e:
+        except Unanswered as e:
             log(f"::warning::pin {pin['id']} could not be read: {e}")
+            last = before.get(pin["id"])
+            row = dict(last, last_read=last.get("read_at")) if last else dict(row, places=[], read_at=None, last_read=None)
+            if row["state"] in ("behind", "due"):   # time alone can make a pin due: that needs no answer
+                row["state"] = "due" if not row.get("pinned_at") or _later(row["pinned_at"], row.get("due_days", 0) * 86400) <= now else "behind"
+        except Exception as e:   # an answer that says the file, the repository or the branch is not there
+            log(f"::warning::pin {pin['id']}: GitHub's answer does not fit the rule: {e!r}")
             row["state"] = "unread"
         out.append(row)
     return out
@@ -1263,15 +1391,21 @@ def build(cfg: dict, notes: dict, cache: dict, incremental: bool = False, live: 
     # Pins are read on full runs and kept between them; a failed read keeps what was read before.
     if full or "pins" not in cache:
         try:
-            cache["pins"] = pins(cfg, now)
+            cache["pins"] = pins(cfg, now, earlier=cache.get("pins"))
         except Exception as e:
             log(f"::warning::pins could not be read: {e}")
             cache.setdefault("pins", [])
+    # What of the chores GitHub could not be asked this time, with when it last answered: the files
+    # that depend on it say they are incomplete (`completeness`).
+    unread: list[dict] = []
     try:
-        declared = chores(notes, prs, list(resolved.values()), cfg, cache.setdefault("chore_states", {}))
+        declared = chores(notes, prs, list(resolved.values()), cfg, cache.setdefault("chore_states", {}),
+                          owners=cache.setdefault("chore_owners", {}), failed=failures, unread=unread, now=now)
     except Exception as e:
         log(f"::warning::chores could not be worked out: {e}")
         declared = None
+        unread.append({"kind": "chores", "id": None, "last_read": None})
+    unread += [{"kind": "pin", "id": p["id"], "last_read": p["last_read"]} for p in cache.get("pins", []) if "last_read" in p]
     shared_failures(prs)
     # The cache keeps every open row, hidden ones too: a repository that cannot be read next time is
     # stood in for by these, and a hidden pull request must stay known to be open.
@@ -1296,7 +1430,8 @@ def build(cfg: dict, notes: dict, cache: dict, incremental: bool = False, live: 
             "failed": failures, "collected": {k: v for k, v in collected.items() if k in names},
             # Work that is nobody's pull request: what the annotations declare falls due when pull
             # requests merge, and the pins between repositories that are behind. null: not worked out.
-            "chores": {"declared": declared, "pins": cache.get("pins", [])},
+            # `unread`: what of them GitHub could not be asked this time; they show its last answer.
+            "chores": {"declared": declared, "pins": cache.get("pins", []), "unread": unread},
             "groups": notes.get("groups", []), "prs": sorted(prs, key=lambda p: (p["repo"], -p["number"])),
             "hidden": sorted(hidden, key=lambda p: p["id"]),
             "resolved": sorted(resolved.values(), key=lambda r: r["at"], reverse=True), "resolved_days": cfg.get("resolved_days", 3)}

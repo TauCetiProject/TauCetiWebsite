@@ -306,6 +306,9 @@ def main() -> int:
     notes = json.loads(args.annotations.read_text()) if args.annotations else notes_from_data(data)
     if data.get("failed"):
         print(f"warning: the snapshot could not read {', '.join(data['failed'])}; their pull requests may be missing", file=sys.stderr)
+    if not args.annotations and (data.get("chores") or {}).get("declared", []) is None:
+        # notes_from_data has no chores to give back then, which is not "none are declared"
+        print("warning: the snapshot could not work out the chores; without --annotations, a proposal's chores are checked against none", file=sys.stderr)
     if args.cmd == "prepare":
         json.dump(prepare(data, notes), sys.stdout, indent=1, ensure_ascii=False)
         print()

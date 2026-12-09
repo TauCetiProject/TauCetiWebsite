@@ -957,6 +957,17 @@ class RelayedReviews(unittest.TestCase):
         others, own = self.said(self.RELAY.split("\n\n")[0])
         self.assertEqual(([e.get("ai") for e in others], own), ([True], []))
 
+    def test_a_re_review_that_acknowledges_a_fix_and_raises_a_new_finding_is_a_review(self):
+        body = ("Re-review of `abc1234`.\n\nFixed in abc1234: the previous path bug is resolved.\n\n"
+                "### [P2] The new retry branch loses the request\n\nThe retry drops the body. Please fix this before merging.")
+        others, own = self.said(body)
+        self.assertEqual(([e.get("ai") for e in others], own), ([True], []))
+        # from the author's other account, after someone else approved the head: still the author's to answer, not ready
+        p = pr(author={"login": "roed-math"}, comments={"nodes": [comment("roed314", "2026-12-03T00:00:00Z", body)]},
+               reviews={"nodes": [review("bob", "2026-12-02T12:00:00Z", "APPROVED")]})
+        s = tracker.summarize("TauCetiWorker", p, CFG)
+        self.assertEqual((s["turn"]["who"], s["turn"]["reason"], s["ready"]), ("author", "comment by roed314 (AI review)", False))
+
     def test_a_reply_written_for_the_author_is_never_a_review(self):
         for body in (self.REPLY, "Reply to CBirkbeck's review of `8d3922a` — :robot: written by Claude for David.\n\nBoth points fixed.",
                      "Reply to the re-review of `915b427` — :robot: written by Claude for David.", "🤖 Round 2, at `4d84a49`. All three taken.",
@@ -1145,6 +1156,44 @@ class Incremental(GitHubStandIn, unittest.TestCase):
         moved = self.listed(3, ["Lib/B.lean"], headRefOid="c" * 40, updatedAt=self.SOON)
         out = self.run_build({"Mixed": [moved, library, new]}, cache, self.CFG_MIXED, incremental=True)
         self.assertEqual([p["number"] for p in out["prs"]], [5])
+
+    def landed(self, number, files):
+        return self.listed(number, files, state="MERGED", mergedAt=self.SOON, closedAt=self.SOON, updatedAt=self.SOON)
+
+    def test_a_child_is_classified_again_when_its_parent_merges(self):
+        # The parent lands with its ancestry: the child's head and updatedAt stay, its commits and files change.
+        cache = {}
+        parent, child = self.listed(3, [".github/ci.yml"]), self.listed(4, [".github/tool.py", "Lib/A.lean"], commit_count=2)
+        self.assertEqual([p["number"] for p in self.run_build({"Mixed": [parent, child]}, cache, self.CFG_MIXED, incremental=True)["prs"]], [4, 3])
+        out = self.run_build({"Mixed": [self.landed(3, [".github/ci.yml"]), self.listed(4, ["Lib/A.lean"])]}, cache, self.CFG_MIXED, incremental=True)
+        self.assertEqual(([p["number"] for p in out["prs"]], [r["number"] for r in out["resolved"]]), ([], [3]), "infrastructure to library")
+        # the other way (`test_a_diff_of_the_same_size_is_still_a_different_comparison`): newly infrastructure, and read
+        cache, asked = {}, []
+        parent, child = self.listed(3, [".github/tool.py", "Lib/A.lean"]), self.listed(4, ["Lib/A.lean"], commit_count=2)
+        self.assertEqual([p["number"] for p in self.run_build({"Mixed": [parent, child]}, cache, self.CFG_MIXED, incremental=True)["prs"]], [3])
+        out = self.run_build({"Mixed": [self.landed(3, [".github/tool.py", "Lib/A.lean"]), self.listed(4, [".github/tool.py"])]}, cache, self.CFG_MIXED,
+                             asked=asked, incremental=True)
+        self.assertEqual(([p["number"] for p in out["prs"]], sorted(asked)), ([4], [3, 4]), "library to infrastructure")
+
+    def test_without_a_merge_only_what_was_updated_is_listed(self):
+        real, every = tracker.pages, []
+
+        def pages(query, owner, name, stop=None):
+            if query == tracker.HEADS_QUERY:
+                every.append(stop is None)
+            return real(query, owner, name, stop)
+        cache = {}
+        self.run_build({"Mixed": [self.listed(3, [".github/ci.yml"]), self.listed(4, ["Lib/A.lean"])]}, cache, self.CFG_MIXED, incremental=True)
+        tracker.pages = pages
+        try:
+            # a merge queue squashes what it lands and closes the pull request: nobody's commits land with it
+            squashed = self.listed(3, [".github/ci.yml"], state="CLOSED", closedAt=self.SOON, updatedAt=self.SOON)
+            self.run_build({"Mixed": [squashed, self.listed(4, ["Lib/A.lean"])]}, cache, self.CFG_MIXED, incremental=True)
+            self.assertEqual(every, [False])
+            self.run_build({"Mixed": [self.landed(5, ["Lib/B.lean"]), self.listed(4, ["Lib/A.lean"])]}, cache, self.CFG_MIXED, incremental=True)
+            self.assertEqual(every, [False, False, True], "after a merge, every open pull request is listed")
+        finally:
+            tracker.pages = real
 
     def test_after_a_repository_fails_only_it_is_read_whole(self):
         cfg = dict(CFG, owner="o", repos=[{"name": "Plain"}, {"name": "Other"}])

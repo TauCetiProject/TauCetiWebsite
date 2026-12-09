@@ -43,7 +43,8 @@ fs.writeFileSync(path.join(data, 'infra-prs.json'), JSON.stringify(snapshot()));
 // What GitHub would answer to "updated since the snapshot" in the infrastructure repositories.
 const item = (number, title, over = {}) => ({
   number, title, state: 'open', html_url: 'https://github.com/TauCetiProject/TauCetiWorker/pull/' + number, created_at: '2026-12-01T00:00:00Z',
-  repository_url: 'https://api.github.com/repos/TauCetiProject/TauCetiWorker', user: {login: 'bob'}, pull_request: {merged_at: null}, ...over,
+  repository_url: 'https://api.github.com/repos/TauCetiProject/TauCetiWorker', user: {login: 'bob'}, pull_request: {merged_at: null},
+  updated_at: '2026-12-07T13:00:00Z', ...over,
 });
 const search = {total_count: 5, items: [
   item(2, 'Shown and updated'),
@@ -71,7 +72,7 @@ try {
   const page = await browser.newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(String(error)));
-  let asked = null, singles = [], left = 50, refuse = false;
+  let asked = null, singles = [], left = 50, refuse = false, answers = {};
   const cors = {'access-control-allow-origin': '*', 'access-control-expose-headers': 'X-RateLimit-Remaining, X-RateLimit-Reset, X-RateLimit-Resource'};
   await page.route('https://api.github.com/**', route => {
     const at = new URL(route.request().url());
@@ -86,7 +87,7 @@ try {
     if (refuse) return route.fulfill({status: 403, contentType: 'application/json', headers: limits, body: '{"message":"API rate limit exceeded"}'});
     return route.fulfill({contentType: 'application/json', headers: limits, body: JSON.stringify({
       number, state: 'open', merged_at: null, draft: false, updated_at: number === 2 ? '2026-12-07T13:00:00Z' : '2026-12-02T00:00:00Z',
-      head: {sha: (number === 2 ? 'b' : 'a').repeat(40)}})});
+      head: {sha: (number === 2 ? 'b' : 'a').repeat(40)}, ...(answers[number] || {})})});
   });
   await page.goto(url + '/infra.html');
   await page.waitForFunction(() => window.TCInfra && window.TCInfra.live() !== null && window.TCInfra.details()['TauCetiWorker#2']);
@@ -124,6 +125,29 @@ try {
   await page.waitForFunction(() => window.TCInfra.details()['TauCetiWorker#1']);
   assert.deepEqual(singles, [2, 1]);
   assert.equal(await page.$eval('table.infra tr:has(.pr-id:text-is("Worker#1")) .pills', p => [...p.querySelectorAll('.status-pill')].map(x => x.textContent).join()), 'ready,unchanged');
+
+  // ----- the newer word wins: a later search over an earlier answer about one pull request, and a later answer over a lagging search -----
+  const pillsOf = id => page.$eval(`table.infra tr:has(.pr-id:text-is("${id}")) .pills`, p => [...p.querySelectorAll('.status-pill')].map(x => x.textContent).join());
+  // #2 merges after it was asked about: the next search says so, with no further question.
+  search.items = [item(2, 'Shown and updated', {state: 'closed', pull_request: {merged_at: '2026-12-07T14:00:00Z'}, updated_at: '2026-12-07T14:00:00Z'})];
+  search.total_count = 1;
+  await page.evaluate(() => window.TCInfra.again());
+  assert.equal(await pillsOf('Worker#2'), 'ready,merged since');
+  assert.deepEqual(singles, [2, 1]);
+  // "check now" finds it later still, reopened with new commits: that stands while the search lags behind it.
+  answers[2] = {updated_at: '2026-12-07T15:00:00Z', head: {sha: 'c'.repeat(40)}};
+  await page.click('table.infra tr:has(.pr-id:text-is("Worker#2")) button.check-now');
+  await page.waitForFunction(() => window.TCInfra.details()['TauCetiWorker#2'].updated === '2026-12-07T15:00:00Z');
+  await page.evaluate(() => window.TCInfra.again());
+  assert.equal(await pillsOf('Worker#2'), 'ready,new commits since');
+  assert.deepEqual(singles, [2, 1, 2]);
+  // A search that saw it updated after that answer has it asked about again.
+  search.items = [item(2, 'Shown and updated', {updated_at: '2026-12-07T16:00:00Z'})];
+  answers[2] = {updated_at: '2026-12-07T16:00:00Z', head: {sha: 'd'.repeat(40)}};
+  await page.evaluate(() => window.TCInfra.again());
+  assert.deepEqual(singles, [2, 1, 2, 2]);
+  assert.equal(await page.evaluate(() => window.TCInfra.details()['TauCetiWorker#2'].head), 'd'.repeat(40));
+  answers = {};
   const waits = await page.$$eval('table.infra tbody tr', rows => rows.map(r => [r.querySelector('.pr-id').textContent, r.querySelector('td.turn-review b')?.textContent]));
   assert.deepEqual(waits.find(w => w[0] === 'Worker#9'), ['Worker#9', 'an approval']);
   // "no review yet" leaves out a pull request someone has reviewed without findings.
@@ -143,7 +167,7 @@ try {
   fs.mkdirSync(branch);
   const minutesAgo = m => new Date(Date.now() - m * 60000).toISOString().replace(/\.\d+Z$/, 'Z');
   const fresh = snapshot({generated_at: minutesAgo(4), source: 'live', refresh_minutes: 10});
-  fresh.prs = [row(1, 'Shown and untouched'), row(11, 'Opened since the site was built', {
+  fresh.prs = [row(1, 'Shown and untouched'), row(11, 'Opened since the site was built', {author: 'bob',
     threads: {open: 5, current: 2, unanswered: 2, replied: 2, pushed_since: 1, outdated: 0}, stacked_on: ['TauCetiWorker#1'], behind: ['TauCetiWorker#1'], dependents: [],
     ci: {state: 'awaiting_approval', failing: [], incomplete: [], flaky: [], unapproved: ['CI']}, ready: false})];
   fresh.prs[0].dependents = ['TauCetiWorker#11'];
@@ -169,6 +193,12 @@ try {
   await page.goto(url + '/infra.html#show=threads');
   await page.reload();
   await page.waitForFunction(() => window.TCInfra && window.TCInfra.data().source === 'live');
+  assert.deepEqual(await page.$$eval('table.infra tbody tr .pr-id', ids => ids.map(i => i.textContent)), ['Worker#11']);
+  // A person in the URL whom only the fresher copy knows is chosen once that copy arrives.
+  await page.goto(url + '/infra.html#person=bob');
+  await page.reload();
+  await page.waitForFunction(() => window.TCInfra && window.TCInfra.data().source === 'live');
+  assert.equal(await page.$eval('#f-person', s => s.value), 'bob');
   assert.deepEqual(await page.$$eval('table.infra tbody tr .pr-id', ids => ids.map(i => i.textContent)), ['Worker#11']);
 
   // A fresher copy that is older than the site's, or cannot be read, leaves the site's copy up and says why.

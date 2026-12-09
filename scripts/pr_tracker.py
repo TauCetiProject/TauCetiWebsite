@@ -848,6 +848,7 @@ def completeness(result: dict) -> dict:
 
 def markdown(title: str, sections: list[tuple[str, list[dict]]], result: dict, site: str) -> str:
     fresher = (f" The site's copy of this file can be hours old; a fresher one, when its `generated_at` is later, is under {result['live']}"
+               " (except for a repository that copy could not read: its entries there are as old as it says)."
                if result.get("live") and result.get("source") != "live" else "")
     lines = [f"# {title}", "", NOTE.format(at=result["generated_at"], every=every(result), fresher=fresher, guide=site + "infra.md"), ""]
     if result["failed"]:

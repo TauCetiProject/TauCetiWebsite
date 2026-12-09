@@ -439,7 +439,7 @@ try {
   // stacked on it and behind it, says neither. Then #20 was shown again; the data branch's run 5 minutes
   // ago could not read Worker and carries the same read. #20 is shown, #21 is stacked on it and behind
   // it, and #20 has #21 stacked on it: from `stacking`, what the read says before anything was hidden.
-  // In either order, and when the site's copy is of schema 1 (made before `stacking`).
+  // In either order, and when the data branch's copy is of schema 1 (made before `stacking`).
   const stacking = {'TauCetiWorker#21': {stacked_on: ['TauCetiWorker#20'], behind: ['TauCetiWorker#20']}};
   const hid20 = snapshot({schema: 2, generated_at: read20, source: 'site', refresh_minutes: 180, stacking,
     prs: [row(21, 'Stacked on a hidden one', {stacked_on: [], behind: [], dependents: []})],
@@ -451,7 +451,7 @@ try {
   const stackOf = id => page.$eval(`table.infra tr:has(.pr-id:text-is("${id}"))`, r => [[...r.querySelectorAll('td:first-child .muted.small')].map(d => d.textContent),
     [...r.querySelectorAll('.status-pill')].filter(p => p.textContent === 'behind its base').map(p => p.title)]);
   const behind20 = 'Worker#20 has commits this one does not contain: it needs them merged in';
-  for (const [first, second] of [[hid20, shows20], [shows20, hid20], [schema1(hid20), shows20]]) {
+  for (const [first, second] of [[hid20, shows20], [shows20, hid20], [hid20, schema1(shows20)]]) {
     fs.writeFileSync(site, JSON.stringify({...first, live: url + '/live/'}));
     fs.writeFileSync(path.join(branch, 'infra-prs.json'), JSON.stringify(second));
     await page.reload();
@@ -459,12 +459,13 @@ try {
     const order = first.generated_at === read20 ? 'the copy that hid #20 first' : 'the copy that shows #20 first';
     assert.deepEqual(await ids(), ['Worker#20', 'Worker#21'], order);
     assert.deepEqual(await page.evaluate(() => window.TCInfra.data().hidden), [], order);
-    assert.deepEqual(await stackOf('Worker#21'), [['Stacked on Worker#20'], [behind20]], order + ', schema ' + first.schema);
-    assert.deepEqual(await stackOf('Worker#20'), [['Stacked on it: Worker#21'], []], order + ', schema ' + first.schema);
+    assert.deepEqual(await stackOf('Worker#21'), [['Stacked on Worker#20'], [behind20]], order + ', schema ' + second.schema);
+    assert.deepEqual(await stackOf('Worker#20'), [['Stacked on it: Worker#21'], []], order + ', schema ' + second.schema);
   }
-  // Two copies of schema 1 cannot say it: the site's read named no stack on #20. Neither row claims half of one.
+  // When the read held came in a copy of schema 1, which named no stack on #20, the page cannot say it either,
+  // and neither row claims half of one.
   fs.writeFileSync(site, JSON.stringify({...schema1(hid20), live: url + '/live/'}));
-  fs.writeFileSync(path.join(branch, 'infra-prs.json'), JSON.stringify(schema1(shows20)));
+  fs.writeFileSync(path.join(branch, 'infra-prs.json'), JSON.stringify(shows20));
   await page.reload();
   await page.waitForFunction(g => window.TCInfra && window.TCInfra.live() !== null && window.TCInfra.data().generated_at === g, shows20.generated_at);
   assert.deepEqual([await ids(), await stackOf('Worker#21'), await stackOf('Worker#20')], [['Worker#20', 'Worker#21'], [[], []], [[], []]]);

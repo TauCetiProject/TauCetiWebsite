@@ -502,20 +502,17 @@ document.addEventListener("DOMContentLoaded", function () {
   // rule above; a repository's rows, closed entries and hidden pull requests, whole, when the copy
   // read it later than the read held (`collectedAt`; one read as late or earlier changes nothing of
   // it); the annotations it applied to each pull request it lists, when no copy made later lists that
-  // one; its settings (and chores) when it was made later than the newest copy so far; and what the
-  // pull requests of a read are stacked on (`stacking`), with the read, or for the read held when that
-  // came in a copy of schema 1 and this one carries it. A read the page has had before, in this copy or
-  // another (a run that could not read a repository carries its last read of it), keeps the number it
-  // first came under. Says whether anything changed.
+  // one; and its settings (and chores) when it was made later than the newest copy so far. What the
+  // pull requests of a read are stacked on (`stacking`) comes with the read. A read the page has had
+  // before, in this copy or another (a run that could not read a repository carries its last read of
+  // it), keeps the number it first came under. Says whether anything changed.
   function take(d) {
-    var n = 0, changed = false, fresh = [], replaced = false, restacked = false, stacking = d.schema >= 2 ? d.stacking || {} : null;
+    var n = 0, changed = false, fresh = [], replaced = false, stacking = d.schema >= 2 ? d.stacking || {} : null;
     (d.repos || []).forEach(function (r) {
       var at = collectedAt(d, r), k = r + " " + at;
       if (!at) return;
       if (!reads[k]) reads[k] = n = n || ++issued;
       if (!held[r] || at > held[r].at) fresh.push(r);
-      // The read held, from a copy of schema 1, carried by one that says what it is stacked on.
-      else if (stacking && at === held[r].at && !held[r].stacking) { held[r].stacking = stacking; restacked = true; }
     });
     function offer(x, w) {
       var at = collectedAt(d, x.repo);
@@ -546,7 +543,7 @@ document.addEventListener("DOMContentLoaded", function () {
       Object.keys(details).forEach(function (id) { if (details[id].error && repoOf(id) === r) delete details[id]; });
     });
     var framed = !frame || d.generated_at > frame.generated_at;
-    if (!fresh.length && !framed && !replaced && !restacked) return changed;
+    if (!fresh.length && !framed && !replaced) return changed;
     if (framed) frame = d;
     compose();
     // How the last search went was about what was shown before.

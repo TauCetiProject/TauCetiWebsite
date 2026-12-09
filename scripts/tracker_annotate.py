@@ -253,6 +253,14 @@ def definition(c: dict) -> dict:
             **{k: [a["id"] if isinstance(a, dict) else a for a in c[k]] for k in ("after", "done_when") if c.get(k)}}
 
 
+def same(a: dict, b: dict) -> bool:
+    """Do two chore definitions say the same? An owner is a login, one account whatever its case:
+    the tracker spells it as GitHub does, which need not be as it was declared."""
+    def norm(c):
+        return {**c, "owner": c["owner"].lower()} if c.get("owner") else c
+    return norm(a) == norm(b)
+
+
 def open_ids(data: dict) -> set[str]:
     """Every open pull request the tracker knows: those it shows and those it hides. A hidden one is
     not in `prs`, and is as open as the rest."""
@@ -271,7 +279,7 @@ def prune(result: dict, data: dict) -> list[str]:
     # annotations newer than the snapshot) waits for the tracker to judge the new definition.
     current = result.get("chores", {})
     done = sorted(c["id"] for c in ((data.get("chores") or {}).get("declared") or [])
-                  if c["state"] == "done" and c["id"] in current and definition(c) == current[c["id"]])
+                  if c["state"] == "done" and c["id"] in current and same(definition(c), current[c["id"]]))
     for i in done:
         del result["chores"][i]
     return gone + [f"chore {i}" for i in done]

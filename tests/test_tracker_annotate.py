@@ -259,6 +259,14 @@ class Check(unittest.TestCase):
         data["chores"]["declared"][1].update(owner="alice", after=[{"id": "TauCetiWorker#1", "state": "open"}])
         self.assertEqual(annotate.notes_from_data(data)["chores"]["b"], {"text": "y", "owner": "alice", "after": ["TauCetiWorker#1"]})
 
+    def test_a_done_chore_whose_owner_the_tracker_spelled_as_github_does_is_dropped(self):
+        # The tracker files a chore for "cbirkbeck" under GitHub's spelling, CBirkbeck: still the same definition.
+        result = {"groups": [], "prs": {}, "chores": {"a": {"text": "x", "owner": "cbirkbeck"}, "b": {"text": "y", "owner": "alice"}}}
+        data = dict(DATA, chores={"declared": [{"id": "a", "text": "x", "owner": "CBirkbeck", "state": "done", "after": [], "done_when": []},
+                                               {"id": "b", "text": "y", "owner": "bob", "state": "done", "after": [], "done_when": []}], "pins": []})
+        self.assertEqual(annotate.prune(result, data), ["chore a"])
+        self.assertEqual(result["chores"], {"b": {"text": "y", "owner": "alice"}}, "another owner is another definition")
+
     def test_a_chore_declared_again_since_the_snapshot_judged_it_done_is_kept(self):
         import subprocess, tempfile
         done = {"id": "move-pin", "text": "Move the pin", "state": "done", "after": [],

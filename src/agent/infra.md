@@ -98,7 +98,7 @@ In `infra-prs.json` each pull request also has:
 `chores.json` (and `chores` in `infra-prs.json`) has two lists. `LOGIN.md` ends with the declared chores that
 name that login as `owner` and are due.
 
-`declared` are follow-ups someone wrote down, each with `text`, `owner` (may be absent), `after` (the pull
+`declared` are follow-ups someone wrote down, each with `text`, `owner` (may be absent; the login as GitHub spells it, which names its file), `after` (the pull
 requests it waits for, each with its `state`) and a `state`:
 
 | `state` | Meaning |

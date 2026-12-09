@@ -1,4 +1,5 @@
 import importlib.util
+import itertools
 import json
 from pathlib import Path
 import re
@@ -704,8 +705,8 @@ class Queues(unittest.TestCase):
 class GitHubStandIn:
     """build() against a stand-in for GitHub: `repos` maps a repository to its pull-request nodes."""
 
-    def run_build(self, repos, cache, cfg, fail=(), asked=None, **how):
-        def graphql(query, owner=None, name=None, after=None):
+    def run_build(self, repos, cache, cfg, fail=(), asked=None, notes=None, **how):
+        def graphql(query, owner=None, name=None, after=None, **_):
             if name in fail:
                 raise RuntimeError("no answer")
             nodes = repos[name]
@@ -721,7 +722,7 @@ class GitHubStandIn:
         real = tracker.graphql
         tracker.graphql = graphql
         try:
-            return tracker.build(cfg, {}, cache, **how)
+            return tracker.build(cfg, notes or {}, cache, **how)
         finally:
             tracker.graphql = real
 
@@ -1164,6 +1165,31 @@ class Incremental(GitHubStandIn, unittest.TestCase):
         out = self.run_build({"Mixed": [self.listed(3, [".github/ci.yml"], title="progress: a report", updatedAt=self.SOON)]}, cache, cfg, incremental=True)
         self.assertEqual(out["prs"], [])
 
+    def test_a_prerequisite_is_where_github_says_it_is_whether_or_not_it_is_still_infrastructure(self):
+        # The GPT review of a477018: closed with infrastructure changes, reopened with library changes
+        # only, then merged, stayed `check`. Every history of three runs, read incrementally and in full:
+        # each run, a chore after it is blocked while it is open, looked at once closed, due once merged.
+        notes = {"chores": {"after": {"text": "After it", "after": ["Mixed#3"]}, "until": {"text": "Until it", "done_when": ["Mixed#3"]}}}
+        kinds = [(state, files) for state in ("OPEN", "CLOSED", "MERGED") for files in ("infra", "lib")]
+        want = {"OPEN": ("blocked", "due"), "CLOSED": ("check", "due"), "MERGED": ("due", "done")}
+        histories = 0
+        for repo, cfg in (("Mixed", self.CFG_MIXED), ("Plain", self.CFG_ONE)):
+            ask = {k: dict(v, **{w: [f"{repo}#3"] for w in ("after", "done_when") if w in v}) for k, v in notes["chores"].items()}
+            for incremental in (True, False):
+                for history in itertools.product(kinds, repeat=3):
+                    if any(a[0] == "MERGED" and b[0] != "MERGED" for a, b in zip(history, history[1:])):
+                        continue   # a merge is final
+                    cache = {}
+                    for i, (state, files) in enumerate(history):
+                        at = f"2999-01-0{i + 1}T00:00:00Z"
+                        node = self.listed(3, [".github/ci.yml"] if files == "infra" else ["Lib/A.lean"], headRefOid=("e" if files == "infra" else "f") * 40,
+                                           state=state, updatedAt=at, closedAt=None if state == "OPEN" else at, mergedAt=at if state == "MERGED" else None)
+                        out = self.run_build({repo: [node]}, cache, cfg, notes={"chores": ask}, incremental=incremental)
+                        got = {c["id"]: c["state"] for c in out["chores"]["declared"]}
+                        self.assertEqual((got["after"], got["until"]), want[state], (repo, incremental, history[:i + 1]))
+                    histories += 1
+        self.assertEqual(histories, 2 * 2 * (4 * 4 * 6 + 4 * 2 * 2 + 2 * 2 * 2))
+
     def test_a_pull_request_that_closed_between_runs_moves_to_the_resolved(self):
         cache, asked = {}, []
         self.run_build({"Plain": [self.listed(3), self.listed(4)]}, cache, self.CFG_ONE, incremental=True)
@@ -1384,6 +1410,104 @@ class Chores(unittest.TestCase):
             self.assertIn("- `due` TauCetiProgress in the gate and the worker: TauCetiProgress main is at bbbbbbbbbbbb, 2 commits later.", everything)
             self.assertEqual([c["id"] for c in json.loads((Path(d) / "infra/alice.json").read_text())["chores"]], ["progress-pins"])
             self.assertEqual(json.loads((Path(d) / "infra/chores.json").read_text())["pins"][0]["state"], "due")
+
+    class FakeGitHub:
+        """`gh api graphql` as it answers: a reference that does not exist is an error for the whole
+        request (exit 1) that still carries the data of the others."""
+        PRS = {"TauCetiProgress": {12: "MERGED", 13: "OPEN", 14: "CLOSED"}, "TauCetiTools": {5: "MERGED"}}
+
+        def __init__(self, broken=()):
+            self.broken, self.calls = set(broken), 0
+
+        def __call__(self, args, capture_output=True, text=True):
+            import subprocess
+            self.calls += 1
+            query = next(a for a in args if a.startswith("query="))
+            name = next((a[5:] for a in args if a.startswith("name=")), None)
+            data, errors = {}, []
+            if name in self.broken:
+                return subprocess.CompletedProcess(args, 1, json.dumps({"data": None, "errors": [{"type": "INTERNAL", "message": "Something went wrong"}]}), "gh: Something went wrong")
+            if name is not None and name not in self.PRS:
+                data, errors = {"repository": None}, [{"type": "NOT_FOUND", "path": ["repository"], "message": "Could not resolve to a Repository"}]
+            elif name is not None:
+                data = {"repository": {}}
+                for alias, n in re.findall(r"(p\d+): pullRequest\(number: (\d+)\)", query):
+                    state = self.PRS[name].get(int(n))
+                    data["repository"][alias] = {"number": int(n), "state": state, "title": "t", "url": f"u/{n}", "mergedAt": "2026-12-08T00:00:00Z" if state == "MERGED" else None,
+                                                 "closedAt": None if state == "OPEN" else "2026-12-08T00:00:00Z"} if state else None
+                    if not state:
+                        errors.append({"type": "NOT_FOUND", "path": ["repository", alias], "message": f"Could not resolve to a PullRequest with the number of {n}."})
+            else:
+                for alias, who in re.findall(r'(u\d+): user\(login: "([^"]+)"\)', query):
+                    known = {"cbirkbeck": "CBirkbeck", "roed-math": "roed-math"}.get(who.lower())
+                    data[alias] = {"login": known} if known else None
+                    if not known:
+                        errors.append({"type": "NOT_FOUND", "path": [alias], "message": f"Could not resolve to a User with the login of '{who}'."})
+            body = json.dumps({"data": data, **({"errors": errors} if errors else {})})
+            return subprocess.CompletedProcess(args, 1 if errors else 0, body, "gh: " + errors[0]["message"] if errors else "")
+
+    def declared(self, notes, github, prs=()):
+        real = tracker.subprocess.run
+        tracker.subprocess.run = github
+        try:
+            return {c["id"]: c for c in tracker.chores(notes, list(prs), [], CFG, {})}
+        finally:
+            tracker.subprocess.run = real
+
+    def test_a_reference_that_does_not_exist_changes_only_the_chores_that_name_it(self):
+        # The GPT review of a477018: TauCetiProgress#12 merged, and a typo TauCetiProgress#999999999 beside it.
+        notes = {"chores": {"after": {"text": "a", "after": ["TauCetiProgress#12"]}, "until": {"text": "b", "done_when": ["TauCetiProgress#12"]},
+                            "typo": {"text": "c", "after": ["TauCetiProgress#999999999"]}}}
+        github = self.FakeGitHub()
+        by = self.declared(notes, github)
+        self.assertEqual({i: c["state"] for i, c in by.items()}, {"after": "due", "until": "done", "typo": "check"})
+        self.assertEqual(github.calls, 1, "a missing number is an answer, not a failure to retry")
+        # Every set of references, each in a chore of its own: a chore's state is the one it has alone.
+        refs = ["TauCetiProgress#12", "TauCetiProgress#13", "TauCetiProgress#14", "TauCetiProgress#999999999", "TauCetiTools#5", "TauCetiTools#77", "TauCetiNope#1"]
+        alone = {r: self.declared({"chores": {"x": {"text": "x", "after": [r]}}}, self.FakeGitHub())["x"]["state"] for r in refs}
+        self.assertEqual(alone, {"TauCetiProgress#12": "due", "TauCetiProgress#13": "blocked", "TauCetiProgress#14": "check", "TauCetiProgress#999999999": "check",
+                                 "TauCetiTools#5": "due", "TauCetiTools#77": "check", "TauCetiNope#1": "check"})
+        for k in range(2, len(refs) + 1):
+            for chosen in itertools.combinations(refs, k):
+                by = self.declared({"chores": {f"c{i}": {"text": r, "after": [r]} for i, r in enumerate(chosen)}}, self.FakeGitHub())
+                self.assertEqual({c["text"]: c["state"] for c in by.values()}, {r: alone[r] for r in chosen}, chosen)
+        # Any other error still fails the repository's request, and only that one.
+        by = self.declared({"chores": {f"c{i}": {"text": r, "after": [r]} for i, r in enumerate(refs)}}, self.FakeGitHub(broken={"TauCetiTools"}))
+        self.assertEqual({c["text"]: c["state"] for c in by.values()}, dict(alone, **{"TauCetiTools#5": "check"}))
+
+    def test_an_owner_is_one_account_whatever_the_case_it_is_written_in(self):
+        # The GPT review of a477018: a pull request by CBirkbeck and a chore for "cbirkbeck" made two feeds.
+        import tempfile
+        s = tracker.summarize("TauCetiWorker", pr(author={"login": "CBirkbeck"}), CFG)
+        s["group"] = None
+        s["action"] = tracker.action(s)
+        # alice pushed after CBirkbeck asked for changes: it waits on CBirkbeck
+        awaited = tracker.summarize("TauCetiWorker", pr(number=8, reviews={"nodes": [review("CBirkbeck", "2026-12-01T12:00:00Z", "CHANGES_REQUESTED", "9" * 40, "Please fix.")]}), CFG)
+        awaited["group"], awaited["action"] = None, tracker.action(awaited)
+        self.assertEqual(awaited["turn"]["on"], ["CBirkbeck"])
+        for rows in ([s], [awaited], []):
+            for spellings in (["cbirkbeck"], ["CBIRKBECK", "CBirkbeck"], ["cbirkbeck", "CBirkbeck", "cBiRkBeCk"]):
+                notes = {"chores": {f"c{i}": {"text": f"Chore {i}", "owner": w} for i, w in enumerate(spellings)}}
+                declared = list(self.declared(notes, self.FakeGitHub(), rows).values())
+                self.assertEqual({c["owner"] for c in declared}, {"CBirkbeck"}, (rows, spellings))
+                result = {"generated_at": "2026-12-09T00:00:00Z", "refresh_hours": 3, "failed": [], "collected": {}, "prs": rows, "chores": {"declared": declared, "pins": []}}
+                with tempfile.TemporaryDirectory() as d:
+                    tracker.write_queues(Path(d), result, "https://example.org/")
+                    people = json.loads((Path(d) / "infra/index.json").read_text())["people"]
+                    self.assertEqual([p for p in people if p.lower() == "cbirkbeck"], ["CBirkbeck"], (rows, spellings))
+                    mine = json.loads((Path(d) / "infra/CBirkbeck.json").read_text())
+                    self.assertEqual(len(mine["chores"]), len(spellings))
+                    self.assertEqual(len(mine["waiting_on_you"]) + len(mine["yours_waiting_on_others"]), len(rows))
+                    self.assertEqual(sorted(f.name for f in (Path(d) / "infra").glob("*irk*")), ["CBirkbeck.json", "CBirkbeck.md"])
+        # An owner GitHub does not know keeps the spelling declared, and still has one feed.
+        notes = {"chores": {"a": {"text": "a", "owner": "Nobody-Here"}, "b": {"text": "b", "owner": "nobody-here"}}}
+        declared = list(self.declared(notes, self.FakeGitHub()).values())
+        result = {"generated_at": "2026-12-09T00:00:00Z", "refresh_hours": 3, "failed": [], "collected": {}, "prs": [], "chores": {"declared": declared, "pins": []}}
+        with tempfile.TemporaryDirectory() as d:
+            tracker.write_queues(Path(d), result, "https://example.org/")
+            people = json.loads((Path(d) / "infra/index.json").read_text())["people"]
+            self.assertEqual(len(people), 1)
+            self.assertEqual(len(json.loads((Path(d) / f"infra/{people[0]}.json").read_text())["chores"]), 2)
 
     def test_an_owner_whose_only_work_is_a_chore_has_files(self):
         import tempfile

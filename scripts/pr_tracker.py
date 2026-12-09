@@ -87,7 +87,11 @@ def now_iso() -> str:
     return dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
-def graphql(query: str, **variables) -> dict:
+def graphql(query: str, missing: list | None = None, **variables) -> dict:
+    """GitHub's answer to a query. GitHub answers a reference that does not exist (a pull request
+    number, a login) with an error for the whole request that still carries the data of the rest:
+    with `missing` (a list) that is an answer, and the aliases not found are added to it. Any other
+    error is tried three times and then raised."""
     args = ["gh", "api", "graphql", "-f", f"query={query}"]
     for k, v in variables.items():
         if v is not None:
@@ -96,6 +100,15 @@ def graphql(query: str, **variables) -> dict:
         p = subprocess.run(args, capture_output=True, text=True)
         if p.returncode == 0:
             return json.loads(p.stdout)["data"]
+        if missing is not None:
+            try:
+                answer = json.loads(p.stdout)
+            except ValueError:
+                answer = {}
+            errors = answer.get("errors") or []
+            if answer.get("data") is not None and errors and all(e.get("type") == "NOT_FOUND" and e.get("path") for e in errors):
+                missing.extend(str(e["path"][-1]) for e in errors)
+                return answer["data"]
         log(f"graphql attempt {attempt + 1} failed: {p.stderr.strip()[:300]}")
     raise RuntimeError("GitHub GraphQL request failed three times")
 
@@ -876,14 +889,16 @@ def write_queues(out: Path, result: dict, site: str) -> None:
     qs = queues(result["prs"])
     declared = (result.get("chores") or {}).get("declared") or []
     # The owner of a chore that is due has a file even with no pull request waiting: without one,
-    # the index would say that nothing waits on them.
+    # the index would say that nothing waits on them. A login is one account whatever its case:
+    # a chore goes to the file its owner already has (`chores` spells owners as GitHub does).
+    spelled = {w.lower(): w for w in qs}
     for c in declared:
         if c.get("owner") and c["state"] in ("due", "check"):
-            qs.setdefault(c["owner"], {"waiting_on_you": [], "yours_waiting_on_others": []})
+            qs.setdefault(spelled.setdefault(c["owner"].lower(), c["owner"]), {"waiting_on_you": [], "yours_waiting_on_others": []})
     for who, q in qs.items():
-        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]*", who):
+        if not LOGIN.fullmatch(who):
             continue
-        mine = [c for c in declared if c.get("owner") == who and c["state"] in ("due", "check")]
+        mine = [c for c in declared if (c.get("owner") or "").lower() == who.lower() and c["state"] in ("due", "check")]
         (d / f"{who}.json").write_text(json.dumps({**head, "login": who, **q, "chores": mine}, separators=(",", ":")))
         text = markdown(f"Tau Ceti infrastructure pull requests: {who}", [
             ("Waiting on you", q["waiting_on_you"]), ("Yours, waiting on someone else", q["yours_waiting_on_others"])], result, site)
@@ -937,8 +952,9 @@ ID = re.compile(r"((?:[\w.-]+/)?[\w.-]+)#(\d+)")
 
 def states(ids: list[str], cfg: dict) -> dict[str, dict]:
     """{id: {"state": open | merged | closed, "at", "url", "title"}} for pull requests that are not
-    among the open rows or the recently closed ones: one request for a repository. One that does not
-    exist is left out."""
+    among the open rows or the recently merged ones: one request for a repository. One that does not
+    exist (a typo, an issue's number, a repository that is not there) is left out, and the others of
+    its request are kept; a request that fails otherwise leaves out its repository's."""
     by_repo: dict[str, list[int]] = {}
     for i in ids:
         m = ID.fullmatch(i)
@@ -949,8 +965,8 @@ def states(ids: list[str], cfg: dict) -> dict[str, dict]:
         owner, name = repo.split("/") if "/" in repo else (cfg["owner"], repo)
         parts = " ".join(f"p{n}: pullRequest(number: {n}) {{ number state title url mergedAt closedAt }}" for n in numbers)
         try:
-            data = graphql(FILES_QUERY % parts, owner=owner, name=name)["repository"]
-        except Exception as e:  # GitHub answers a missing number with an error for the whole request
+            data = graphql(FILES_QUERY % parts, missing=[], owner=owner, name=name)["repository"] or {}
+        except Exception as e:
             log(f"::warning::chores: could not read {repo} {numbers}: {e}")
             continue
         for v in data.values():
@@ -961,7 +977,24 @@ def states(ids: list[str], cfg: dict) -> dict[str, dict]:
     return out
 
 
-def chores(notes: dict, prs: list[dict], resolved: list[dict], cfg: dict, memo: dict, lookup=states) -> list[dict]:
+LOGIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*")
+
+
+def accounts(logins: list[str], cfg: dict) -> dict[str, str]:
+    """{login as written: as GitHub spells it} for the logins GitHub knows: one request. GitHub does
+    not tell logins apart by case; a file named for one has to be spelled as GitHub spells it."""
+    logins = [w for w in logins if LOGIN.fullmatch(w)]
+    if not logins:
+        return {}
+    try:
+        data = graphql("query { %s }" % " ".join(f'u{i}: user(login: "{w}") {{ login }}' for i, w in enumerate(logins)), missing=[])
+    except Exception as e:
+        log(f"::warning::chores: could not ask how {', '.join(logins)} are spelled: {e}")
+        return {}
+    return {w: data[f"u{i}"]["login"] for i, w in enumerate(logins) if (data.get(f"u{i}") or {}).get("login")}
+
+
+def chores(notes: dict, prs: list[dict], resolved: list[dict], cfg: dict, memo: dict, lookup=states, spell=accounts) -> list[dict]:
     """The declared chores (the annotations' `chores`), each with where it stands:
 
       blocked   a pull request it comes `after` is still open
@@ -969,19 +1002,34 @@ def chores(notes: dict, prs: list[dict], resolved: list[dict], cfg: dict, memo: 
       check     one of them was closed without merging, or cannot be found: someone has to look
       done      every pull request of its `done_when` has merged; the next annotation pass drops it
 
-    A chore with no `after` is due from the start. `memo` (kept in the cache) remembers pull requests
-    found merged, which cannot change, so each is asked after once. One closed without merging can be
-    reopened, and later merge: like an open one it is asked after again on every run, when it is not
-    among the rows."""
+    A chore with no `after` is due from the start. A pull request's state is what this run read of
+    it: its row, or GitHub's answer when it has none. Only a merge, which cannot change, is carried
+    from earlier runs (the recently resolved, and `memo`, kept in the cache): each is asked after once.
+    One closed without merging can reopen, and stop being infrastructure (it then leaves the rows and
+    keeps its old resolution), and merge: it is asked after on every run while it has no row, and the
+    closure on record stands in only when GitHub cannot be asked.
+
+    `owner` is spelled as GitHub spells the account (`spell`), whatever case the annotation wrote it
+    in: as the rows spell it, or as GitHub answers for one with no row. Files are named after it."""
     known = {p["id"]: {"state": "open", "url": p["url"], "at": None} for p in prs}
-    known.update({r["id"]: {"state": r["outcome"], "url": r["url"], "at": r["at"]} for r in resolved})
+    known.update({r["id"]: {"state": "merged", "url": r["url"], "at": r["at"]} for r in resolved if r["outcome"] == "merged"})
+    closed = {r["id"]: {"state": r["outcome"], "url": r["url"], "at": r["at"]} for r in resolved if r["outcome"] != "merged"}
     declared = notes.get("chores") or {}
     for i in [i for i, s in memo.items() if s["state"] != "merged"]:
         del memo[i]  # an earlier version remembered closed ones too
     wanted = sorted({i for c in declared.values() for i in (c.get("after") or []) + (c.get("done_when") or [])} - set(known) - set(memo))
     asked = lookup(wanted, cfg) if wanted else {}
     memo.update({i: s for i, s in asked.items() if s["state"] == "merged"})
-    found = {**asked, **memo, **known}
+    found = {**closed, **asked, **memo, **known}
+    spelled = {}
+    for p in prs:
+        for w in [p.get("author")] + list((p.get("turn") or {}).get("on") or []):
+            if w:
+                spelled.setdefault(w.lower(), w)
+    unspelled = sorted({c["owner"] for c in declared.values() if c.get("owner") and c["owner"].lower() not in spelled})
+    if unspelled:
+        for w, as_github in spell(unspelled, cfg).items():
+            spelled.setdefault(w.lower(), as_github)
     out = []
     for ident, c in declared.items():
         def of(ids):
@@ -995,7 +1043,8 @@ def chores(notes: dict, prs: list[dict], resolved: list[dict], cfg: dict, memo: 
             state = "check"
         else:
             state = "due"
-        out.append({"id": ident, "text": c["text"], "owner": c.get("owner"), "state": state, "after": after, "done_when": done,
+        owner = spelled.get(c["owner"].lower(), c["owner"]) if c.get("owner") else None
+        out.append({"id": ident, "text": c["text"], "owner": owner, "state": state, "after": after, "done_when": done,
                     "since": max((a["at"] or "" for a in after), default="") or None if state == "due" else None})
     order = {"due": 0, "check": 1, "blocked": 2, "done": 3}
     return sorted(out, key=lambda c: (order[c["state"]], c["since"] or "", c["id"]))

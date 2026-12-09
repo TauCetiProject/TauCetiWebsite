@@ -48,6 +48,14 @@ pins are; `chores`: the chores could not be worked out at all) and `last_read`, 
 the files show that last answer, and `complete` is false while `unread` is not empty. Each Markdown file says
 the same as its JSON sibling, in an **Incomplete** paragraph at the top.
 
+The two copies are made by separate runs, and each keeps its own last read of a repository it could not read.
+So a later `generated_at` does not make every entry newer: for a repository in the data branch's `failed`, its
+entries are as old as that `last_read`, and the site's copy may have read it later. You cannot merge the two
+files (a person's file mixes repositories). When the repository you care about is in `failed` in the copy you
+read, fetch the other copy and compare when each read it: `generated_at` if it is not in that copy's `failed`,
+otherwise its `last_read` there. Use the copy that read it later for that repository's entries, tell your person
+which copy and time you used, and check the pull request on GitHub before acting.
+
 A login with nothing waiting on it and no open pull request has no file. A 404 for `LOGIN.json` therefore
 means an empty list only if `index.json` has `"complete": true`; read `index.json` first if you get one.
 

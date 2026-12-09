@@ -3,17 +3,25 @@
 
    The snapshot comes from two places. The site's own copy (data/infra-prs.json) is made when the
    site is built, hours apart, and always renders. The copy on the data branch (its address is the
-   snapshot's `live`) is rewritten every few minutes without a build; the page shows whichever is
-   newer and looks again every five minutes. On top of either, the page asks GitHub directly what
-   has changed since the snapshot, within what GitHub allows a browser that is not signed in: one
-   search each time (its own allowance), and a few questions about single pull requests out of
-   sixty an hour for the reader's address. When that is used up the page says so and shows the
-   snapshot as it is. */
+   snapshot's `live`) is rewritten every few minutes without a build, and the page looks for it
+   again every five minutes. The two are made by separate runs from separate caches, and a run that
+   cannot read a repository carries that repository's rows from its own last read, so a copy is not
+   one reading of GitHub but one per repository, each with its own time (`collected`). The page
+   holds, for each repository, the rows and closed entries of the copy that read it last, whichever
+   copy that is and in whatever order the copies come; the settings and the chores are the newest
+   copy's. On top of that, the page asks GitHub directly what has changed since, within what GitHub
+   allows a browser that is not signed in: one search each time (its own allowance), and a few
+   questions about single pull requests out of sixty an hour for the reader's address. When that is
+   used up the page says so and shows the snapshot as it is. */
 document.addEventListener("DOMContentLoaded", function () {
   "use strict";
   var TC = window.TC;
   var FILTERS = ["person", "role", "repo", "show", "group"];
-  var data = null;
+  // What is shown (`data`): the newest copy's settings (`frame`: repositories, groups, how often it is
+  // remade, which copy it is, and its chores), with each repository's rows, closed entries and hidden
+  // pull requests from `held`.
+  var data = null, frame = null;
+  var held = {};   // repository -> {at, received, source, rows: {id: row}, closures: {id: entry}, hidden: {id: entry}}: its latest read (by `at`, when the run began) among the copies received
 
   function state() {
     var s = {};
@@ -45,43 +53,53 @@ document.addEventListener("DOMContentLoaded", function () {
     var m = Math.round(ms / 60000);
     return m < 60 ? m + " min" : Math.floor(m / 60) + " h " + (m % 60) + " min";
   }
-  // What GitHub has said since the snapshot, kept so that the newest word about each pull request
-  // stands whatever happens after it. Every word is an observation of one pull request: its state and
-  // GitHub's own update time for it (`updated`). The snapshot's word is one too: its row (open), or
-  // its entry among the closed ones (that entry's `updated`; an older snapshot's has only the time it
-  // closed). Of two words the later time wins (`above`). Two changes in one second share a time: then
-  // a merge wins, since GitHub never reopens a merged pull request (an "open" at the same second is a
-  // copy that lags behind), and otherwise the word read later (`seq`, the page's own order of events):
-  // answers in the order their questions were asked, and the snapshot's word after the questions asked
-  // before the page received it if the run began reading its repository after that second (it then
-  // saw the whole second), before every question if not. So a search that fails, one that leaves a
-  // pull request out (it lists the latest 100), an answer that arrives after a later one, or one asked
-  // about a snapshot that has since been replaced, takes nothing back; and everything the page says of
-  // a pull request (its row's mark, the count of changed ones, the opened and reopened ones) is its
-  // newest word (`view`).
+  // What GitHub has said, kept so that the newest word about each pull request stands whatever
+  // happens after it. Every word is an observation of one pull request: its state and GitHub's own
+  // update time for it (`updated`). What a copy of the snapshot lists is a word too, read when that
+  // copy read its repository (`collectedAt`): a row (open), an entry among the closed ones (that
+  // entry's `updated`; an older snapshot's has only the time it closed), and, of one that the read
+  // the page holds of its repository does not list, that it was not open then. The words of every
+  // copy count, not only of the one whose rows are shown: two runs that overlap cannot tell which of
+  // them read a repository last. Of two words the later time wins (`above`). Two changes in one
+  // second share a time: then a merge wins, since GitHub never reopens a merged pull request (an
+  // "open" at the same second is a copy that lags behind), and otherwise the word read later (`seq`,
+  // the page's own order of events): answers in the order their questions were asked, and a copy's
+  // word after the questions asked before the page first received that read of its repository if the
+  // read began after that second (it then saw the whole second), before every question if not; "not
+  // listed" loses to any word from its own second. So a copy that read a repository earlier than the
+  // read held, a search that fails, one that leaves a pull request out (it lists the latest 100), an
+  // answer that arrives after a later one, or one asked before a newer read came, takes nothing back;
+  // and everything the page says of a pull request (its row's mark, the count of changed ones, the
+  // opened and reopened ones) is its newest word (`view`).
   var found = {};    // id -> {state: "open" | "merged" | "closed", updated, seq, url, title, author, created}: the newest word of any search
   var details = {};  // id -> {head, state, draft, at, updated, seq, url, title, author, created}: the newest answer about that pull request alone; {error, at, seq} while there is none
   var searched = null;   // the outcome of the latest search about the snapshot shown: {more} or {error}; null before one has finished
-  var issued = 0, told = 0, received = 0;   // questions asked of GitHub and snapshots received so far (each answer carries its question's number), which search `searched` is from, and the number of the snapshot shown
-  var rows = {}, closures = {};   // id -> the snapshot's row; id -> its entry among the closed ones
+  var said = {};     // id -> {state, updated, seq, at, head (a row's), row (that row), url, title, author, created}: the newest word of any copy received
+  var reads = {};    // "repository time" -> the number under which the page first received that read of the repository, in whichever copy
+  var issued = 0, told = 0;   // questions asked of GitHub and copies with a read new to the page so far (each answer and each read carries its number), and which search `searched` is from
+  var rows = {}, closures = {};   // id -> its row; id -> its entry among the closed ones (of the repositories shown, as `held` has them)
   var budget = { remaining: null, reset: 0 };   // GitHub's allowance for this reader's address, as its last answer gave it
-  var sourceNote = "";   // why the copy shown is not the data branch's, when it is not
+  var sourceNote = "";   // why the newest copy is not the data branch's, when it is not: "older" (as last read) or "unread" (the last try failed)
   var DETAILS_EACH = 8, KEEP_BACK = 15;   // single pull requests asked about unprompted each round; questions left for the reader's own clicks
 
   function clock(ms) { return new Date(ms).toISOString().slice(11, 16) + " UTC"; }
-  // How old the snapshot may get before it is called stale: three refreshes it should have had.
+  function when(iso) { return iso.replace("T", " ").slice(0, 16) + " UTC"; }
+  // How old the snapshot may get before it is called stale: three refreshes it should have had. Its
+  // age is its oldest repository's (one never read has no rows to be stale).
   function due() { return (data.refresh_minutes || data.refresh_hours * 60) * 60000; }
-  function stale() { return Date.now() - new Date(data.generated_at).getTime() > 3 * due(); }
+  function tooOld(at) { return Date.now() - new Date(at).getTime() > 3 * due(); }
+  function oldest(repos) { return (repos || data.repos).map(readAt).filter(Boolean).reduce(function (a, b) { return a < b ? a : b; }, data.generated_at); }
+  function stale() { return tooOld(oldest()); }
   // What GitHub last said of the allowance holds until it starts afresh; after that nothing is known.
   function low(n) { return budget.remaining !== null && Date.now() < budget.reset && budget.remaining <= n; }
   function limited() { return low(0); }
 
   function ageBox() {
-    var s = state(), old = Date.now() - new Date(data.generated_at).getTime();
+    var s = state(), now = Date.now();
     var infra = data.repos.filter(function (r) { return data.mixed.indexOf(r) < 0; });
     var scope = s.repo ? [s.repo] : null;
     function link(text, href) { return TC.el("a", { href: href, text: text }); }
-    var links = [link("everything changed since this snapshot", search(["updated:>" + data.generated_at], scope || infra)),
+    var links = [link("everything changed since this snapshot", search(["updated:>" + oldest(scope || infra)], scope || infra)),
       link("all open pull requests", search(["is:open"], scope || infra))];
     if (s.person) {
       links.push(link("open, by " + s.person, search(["is:open", "author:" + s.person], scope)),
@@ -89,19 +107,38 @@ document.addEventListener("DOMContentLoaded", function () {
         link("open, involving " + s.person, search(["is:open", "involves:" + s.person], scope)));
     }
     var every = data.refresh_minutes && data.refresh_minutes < 120 ? data.refresh_minutes + " minutes" : data.refresh_hours + " hours";
-    var kids = [TC.el("b", { id: "infra-age-line", text: "Read from GitHub " + duration(old) + " ago, at " + data.generated_at.replace("T", " ").slice(0, 16) + " UTC." }),
+    // How old each repository's rows are: one time when they share it; otherwise the range, the older
+    // repositories by name (oldest first) and the newest read as "the others".
+    var byTime = {};
+    data.repos.forEach(function (r) { var at = readAt(r); if (at) (byTime[at] = byTime[at] || []).push(short(r)); });
+    var times = Object.keys(byTime).sort();
+    function ago(at) { return duration(now - new Date(at).getTime()); }
+    var line = times.length < 2 ? "Read from GitHub " + ago(times[0] || data.generated_at) + " ago, at " + when(times[0] || data.generated_at) + "."
+      : "Read from GitHub between " + ago(times[0]) + " and " + ago(times[times.length - 1]) + " ago: " + times.map(function (t, i) {
+        return (i === times.length - 1 ? "the others" : byTime[t].join(", ")) + " at " + (i && t.slice(0, 10) === times[0].slice(0, 10) ? clock(new Date(t).getTime()) : when(t));
+      }).join(", ") + ".";
+    // Not read by the newest run: their rows are from an earlier read, this copy's or the other's.
+    var behind = data.repos.filter(function (r) { return readAt(r) < data.generated_at; });
+    var old = data.repos.filter(function (r) { return readAt(r) && tooOld(readAt(r)); });
+    function copy(source) { return source === "live" ? "the frequently refreshed copy" : "the copy made when the site was last built"; }
+    var fromLive = data.repos.filter(function (r) { return (holding(r) || {}).source === "live"; }).map(short);
+    var note = sourceNote === "unread" ? "the frequently refreshed copy could not be read"
+      : sourceNote === "older" ? "the frequently refreshed copy is older" + (fromLive.length ? ", but read " + fromLive.join(", ") + " later" : " still") : "";
+    var kids = [TC.el("b", { id: "infra-age-line", text: line }),
       document.createTextNode(" " + (data.source === "live" ? "This is the frequently refreshed copy, rewritten about every " + every
-        : "This is the copy made when the site was last built, about every " + every + (sourceNote ? " (" + sourceNote + ")" : "")) +
-        (stale() ? ". It is older than it should be: the refresh has not run, and a row may no longer be true. Check a pull request on GitHub before acting on it" : "") + "." +
-        (data.failed.length ? " Not read this time: " + data.failed.map(function (r) {
-          var at = data.collected && data.collected[r];
-          return short(r) + (at ? " (its rows are from " + at.replace("T", " ").slice(0, 16) + " UTC)" : " (no rows)");
+        : "This is the copy made when the site was last built, about every " + every + (note ? " (" + note + ")" : "")) +
+        (tooOld(data.generated_at) ? ". It is older than it should be: the refresh has not run, and a row may no longer be true. Check a pull request on GitHub before acting on it"
+          : old.length ? ". The rows of " + old.map(short).join(", ") + " are older than they should be: the refresh has not been able to read " + (old.length > 1 ? "them" : "it") +
+            ", and a row may no longer be true. Check a pull request on GitHub before acting on it" : "") + "." +
+        (behind.length ? " Not read this time: " + behind.map(function (r) {
+          var h = holding(r);
+          return short(r) + (h ? " (its rows are from " + when(h.at) + (h.source && h.source !== data.source ? ", in " + copy(h.source) : "") + ")" : " (no rows)");
         }).join(", ") + "." : ""))];
     var since = changes(), n = Object.keys(since.changed).length, known = n || since.opened.length;
     if (limited()) kids.push(TC.el("span", { id: "infra-limited", text: " GitHub answers no more questions from your address until " + clock(budget.reset) +
       " (it allows sixty an hour to a browser that is not signed in), so nothing below is checked against it until then." }));
     else if (searched && searched.error) kids.push(document.createTextNode(" GitHub could not be asked what has changed since (" + searched.error + ")" +
-      (known ? "; what is marked below is what it said when last asked" : "") + "."));
+      (known ? "; what is marked below is what was known before" : "") + "."));
     if (searched && !searched.error || known) {
       kids.push(document.createTextNode(" Since then, in the infrastructure repositories: " + (n ? n + " of these pull requests changed (marked below)" : "none of these pull requests changed") +
         (since.opened.length ? ", and " + since.opened.length + " opened or reopened" : "") + (searched && searched.more ? "; GitHub listed only the latest 100 changes" : "") + "."));
@@ -142,28 +179,29 @@ document.addEventListener("DOMContentLoaded", function () {
     }, function (e) { answered(pr.id, { error: e.message || String(e), at: Date.now(), seq: seq }); });
   }
   // Is word `a` newer than word `b`? The later update time; at the same second a merge, then the
-  // one read later.
+  // one read later; of two copies' words that this does not order, the one whose read began later.
   function above(a, b) {
     if (a.updated !== b.updated) return a.updated > b.updated;
     if ((a.state === "merged") !== (b.state === "merged")) return a.state === "merged";
-    return a.seq > b.seq;
+    return a.seq !== b.seq ? a.seq > b.seq : (a.at || "") > (b.at || "");
   }
-  // The snapshot's word on a pull request: its row, or its entry among the closed ones. It was read
-  // after the questions asked before the page received the snapshot when the run began reading the
-  // repository after the word's second; otherwise it counts as read before any question.
+  // The snapshots' word on a pull request: the newest of what every copy received said of it (`said`:
+  // a row, or an entry among the closed ones), against what the read held of its repository says when
+  // that does not list it: that it was not open when read (`state` "absent", as of the read's time,
+  // losing to any word from that second; not said of a mixed repository, which lists only some of its
+  // pull requests, or of one it hides). Of a repository never read it says nothing.
   function base(id) {
-    var r = rows[id], c = closures[id], at = readAt(repoOf(id));
-    function said(state, updated) { return { state: state, updated: updated, seq: at > updated ? received : 0 }; }
-    var open = r && Object.assign(said("open", r.updated || ""), { head: r.head, row: true });
-    var shut = c && said(c.outcome === "merged" ? "merged" : "closed", c.updated || c.at || "");
-    return open && shut ? (above(shut, open) ? shut : open) : open || shut || null;
+    var repo = repoOf(id), h = holding(repo), w = data.repos.indexOf(repo) >= 0 ? said[id] : null;
+    var quiet = h && !h.rows[id] && !h.closures[id] && !h.hidden[id] && data.mixed.indexOf(repo) < 0 ? { state: "absent", updated: h.at, seq: -1 } : null;
+    return w && quiet ? (above(quiet, w) ? quiet : w) : w || quiet || null;
   }
   // Keep an answer about one pull request unless something newer is known of it: an earlier answer
   // that arrives after a later one, or one older than the snapshot's word, changes nothing. A question
   // GitHub did not answer leaves the last answer it did give (and is mentioned with it, when it was
-  // asked after it).
+  // asked after it), unless a newer read of the repository has outdated that answer.
   function answered(id, d) {
     var had = details[id], b = base(id);
+    if (had && !had.error && b && above(b, had)) had = null;
     if (d.error) {
       if (had && !had.error) { if (d.seq > had.seq) had.failed = d; }
       else if (!had || d.seq > had.seq) details[id] = d;
@@ -172,42 +210,48 @@ document.addEventListener("DOMContentLoaded", function () {
       details[id] = d;
     }
   }
-  // The newest word on a pull request: the snapshot's, the latest answer about it alone, or a search's.
-  // A search word that is the same as the answer (same time, same state) says less (no head): the
-  // answer stands.
+  // The newest word on a pull request: the snapshots', the latest answer about it alone, or a search's.
+  // A search word that is the same as one that tells the head (an answer, or a copy's row: same time,
+  // same state) says less: that one stands.
   function view(id) {
     var best = base(id), d = details[id], f = found[id];
     if (d && !d.error && (!best || above(d, best))) best = d;
-    if (f && (!best || above(f, best)) && !(best === d && f.updated === d.updated && f.state === d.state)) best = f;
+    if (f && (!best || above(f, best)) && !(best && best.head && f.updated === best.updated && f.state === best.state)) best = f;
     return best;
   }
   // What a row shows besides itself: the newest word, when that is not the row; and whether it says
   // the pull request changed (closed, new commits, or updated after the row was read).
-  function newer(pr) { var v = view(pr.id); return v && !v.row ? v : null; }
+  function newer(pr) { var v = view(pr.id); return v && v.row !== pr ? v : null; }
   function moved(pr, v) { return !!v && (v.state !== "open" || !!(v.head && pr.head && v.head !== pr.head) || v.updated > (pr.updated || "")); }
   function repoOf(id) { return id.slice(0, id.lastIndexOf("#")); }
-  // When the snapshot last read a repository: when its run began, or for one it could not read this
-  // time, when the run that read its rows began; "" when none has. A pull request it does not list was
-  // not open then, which outweighs a word from before that second, not one from it; of a repository
-  // never read, it says nothing.
-  function readAt(repo) { return data.failed.indexOf(repo) < 0 ? data.generated_at : data.collected && data.collected[repo] || ""; }
+  // The read of a repository the page holds, if the repository is shown; and when that read began
+  // ("" when no copy has read it).
+  function holding(repo) { return data.repos.indexOf(repo) >= 0 && held[repo] || null; }
+  function readAt(repo) { var h = holding(repo); return h ? h.at : ""; }
+  // When a copy's rows of a repository were read: when its run began, for one it read; for one it
+  // could not read, when the run that read the rows it carries began ("" when none has).
+  function collectedAt(d, repo) {
+    var at = d.collected && d.collected[repo];
+    return (d.failed || []).indexOf(repo) < 0 ? at || d.generated_at : at || "";
+  }
   // What changed since the snapshot, in the repositories the search covers: {changed: {id: "merged" |
   // "closed" | "updated"}, at: {id: its updated_at}, opened: [...]}. Each from the newest word.
   function changes() {
     var hidden = {}, out = { changed: {}, at: {}, opened: [] }, seen = {};
     // A hidden pull request is open and deliberately not shown: an update to it is not news.
     (data.hidden || []).forEach(function (h) { hidden[h.id] = true; });
-    Object.keys(found).concat(Object.keys(details), Object.keys(rows)).forEach(function (id) {
+    Object.keys(found).concat(Object.keys(details), Object.keys(said)).forEach(function (id) {
       if (seen[id] || hidden[id] || data.mixed.indexOf(repoOf(id)) >= 0) return;
       seen[id] = true;
       var v = view(id);
       if (rows[id]) {
         if (moved(rows[id], newer(rows[id]))) { out.changed[id] = v.state === "open" ? "updated" : v.state; out.at[id] = v.updated; }
       }
-      // Open, newer than whatever the snapshot says of it, and not on the page: opened since the
-      // snapshot, or reopened (every pull request of these repositories is listed, open or closed in
-      // the last days, so there is no other way to be missing).
-      else if (v && v.state === "open" && (closures[id] || v.updated >= readAt(repoOf(id))))
+      // Open, newer than whatever the snapshot says of it (its closed entry, or that it was not open
+      // when its repository was read), and not on the page: opened since, or reopened (every pull
+      // request of these repositories is listed, open or closed in the last days, so there is no
+      // other way to be missing).
+      else if (v && v.state === "open")
         out.opened.push({ id: id, url: v.url, title: v.title, author: v.author, reopened: !!closures[id] || v.created < readAt(repoOf(id)), updated: v.updated });
     });
     out.opened.sort(function (a, b) { return a.updated < b.updated ? 1 : a.updated > b.updated ? -1 : 0; });
@@ -225,13 +269,12 @@ document.addEventListener("DOMContentLoaded", function () {
     }, Promise.resolve());
   }
 
-  // One unauthenticated search: what changed in the infrastructure repositories since the snapshot
-  // (since its rows were read, for a repository it could not read this time; for one never read, what
-  // earlier searches found there is kept instead).
+  // One unauthenticated search: what changed in the infrastructure repositories since the oldest read
+  // of them the page holds (for one never read, what earlier searches found there is kept instead).
   // TauCeti and TauCetiRoadmap are left out: far more than one page of their pull requests changes.
   function liveCheck() {
     var infra = data.repos.filter(function (r) { return data.mixed.indexOf(r) < 0; }), snap = data, n = ++issued;
-    var since = infra.map(readAt).filter(Boolean).reduce(function (a, b) { return a < b ? a : b; }, data.generated_at);
+    var since = oldest(infra);
     var q = ["is:pr", "updated:>" + since].concat(infra.map(function (r) { return "repo:" + slug(r); })).join(" ");
     // What the page says of the search is the latest one's about the snapshot shown; the words of
     // every search are kept, by the rule above.
@@ -310,7 +353,8 @@ document.addEventListener("DOMContentLoaded", function () {
       else if (d.head && pr.head && d.head !== pr.head) pill("warning", "new commits since", when);
       else if (d.updated > (pr.updated || "")) pill("warning", "changed since", "No new commits: a comment, a review, a label or an edit. " + when);
       else pill("good", "unchanged", when);
-    } else if (moved(pr, v)) pill(v.state === "open" ? "warning" : "critical", v.state === "open" ? "changed since" : v.state + " since", "After this snapshot was taken; the row shows the earlier state");
+    } else if (moved(pr, v)) pill(v.state === "open" ? "warning" : "critical", v.state !== "open" ? v.state + " since" : v.head && pr.head && v.head !== pr.head ? "new commits since" : "changed since",
+      "After this snapshot was taken; the row shows the earlier state");
     else if (d && d.error) pill("", "not checked", "GitHub could not be asked (" + d.error + ")");
     return out;
   }
@@ -472,19 +516,67 @@ document.addEventListener("DOMContentLoaded", function () {
       TC.el("h3", { text: "Merged (" + merged.length + ")" }), TC.el("ul", { class: "resolved" }, merged.map(item)));
   }
 
-  // Show a snapshot: the first one, or a newer one that replaces it.
+  // Take what a copy has that the page does not: its words on every pull request it lists, by the
+  // rule above; a repository's rows, closed entries and hidden pull requests, whole, when the copy
+  // read it later than the read held (`collectedAt`; one read as late or earlier changes nothing of
+  // it); and its settings (and chores) when it was made later than the newest copy so far. A read the
+  // page has had before, in this copy or another (a run that could not read a repository carries its
+  // last read of it), keeps the number it first came under. Says whether anything changed.
+  function take(d) {
+    var n = 0, changed = false, fresh = [];
+    (d.repos || []).forEach(function (r) {
+      var at = collectedAt(d, r), k = r + " " + at;
+      if (!at) return;
+      if (!reads[k]) reads[k] = n = n || ++issued;
+      if (!held[r] || at > held[r].at) fresh.push(r);
+    });
+    function offer(x, w) {
+      var at = collectedAt(d, x.repo);
+      if (!at || (d.repos || []).indexOf(x.repo) < 0) return;
+      w.seq = at > w.updated ? reads[x.repo + " " + at] : 0; w.at = at;
+      if (!said[x.id] || above(w, said[x.id])) { said[x.id] = w; changed = true; }
+    }
+    d.prs.forEach(function (p) { offer(p, { state: "open", updated: p.updated || "", head: p.head, row: p, url: p.url, title: p.title, author: p.author, created: p.created }); });
+    (d.resolved || []).forEach(function (c) { offer(c, { state: c.outcome === "merged" ? "merged" : "closed", updated: c.updated || c.at || "", url: c.url, title: c.title, author: c.author }); });
+    fresh.forEach(function (r) {
+      var at = collectedAt(d, r), h = held[r] = { at: at, received: reads[r + " " + at], source: d.source, rows: {}, closures: {}, hidden: {} };
+      d.prs.forEach(function (p) { if (p.repo === r) h.rows[p.id] = p; });
+      (d.resolved || []).forEach(function (c) { if (c.repo === r) h.closures[c.id] = c; });
+      (d.hidden || []).forEach(function (x) { if (x.repo === r) h.hidden[x.id] = x; });
+      // A question GitHub did not answer was about the rows before.
+      Object.keys(details).forEach(function (id) { if (details[id].error && repoOf(id) === r) delete details[id]; });
+    });
+    var framed = !frame || d.generated_at > frame.generated_at;
+    if (!fresh.length && !framed) return changed;
+    if (framed) frame = d;
+    var shown = frame.repos.filter(function (r) { return held[r]; });
+    function all(key) { return [].concat.apply([], shown.map(function (r) { return Object.keys(held[r][key]).map(function (id) { return held[r][key][id]; }); })); }
+    data = Object.assign({}, frame, {
+      prs: all("rows").sort(function (a, b) { return a.repo < b.repo ? -1 : a.repo > b.repo ? 1 : b.number - a.number; }),
+      resolved: all("closures").sort(function (a, b) { return a.at < b.at ? 1 : a.at > b.at ? -1 : 0; }),
+      hidden: all("hidden"),
+    });
+    rows = {}; closures = {};
+    data.prs.forEach(function (p) { rows[p.id] = p; });
+    data.resolved.forEach(function (c) { closures[c.id] = c; });
+    // How the last search went was about what was shown before.
+    searched = null;
+    return true;
+  }
+
+  // Show a copy: the first one, or what a later one has that is newer.
   var wired = false;
-  function use(d) {
-    data = d;
-    var prs = d.prs, people = {}, chosen = wired ? state() : null;
+  function use(d) { return take(d) && show(); }
+  function show() {
+    var prs = data.prs, people = {}, chosen = wired ? state() : null;
     prs.forEach(function (p) { people[p.author] = 1; p.turn.on.forEach(function (w) { people[w] = 1; }); });
     function options(sel, first, values, text) {
       sel.replaceChildren.apply(sel, [sel.options[0]].concat(values.map(function (v) { return TC.el("option", { value: v, text: text ? text(v) : v }); })));
     }
     options(TC.$("#f-person"), null, Object.keys(people).sort(function (a, b) { return a.toLowerCase() < b.toLowerCase() ? -1 : 1; }));
-    options(TC.$("#f-repo"), null, d.repos, short);
-    // The same filters as before the newer snapshot came, where they still exist; then the URL's,
-    // which can name a person or a repository that only the newer snapshot has.
+    options(TC.$("#f-repo"), null, data.repos, short);
+    // The same filters as before the newer copy came, where they still exist; then the URL's, which
+    // can name a person or a repository that only the newer copy has.
     if (chosen) FILTERS.forEach(function (k) { var el = TC.$("#f-" + k); if (Array.prototype.some.call(el.options, function (o) { return o.value === chosen[k]; })) el.value = chosen[k]; });
     readHash();
     function count(f) { return prs.filter(f).length; }
@@ -492,26 +584,17 @@ document.addEventListener("DOMContentLoaded", function () {
     TC.set("ready", TC.fmt(count(function (p) { return p.ready; })), count(function (p) { return p.ready && p.turn.approved_by.length && !p.turn.stale_approval.length; }) + " of them approved");
     TC.set("author", TC.fmt(count(function (p) { return p.turn.who === "author" && !p.draft; })), "not counting drafts");
     TC.set("reviewer", TC.fmt(count(function (p) { return p.turn.who === "reviewer"; })), count(function (p) { return p.turn.code_only; }) + " pushed without a reply");
-    TC.set("resolved", TC.fmt(d.resolved.length), "in the last " + d.resolved_days + " days");
-    // What GitHub said about the snapshot before stays where it is newer than this one's word (its
-    // row, its closed entry, or for one it does not list, that it was not open when read); a question
-    // it did not answer, and how the last search went, were about the snapshot before.
-    rows = {}; closures = {}; received = ++issued;
-    prs.forEach(function (p) { rows[p.id] = p; });
-    (d.resolved || []).forEach(function (r) { closures[r.id] = r; });
-    function superseded(id, x) { var b = base(id); return b ? !above(x, b) : x.updated < readAt(repoOf(id)); }
-    Object.keys(details).forEach(function (id) { if (details[id].error || superseded(id, details[id])) delete details[id]; });
-    Object.keys(found).forEach(function (id) { if (superseded(id, found[id])) delete found[id]; });
-    searched = null;
+    TC.set("resolved", TC.fmt(data.resolved.length), "in the last " + data.resolved_days + " days");
     render();
     resolved();
     chores();
     wired = true;
+    return true;
   }
   // What has changed since the snapshot shown, as far as GitHub will say.
   function ask() { return limited() ? Promise.resolve(ageBox()) : liveCheck().then(render).then(refine).then(render); }
 
-  // The data branch's copy, if it can be read in a few seconds and is newer than what is shown.
+  // The data branch's copy, if it can be read in a few seconds: what it read later than the page holds.
   function fresher() {
     if (!data.live) return Promise.resolve(false);
     var stop = new AbortController(), timer = setTimeout(function () { stop.abort(); }, 8000);
@@ -520,14 +603,14 @@ document.addEventListener("DOMContentLoaded", function () {
       .then(function (d) {
         clearTimeout(timer);
         if (d.schema !== data.schema || !Array.isArray(d.prs) || !d.generated_at) throw new Error("not a snapshot this page can read");
-        if (d.generated_at <= data.generated_at) { if (data.source !== "live") sourceNote = "the frequently refreshed copy is older still"; return false; }
         d.live = d.live || data.live;
-        sourceNote = "";
-        use(d);
-        return true;
+        // Whatever it read later than the page holds, repository by repository.
+        var took = take(d);
+        sourceNote = data.source === "live" ? "" : "older";
+        return took && show();
       }).catch(function (e) {
         clearTimeout(timer);
-        if (data.source !== "live") sourceNote = "the frequently refreshed copy could not be read";
+        if (data.source !== "live") sourceNote = "unread";
         ageBox();
         return false;
       });
@@ -545,6 +628,7 @@ document.addEventListener("DOMContentLoaded", function () {
     FILTERS.forEach(function (k) { TC.$("#f-" + k).addEventListener("change", function () { writeHash(); render(); }); });
     window.addEventListener("hashchange", function () { readHash(); render(); });
     window.TCInfra = { live: function () { return searched && Object.assign({}, searched, changes()); }, details: function () { return details; }, data: function () { return data; },
+      held: function () { return held; }, view: view,
       budget: function () { return budget; }, again: again };
     setInterval(ageBox, 60000);
     // Every five minutes while the page is looked at, and when it is looked at again after longer.

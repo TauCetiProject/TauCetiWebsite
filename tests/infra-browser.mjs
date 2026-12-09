@@ -162,7 +162,7 @@ try {
   searchFails = true;
   await page.evaluate(() => window.TCInfra.again());
   assert.equal(await pillsOf('Worker#1'), 'ready,merged since');
-  assert.match(await page.innerText('#infra-age'), /could not be asked what has changed since \(HTTP 500\); what is marked below is what it said when last asked\. Since then, .*: 3 of these pull requests changed .*, and 2 opened or reopened/);
+  assert.match(await page.innerText('#infra-age'), /could not be asked what has changed since \(HTTP 500\); what is marked below is what was known before\. Since then, .*: 3 of these pull requests changed .*, and 2 opened or reopened/);
   searchFails = false;
   search.items = []; search.total_count = 150;   // a page of other changes: #1 is not on it
   await page.evaluate(() => window.TCInfra.again());
@@ -359,8 +359,9 @@ try {
   answers = {};
 
   // ----- a repository never read: what the search found there stays -----
-  // Worker could not be read by the run before or this one; the search found #15 opened there.
+  // Worker could not be read by the run before or this one, nor by the site's build; the search found #15 opened there.
   const never = gen => snapshot({generated_at: gen, source: 'live', refresh_minutes: 10, failed: ['TauCetiWorker'], collected: {TauCeti: gen}, prs: []});
+  fs.writeFileSync(site, JSON.stringify(snapshot({live: url + '/live/', source: 'site', refresh_minutes: 180, failed: ['TauCetiWorker'], collected: {TauCeti: SNAPSHOT}, prs: [], hidden: []})));
   const cold1 = never(minutesAgo(8));
   fs.writeFileSync(path.join(branch, 'infra-prs.json'), JSON.stringify(cold1));
   search.items = [item(15, 'Opened while Worker could not be read', {created_at: minutesAgo(7), updated_at: minutesAgo(7)})]; search.total_count = 1;
@@ -375,6 +376,58 @@ try {
   assert.equal(await page.evaluate(() => window.TCInfra.data().generated_at), cold2.generated_at);
   assert.deepEqual(await page.evaluate(() => window.TCInfra.live().opened.map(o => o.id)), ['TauCetiWorker#15']);
   assert.match(await page.innerText('#infra-age'), /Not read this time: Worker \(no rows\)[\s\S]*Opened while Worker could not be read/);
+
+  // ----- two copies, each repository from the one that read it last -----
+  // The site's build read Worker 40 minutes ago, after #1 merged; the data branch's run 3 minutes ago could
+  // not read Worker and carries its own read of 50 minutes ago, #1 open. Worker stays as the site read it.
+  const merged1 = at => ({id: 'TauCetiWorker#1', repo: 'TauCetiWorker', number: 1, url: 'u1', author: 'alice', title: 'Merged before the site read it', outcome: 'merged', at, updated: at});
+  const fromSite = snapshot({generated_at: minutesAgo(40), live: url + '/live/', source: 'site', refresh_minutes: 180,
+    prs: snapshot().prs.filter(p => p.number !== 1), resolved: [merged1(minutesAgo(41))]});
+  const failedLive = snapshot({generated_at: minutesAgo(3), source: 'live', refresh_minutes: 10, failed: ['TauCetiWorker'], collected: {TauCetiWorker: minutesAgo(50)},
+    prs: [row(1, 'Merged before the site read it', {updated: minutesAgo(55)})]});
+  fs.writeFileSync(site, JSON.stringify(fromSite));
+  fs.writeFileSync(path.join(branch, 'infra-prs.json'), JSON.stringify(failedLive));
+  search.items = []; search.total_count = 0; searchFails = true;
+  await page.goto(url + '/infra.html');
+  await page.reload();
+  await page.waitForFunction(g => window.TCInfra && window.TCInfra.data().generated_at === g && window.TCInfra.live() !== null, failedLive.generated_at);
+  const ids = () => page.$$eval('table.infra tbody tr .pr-id', x => x.map(i => i.textContent).sort());
+  assert.deepEqual(await ids(), ['Worker#2', 'Worker#3', 'Worker#7', 'Worker#8', 'Worker#9'], 'the older read of Worker does not come back');
+  assert.match(await page.innerText('#resolved'), /Worker#1 Merged before the site read it/);
+  assert.equal(await page.evaluate(() => window.TCInfra.view('TauCetiWorker#1').state), 'merged');
+  assert.deepEqual(await page.evaluate(() => window.TCInfra.live().opened), []);
+  const mixedBox = await page.innerText('#infra-age');
+  assert.match(mixedBox, /Read from GitHub between 40 min and 3 min ago: Worker at \S+ \d\d:\d\d UTC, the others at (\S+ )?\d\d:\d\d UTC\./);
+  assert.match(mixedBox, /This is the frequently refreshed copy, rewritten about every 10 minutes\. The rows of Worker are older than they should be/);
+  assert.match(mixedBox, /Not read this time: Worker \(its rows are from \S+ \d\d:\d\d UTC, in the copy made when the site was last built\)\./);
+  assert.equal(await page.$eval('#infra-age', b => b.className), 'callout stale', 'its oldest repository is older than three refreshes');
+  // The other way round: the site's copy is the newer one and could not read Worker; the data branch's,
+  // older, read it after #1 merged. Worker is taken from it, and the site's copy says so.
+  fs.writeFileSync(site, JSON.stringify(snapshot({generated_at: minutesAgo(3), live: url + '/live/', source: 'site', refresh_minutes: 180, failed: ['TauCetiWorker'],
+    collected: {TauCetiWorker: minutesAgo(50)}, prs: [row(1, 'Merged before the site read it', {updated: minutesAgo(55)})]})));
+  fs.writeFileSync(path.join(branch, 'infra-prs.json'), JSON.stringify(snapshot({generated_at: minutesAgo(12), source: 'live', refresh_minutes: 10, prs: [row(2, 'Shown and updated')],
+    resolved: [merged1(minutesAgo(13))]})));
+  await page.reload();
+  await page.waitForFunction(() => window.TCInfra && window.TCInfra.live() !== null && window.TCInfra.held().TauCetiWorker.source === 'live');
+  assert.deepEqual(await ids(), ['Worker#2']);
+  const otherBox = await page.innerText('#infra-age');
+  assert.match(otherBox, /This is the copy made when the site was last built, about every 3 hours \(the frequently refreshed copy is older, but read Worker later\)/);
+  assert.match(otherBox, /Not read this time: Worker \(its rows are from \S+ \d\d:\d\d UTC, in the frequently refreshed copy\)/);
+  assert.equal(await page.$eval('#infra-age', b => b.className), 'callout teal', 'twelve minutes is within three of the site\'s refreshes');
+  // Two runs that overlap: the site's began 8 minutes ago and read Worker after #1 merged 6 minutes ago; the
+  // data branch's began 7 minutes ago and read Worker before. Its rows are shown, and the merge still marks #1.
+  fs.writeFileSync(site, JSON.stringify(snapshot({generated_at: minutesAgo(8), live: url + '/live/', source: 'site', refresh_minutes: 180,
+    prs: [row(2, 'Shown and updated')], resolved: [merged1(minutesAgo(6))]})));
+  fs.writeFileSync(path.join(branch, 'infra-prs.json'), JSON.stringify(snapshot({generated_at: minutesAgo(7), source: 'live', refresh_minutes: 10,
+    prs: [row(1, 'Merged before the site read it', {updated: minutesAgo(30)}), row(2, 'Shown and updated')]})));
+  await page.reload();
+  await page.waitForFunction(() => window.TCInfra && window.TCInfra.live() !== null && window.TCInfra.data().source === 'live');
+  assert.deepEqual(await ids(), ['Worker#1', 'Worker#2']);
+  assert.equal(await pillsOf('Worker#1'), 'ready,merged since');
+  assert.equal(await page.$$eval('table.infra tr.moved .pr-id', x => x.map(i => i.textContent).join()), 'Worker#1');
+  searchFails = false;
+
+  fs.writeFileSync(site, JSON.stringify(snapshot({live: url + '/live/', source: 'site', refresh_minutes: 180})));
 
   // A fresher copy that is older than the site's, or cannot be read, leaves the site's copy up and says why.
   fs.writeFileSync(path.join(branch, 'infra-prs.json'), JSON.stringify(snapshot({generated_at: '2026-12-01T00:00:00Z', source: 'live'})));

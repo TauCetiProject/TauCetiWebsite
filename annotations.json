@@ -170,10 +170,6 @@
       "group": "fleet-config",
       "note": "With both-forge slots, a worker env such as TAUCETI_PR=12 was accepted and every Forgejo-routed slot then exited at startup"
     },
-    "TauCetiProgress#75": {
-      "group": "goals",
-      "note": "An append-only <Area>/ASSESSMENTS.md of verdicts on whether a section's evidence covers it"
-    },
     "TauCetiProgress#78": {
       "group": "goals",
       "note": "tauceti-progress audit: check one section against revision R from its evidence and append the verdict to ASSESSMENTS.md"
@@ -327,6 +323,11 @@
       "group": "roadmap-process",
       "note": "Dividing a README anew renumbers its sections and every roadmap citing them has to follow; adds the tool and its check"
     },
+    "TauCetiRoadmap#5003": {
+      "group": "roadmap-process",
+      "note": "Gate side, goes first: brings in section tags left out of README hashes and attribution of PRs that carry no roadmap label",
+      "rank": 8
+    },
     "TauCetiRoadmapWorker#143": {
       "group": "roadmap-process",
       "rank": 6
@@ -368,19 +369,9 @@
       "group": "docs",
       "note": "PDE showed 26 layers at 15% from the September snapshot where the Progress page lists 9, all done"
     },
-    "TauCetiWebsite#51": {
+    "TauCetiWebsite#58": {
       "group": "docs",
-      "note": "Pan drag from 25 to 56 fps, by a CSS transform between redraws"
-    },
-    "TauCetiWebsite#53": {
-      "group": "docs",
-      "note": "infra.html was as old as the last Pages deploy: at two hours it put 39 PRs with one author where a fresh read gave 21",
-      "rank": 6
-    },
-    "TauCetiWebsite#54": {
-      "group": "docs",
-      "note": "Adds a Chores section to infra.html for work that is nobody's pull request; stacked on TauCetiWebsite#53",
-      "rank": 7
+      "note": "Posts become Lean files built by a Lake project in blog/; adds an RSS feed at /blog/feed.xml"
     },
     "TauCetiWebsite#7": {
       "group": "docs"
@@ -413,15 +404,14 @@
       "group": "repair",
       "note": "Environment variables for the 12 h private-store reclaim cooldown and the 24 h snapshot prune age"
     },
+    "TauCetiWorker#1213": {
+      "group": "repair",
+      "note": "Two finished rounds, 2 to 3 h of quota each, were discarded when the sources guard rejected a line already on main"
+    },
     "TauCetiWorker#1218": {
       "group": "speed",
       "note": "Worker side of TauCetiReview#277: workers run without a TauCetiData working tree",
       "rank": 8
-    },
-    "TauCetiWorker#1222": {
-      "group": "goals",
-      "note": "Lets a caller tell a list that has run out from a failed read; the base of the --goal stack",
-      "rank": 16
     },
     "TauCetiWorker#1223": {
       "group": "goals",
@@ -480,6 +470,11 @@
       "note": "Opt-in rounds, about one a day, that run the Progress audit steps on the queue's first section and open its assessment PR",
       "rank": 26
     },
+    "TauCetiWorker#1251": {
+      "group": "roadmap-process",
+      "note": "Worker side of TauCetiRoadmap#5003: report writers move to the planner the gate there accepts",
+      "rank": 9
+    },
     "TauCetiWorker#670": {
       "group": "fleet-config",
       "rank": 5
@@ -511,10 +506,6 @@
     "TauCetiWorker#871": {
       "group": "targets",
       "rank": 1
-    },
-    "TauCetiWorker#873": {
-      "group": "repair",
-      "rank": 3
     },
     "TauCetiWorker#877": {
       "group": "repair",

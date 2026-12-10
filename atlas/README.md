@@ -151,6 +151,8 @@ python3 tests/validate_browser.py
 
 It checks navigation, status persistence/import, mathematics rendering, companion links, filters, pins, mobile browsing and the independent offline download. `python3 tests/validate_lazy_browser.py` checks that the map is drawn before any part is read, that each panel reads the part it needs, the links that stand in for the READMEs, the search, and that the offline download carries every part. Reports and screenshots are written to a temporary directory. To check the hosted site, pass its URL as the first argument.
 
+For catalogue search, `python3 tests/compare_search.py /path/to/base/index.html src/app.js` compares the ordered button destinations and count headings on identical data, including during lazy loading. Pass a second built page in place of `src/app.js` to compare two builds. Add `--benchmark` for cold and warmed input-event timings, continuous typing and substring-count measurements. Use `--browser /path/to/chromium` to select the executable.
+
 ### Equivalence with the base
 
 `tests/validate_equivalence_browser.py` checks that a change to the code leaves the map drawing and behaving exactly as before. It drives the same mouse, keyboard and touch input on two builds, side by side, and after every step compares the chart's DOM, `debugState()`, tab order, what the pointer reaches on a grid and, on some steps, the exported SVG. Exit status 0 means every step is equal, 1 that the pages differ (the first difference of each sequence is printed), 2 bad arguments, 3 that the check could not do its work (a page that did not load or settle, an object a sequence needs that is not there, a base page that already throws errors).

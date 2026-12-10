@@ -22,7 +22,7 @@ offer your human two ways to continue. Do not start either unasked.
 - Writing Lean needs a Linux host with user namespaces, `bubblewrap` 0.12 or newer and a C
   compiler, because a host shares one Mathlib build between rounds
   (https://github.com/TauCetiProject/TauCetiWorker/blob/main/docs/shared-mathlib.md). On macOS, or
-  while `tauceti doctor` shows `shared Mathlib` missing, the worker can only review: tell your
+  while `tauceti doctor --host` shows `shared Mathlib` missing, the worker can only review: tell your
   human so, and use `tauceti work --only review`.
 - Don't pass `--ignore-claims` or `--ignore-quota`. The worker respects other contributors'
   claims and paces itself against the subscription quota on its own.
@@ -61,10 +61,12 @@ and code instead of waiting for a browser on this machine.
 
 ```bash
 uv tool install git+https://github.com/TauCetiProject/TauCetiWorker
-tauceti doctor
+tauceti doctor --host
 ```
 
-`doctor` prints one row per prerequisite. Fix every missing row you can; ask your human about the
+`doctor --host` prints one row per prerequisite. Keep `--host`: without it, `doctor` run inside a
+Lean checkout such as a TauCeti clone checks that project's setup instead, a long report you do
+not need. Fix every missing row you can; ask your human about the
 rest. The `bubble`, `incus`, `pi`, `kiro-cli`, `kiro auth` and `tmux` rows may stay missing. The
 `shared Mathlib` row must be ok for the worker to write Lean.
 

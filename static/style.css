@@ -419,6 +419,10 @@ pre.sig a:hover { color: var(--link); }
 
 /* News */
 .posts { display: grid; gap: 1rem; margin: 1.4rem 0; }
+ul.post-list { list-style: none; padding: 0; margin: 1.4rem 0; display: grid; gap: 1rem; }
+ul.post-list > li > a.card { text-decoration: none; }
+.post-body table.data th > p, .post-body table.data td > p { margin: 0; }
+.post-body img { width: 100%; height: auto; display: block; border-radius: 10px; border: 1px solid var(--line); background: #0f1633; }
 .card.post h3 { margin-top: 0; }
 .byline { color: var(--muted); font-size: 0.9rem; margin: 0.2rem 0 1rem; }
 .card .byline { margin: 0.2rem 0 0.4rem; }

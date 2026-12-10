@@ -11,11 +11,20 @@ figures draw on (linked from the footer, for download):
 taucetiproject.org has always published them at); anything else is a path in this site.
 
 A page in a subdirectory, src/pages/DIR/.../index.html, is built at the same path, its links relative
-to the site root through {{root}}. News posts are src/pages/blog/SLUG/index.html, whose header also
-gives "date" (YYYY-MM-DD) and "authors"; the news index and the homepage list them through {{posts}}
-and {{latest_post}}.
+to the site root through {{root}}.
 
-Usage: python3 scripts/build_site.py [--out _site] [--data data]
+The news section, blog/, is written in Verso: its sources are blog/TauCetiBlog/Posts/*.lean, and
+blog/'s generate-blog builds it inside the page shell that --blog-shell renders here from
+src/layout.html and src/header.html, so it shares the top bar and footer of every other page:
+
+  python3 scripts/build_site.py --blog-shell _blog-shell.html
+  (cd blog && lake build && lake exe generate-blog --shell ../_blog-shell.html --output ../_blog)
+  python3 scripts/build_site.py --blog _blog
+
+--blog copies _blog/blog/ (and Verso's _blog/-verso-data/) into the site, and the homepage's
+{{latest_post}} comes from _blog/blog/posts.json.
+
+Usage: python3 scripts/build_site.py [--out _site] [--data data] [--blog DIR | --blog-shell FILE]
 """
 from __future__ import annotations
 
@@ -128,35 +137,31 @@ def contribute_nav(current: str, root: str) -> str:
     return '<nav class="cards subnav" aria-label="Ways to contribute">\n' + "\n".join(cards) + "\n</nav>"
 
 
-def byline(meta: dict) -> str:
-    """A news post's authors and date, as its page shows them under the title."""
-    if "date" not in meta:
-        return ""
-    day = dt.date.fromisoformat(meta["date"])
-    who = " and ".join(html.escape(a) for a in meta.get("authors", []))
-    return (f'<p class="byline">{who + " · " if who else ""}'
-            f'<time datetime="{day.isoformat()}">{day.day} {day:%B %Y}</time></p>')
+# A root-absolute link in an attribute: href="/x" or src="/x", but not a protocol-relative //host.
+ROOT_LINK = re.compile(r'\b(href|src)="/(?!/)')
 
 
-def post_url(file: str, root: str) -> str:
-    return root + file.removesuffix("index.html")
-
-
-def post_list(posts: list[tuple[str, dict]], root: str) -> str:
-    items = []
-    for file, meta in posts:
-        items.append(f'  <a class="card post" href="{post_url(file, root)}"><h3>{html.escape(meta["title"])}</h3>'
-                     f'{byline(meta)}<p>{html.escape(meta.get("description", ""))}</p>'
-                     f'<span class="arrow">Read it →</span></a>')
-    return '<div class="posts">\n' + "\n".join(items) + "\n</div>"
-
-
-def latest_post(posts: list[tuple[str, dict]], root: str) -> str:
+def latest_post(posts: list[dict], root: str) -> str:
+    """The newest post, from the posts.json that blog/'s generate-blog writes."""
     if not posts:
         return ""
-    file, meta = posts[0]
-    return (f'<p class="latest small">Latest news: <a href="{post_url(file, root)}">{html.escape(meta["title"])}</a>'
-            f' <span class="muted">· {dt.date.fromisoformat(meta["date"]):%-d %b %Y}</span></p>')
+    post = posts[0]
+    return (f'<p class="latest small">Latest news: <a href="{root}{html.escape(post["url"])}">{html.escape(post["title"])}</a>'
+            f' <span class="muted">· {dt.date.fromisoformat(post["date"]):%-d %b %Y}</span></p>')
+
+
+def blog_shell(layout: str) -> str:
+    """The page shell of the news section, for blog/'s generate-blog: the layout with the blog's top bar
+    and footer, leaving {{title}}, {{description}}, {{page}}, {{root}} and {{content}} for Verso to fill
+    and {{verso_head}} where Verso's own stylesheets and scripts go."""
+    return (layout
+            .replace("{{scripts}}", "{{verso_head}}")
+            .replace("{{styles}}", "")
+            .replace("{{theme_init}}", THEME_INIT)
+            .replace("{{header}}", site_header("blog/", "{{root}}"))
+            .replace("{{data_links}}", "")
+            .replace("{{version}}", dt.datetime.now(dt.timezone.utc).strftime("%Y%m%d%H%M%S"))
+            .replace("{{docs}}", DOCS))
 
 
 def review_app(out: Path, data_url: str, version: str) -> None:
@@ -189,7 +194,10 @@ def release_info(path: Path) -> dict:
 
 def compatibility_pages(out: Path, data: Path) -> None:
     """Serve old entry points as real pages, including machine-readable docs facts."""
-    for name, target in [('Statistics', '../growth.html'), ('statistics', '../growth.html'), ('docs', DOCS)]:
+    for name, target in [('Statistics', '../growth.html'), ('statistics', '../growth.html'), ('docs', DOCS),
+                         # The guest post's address before the news section moved to Verso.
+                         ('blog/2026-12-06-jane-shis-slides-from-the-fields-institute',
+                          '../2026-12-6-guest-post-jane-shis-slides-from-the-fields-institute/')]:
         directory = out / name
         directory.mkdir(parents=True, exist_ok=True)
         (directory / 'index.html').write_text(
@@ -212,9 +220,15 @@ def main() -> None:
     ap.add_argument("--atlas", type=Path, help="the Atlas as scripts/build_atlas.sh built it, copied to atlas/")
     ap.add_argument("--review-data", default=os.environ.get("REVIEW_DATA_URL") or REVIEW_DATA,
                     help="where Tau Ceti Review's built data/ is published (default $REVIEW_DATA_URL, else %(default)s)")
+    ap.add_argument("--blog", type=Path, help="the news section as blog/'s generate-blog built it (its --output)")
+    ap.add_argument("--blog-shell", type=Path, help="only write the news section's page shell to this file")
     args = ap.parse_args()
 
     layout = (ROOT / "src/layout.html").read_text()
+    if args.blog_shell:
+        args.blog_shell.write_text(blog_shell(layout))
+        print(f"wrote the news section's page shell to {args.blog_shell}")
+        return
     now = dt.datetime.now(dt.timezone.utc)
     version = now.strftime("%Y%m%d%H%M%S")
 
@@ -242,8 +256,19 @@ def main() -> None:
         src = path.read_text()
         m = HEADER.match(src)
         pages[file] = (json.loads(m.group(1)) if m else {}, src[m.end():] if m else src)
-    posts = sorted(((f, meta) for f, (meta, _) in pages.items() if f.startswith("blog/") and "date" in meta),
-                   key=lambda p: p[1]["date"], reverse=True)
+    posts = []
+    if args.blog:
+        shutil.copytree(args.blog / "blog", args.out / "blog")
+        # Posts link within the site root-absolutely (/growth.html); like every other page, they are
+        # published with links relative to the page, so the site works under any path.
+        for page in (args.out / "blog").rglob("*.html"):
+            root = "../" * len(page.relative_to(args.out).parts[:-1])
+            page.write_text(ROOT_LINK.sub(lambda m: f'{m.group(1)}="{root}', page.read_text()))
+        if (args.blog / "-verso-data").exists():
+            shutil.copytree(args.blog / "-verso-data", args.out / "-verso-data")
+        posts = json.loads((args.blog / "blog" / "posts.json").read_text())
+    else:
+        print("::warning::no --blog; the site has no news section", file=sys.stderr)
     for file, (meta, body) in pages.items():
         root = "../" * file.count("/")
         scripts = "\n".join(f'  <script src="{root}static/js/{s}?v={version}" defer></script>'
@@ -260,9 +285,7 @@ def main() -> None:
                 .replace("{{page}}", file.removesuffix(".html").removesuffix("/index").replace("/", "-"))
                 .replace("{{version}}", version)
                 .replace("{{content}}", body)
-                .replace("{{posts}}", post_list(posts, root))
                 .replace("{{latest_post}}", latest_post(posts, root))
-                .replace("{{byline}}", byline(meta))
                 .replace("{{release_tag}}", html.escape(release["tag"]))
                 .replace("{{release_toolchain}}", html.escape(release["toolchain"]))
                 .replace("{{release_date}}", release["date"])

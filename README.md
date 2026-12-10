@@ -95,6 +95,49 @@ the review app's tests pass against the data repository (`REVIEW_DATA_REPO`).
 
 Charts are plain SVG drawn by `static/js/common.js`; there are no dependencies.
 
+## News posts
+
+The news section, `/blog/`, is written in [Verso](https://verso.lean-lang.org/), in the Lean
+project under `blog/`. Each post is a file `blog/TauCetiBlog/Posts/Name.lean`: a title, an
+authors-and-date block, then Markdown-like text.
+
+```
+import VersoBlog
+open Verso Genre Blog
+open TauCetiBlog
+
+#doc (Post) "An example post" =>
+
+%%%
+authors := ["Kim Morrison"]
+date := {year := 2026, month := 12, day := 10}
+%%%
+
+A paragraph, with a [link](https://lean-lang.org/), _emphasis_ and *bold*. Links within the site
+are root-absolute, like [growth](/growth.html) or ![a chart](/static/img/blog/chart.svg).
+
+# A section
+
+:::table (label := "What the table is")
+* * Header
+  * Header
+* * Row heading
+  * Cell
+:::
+```
+
+To publish it, import the file in `blog/TauCetiBlog.lean`, and list it in `blog/Main.lean` with a
+one-line description (the build fails without one). The post's address is
+`/blog/<year>-<month>-<day>-<title>/`, from its date and title. `scripts/build_blog.sh` builds the
+section (it needs [elan](https://github.com/leanprover/elan)); `blog/TauCetiBlog/Theme.lean` lays
+out the posts inside the top bar and footer that `scripts/build_site.py --blog-shell` renders, so
+they match every other page. To preview:
+
+```bash
+scripts/build_blog.sh _blog
+python3 scripts/build_site.py --blog _blog
+```
+
 The migration's browser regressions run with `npm ci`, `npx playwright install --with-deps chromium`,
 `python3 -m unittest discover -s tests`, and `npm test`. They exercise the generated `/ci/` page,
 pagination, PR lookup, independent source failures, desktop/mobile layout, audit tables and

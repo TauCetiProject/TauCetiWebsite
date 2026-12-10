@@ -139,10 +139,24 @@ jobs:
           path: data
           key: site-data-${{ github.run_id }}
 
+      - name: Install elan
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      # Verso takes a few minutes to compile; its build is reused while blog/'s pins stay the same.
+      - name: Restore the news section's Lean build
+        uses: actions/cache@v4
+        with:
+          path: blog/.lake
+          key: blog-lake-${{ hashFiles('blog/lean-toolchain', 'blog/lake-manifest.json') }}-${{ hashFiles('blog/**/*.lean') }}
+          restore-keys: blog-lake-${{ hashFiles('blog/lean-toolchain', 'blog/lake-manifest.json') }}-
+      - name: Build the news section
+        run: scripts/build_blog.sh _blog
+
       - name: Build the site
         env:
           REVIEW_DATA_URL: ${{ vars.REVIEW_DATA_URL }}
-        run: python3 scripts/build_site.py --out _site
+        run: python3 scripts/build_site.py --out _site --blog _blog
 
       - uses: actions/upload-artifact@v4
         with:

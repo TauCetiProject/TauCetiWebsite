@@ -24,7 +24,9 @@ const prStats = {
   ],
 };
 fs.writeFileSync(path.join(data, 'static/pr-stats.json'), JSON.stringify(prStats));
-const build = spawnSync('python3', ['scripts/build_site.py', '--out', output, '--data', data], {cwd: root, stdio: 'inherit'});
+// The news section is built by scripts/build_blog.sh, which needs Lean; CI builds it first.
+assert.ok(process.env.TAUCETI_BLOG, 'set TAUCETI_BLOG to the output of scripts/build_blog.sh');
+const build = spawnSync('python3', ['scripts/build_site.py', '--out', output, '--data', data, '--blog', path.resolve(root, process.env.TAUCETI_BLOG)], {cwd: root, stdio: 'inherit'});
 assert.equal(build.status, 0);
 const server = createServer((request, response) => {
   let relative = decodeURIComponent(new URL(request.url, 'http://localhost').pathname);

@@ -1029,7 +1029,11 @@ with sync_playwright() as p:
  # A retired roadmap has left the atlas; an old link to it opens the whole atlas.
  page.evaluate("TauExplorer.navigate({view:'roadmap',id:'FoundationsAndLibraryIntegration',layer:null,selected:null})");page.wait_for_timeout(400)
  record('A retired roadmap is gone and its old links open the atlas',page.evaluate("TauExplorer.getState().view==='all' && !TauExplorer.data.roadmaps.some(r=>r.id==='FoundationsAndLibraryIntegration') && TauExplorer.data.meta.retiredRoadmaps.includes('FoundationsAndLibraryIntegration')"))
- pinned_group='tauceti:TauCetiRoadmap/ReductiveGroups#layer-9-pinned-chevalleydemazure-group-schemes-over-ℤ'
+ # ReductiveGroups' Layer 9 (pinned Chevalley-Demazure group schemes), found by its roadmap and key, not by its id: a
+ # page that shows the roadmap's current layers keeps the snapshot's id only while the layer's heading is what it was
+ # (scripts/tauceti_progress.py, refresh_roadmaps).
+ pinned_group=page.evaluate("() => (TauExplorer.data.stages.find(s=>s.owner==='tauceti:TauCetiRoadmap/ReductiveGroups'&&s.key==='Layer 9'&&!s.parentStageId&&!s.expansion)||{}).id||null")
+ record('ReductiveGroups has its Layer 9',bool(pinned_group))
  page.evaluate("TauExplorer.openItem('tauceti:TauCetiRoadmap/ReductiveGroups')");page.wait_for_timeout(600)
  record('Mathematical pinned group schemes remain visible',page.evaluate("id => TauExplorer.isMathematicalStage(id) && TauExplorer.getUniverse().byId.has(id) && TauExplorer.getUniverse().byId.get(id).label===TauExplorer.stageTitle(id)",pinned_group))
  page.locator('[data-node-id="'+pinned_group+'"] .tau-hit').click()

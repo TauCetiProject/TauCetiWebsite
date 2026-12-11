@@ -410,6 +410,7 @@ def build(output: Path, blueprints: Path | None = None, variant: str | None = No
         "PRESENTATION": "src/presentation.js",
         "LAZY": "src/lazy.js",
         "REFERENCES": "src/references.js",
+        "LINKS": "src/links.js",
         "LIVE": "src/live.js",
         "APP": "src/app.js",
     }

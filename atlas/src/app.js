@@ -19,6 +19,7 @@ const maps=new Map(DATA.roadmaps.map(r=>[r.id,r]));
 const stages=new Map(DATA.stages.map(s=>[s.id,s]));
 const presentation=TauPresentation.create(DATA);
 const references=TauReferences.create(DATA);
+const links=TauLinks.create(DATA);
 const {stageTitle,stageSummary,isMathematicalStage,landmarkTitle}=presentation;
 const mathStages=r=>r.stages.filter(id=>isMathematicalStage(id)&&!stages.get(id)?.expansion);
 const allGroups=[...DATA.groups,...(DATA.opportunities?.groups||[])];
@@ -552,12 +553,18 @@ function openReader(id,kind='auto'){const r=maps.get(id);if(!r){const doc=docume
  if(text){showDocument({id,kind,text,title,path,summary:null});return;}
  if(!['status','progress'].includes(kind)&&r.page?.href)window.open(r.page.href,'_blank','noopener');}
 
-function fileURL(path){if(!path)return'#';try{if(/^(https?:|file:)/.test(path))return new URL(path).href;if(path.startsWith('/'))return new URL(path,'file:///').href;return new URL(path,location.href).href;}catch{return'#';}}
+function fileURL(path){return TauLinks.fileURL(path,location.href);}
 function download(name,text,type='application/json'){const a=document.createElement('a'),url=URL.createObjectURL(new Blob(Array.isArray(text)?text:[text],{type}));a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
-function handleDocLink(event){const a=event.target.closest('[data-doc-link]');if(!a)return;event.preventDefault();const raw=a.dataset.docLink,base=a.dataset.basePath||currentDoc?.path||'';if(raw.startsWith('#')){const id=decodeURIComponent(raw.slice(1));const target=$('reader-body').querySelector('#'+CSS.escape(id))||$('inspector-content').querySelector('#'+CSS.escape(id));if(target)target.scrollIntoView({behavior:'smooth'});return;}let url;try{url=new URL(raw,fileURL(base));}catch{return;}const path=decodeURIComponent(url.pathname),r=DATA.roadmaps.find(x=>fileURL(x.sourcePath)===url.href.split('#')[0]||fileURL(x.sourcePath.replace(/README\.md$/,'STATUS.md'))===url.href.split('#')[0]||fileURL(x.sourcePath.replace(/README\.md$/,'PROGRESS.md'))===url.href.split('#')[0]);const doc=[...documents.values()].find(d=>fileURL(d.sourcePath)===url.href.split('#')[0]);if(r||doc){const kind=path.endsWith('STATUS.md')?'status':path.endsWith('PROGRESS.md')?'progress':'readme';
+function handleDocLink(event){const a=event.target.closest('[data-doc-link]');if(!a)return;event.preventDefault();const raw=a.dataset.docLink,base=a.dataset.basePath||currentDoc?.path||'';if(raw.startsWith('#')){const id=decodeURIComponent(raw.slice(1));const target=$('reader-body').querySelector('#'+CSS.escape(id))||$('inspector-content').querySelector('#'+CSS.escape(id));if(target)target.scrollIntoView({behavior:'smooth'});return;}
+ // Where the link leads is worked out by src/links.js: a roadmap is named by different paths in the snapshot's text
+ // and in a README read from the roadmap repository since.
+ const to=links.resolve(raw,base,location.href);if(!to)return;const r=to.roadmap,doc=to.document;
+ if(r||doc){const kind=r?to.kind:'readme';
  // A link to a section of another roadmap's README goes to that section on GitHub; one to the roadmap, to its page.
- if(r&&kind==='readme'){const href=url.hash&&r.readmeSource?r.readmeSource+url.hash:r.page?.href;if(href)window.open(href,'_blank','noopener');return;}
- if(r)openReader(r.id,kind);else openReader(doc.id);if(url.hash)setTimeout(()=>{const target=$('reader-body').querySelector('#'+CSS.escape(decodeURIComponent(url.hash.slice(1))));target?.scrollIntoView();},50);return;}if(['file:','http:','https:'].includes(url.protocol))window.open(url.href,'_blank','noopener');}
+ if(r&&kind==='readme'){const href=to.hash&&r.readmeSource?r.readmeSource+to.hash:r.page?.href;if(href)window.open(href,'_blank','noopener');return;}
+ // A report the atlas does not carry, the live one having superseded the snapshot's (scripts/tauceti_progress.py), is read on GitHub, where the Progress page found it.
+ const live=r&&!r[kind+'Markdown']&&DATA.taucetiProgress?.roadmaps?.[r.id]?.status;if(live){window.open((kind==='progress'?live.replace(/STATUS\.md$/,'PROGRESS.md'):live)+to.hash,'_blank','noopener');return;}
+ if(r)openReader(r.id,kind);else openReader(doc.id);if(to.hash)setTimeout(()=>{const target=$('reader-body').querySelector('#'+CSS.escape(decodeURIComponent(to.hash.slice(1))));target?.scrollIntoView();},50);return;}if(/^(file:|https?:)/.test(to.href))window.open(to.href,'_blank','noopener');}
 document.addEventListener('click',handleDocLink);
 $('search').addEventListener('input',renderCatalogue);
 $('search').addEventListener('focus',readEverything);

@@ -344,7 +344,8 @@ class RewrittenRoadmaps(unittest.TestCase):
         self.assertEqual({data["progress"]["stages"][s["id"]]["status"] for s in stages}, {"complete"})
         roadmap = data["roadmaps"][0]
         self.assertEqual(roadmap["stages"], [s["id"] for s in stages])
-        self.assertEqual((roadmap["readme"], roadmap["sections"], roadmap["sourcePath"]), (self.PDE_README, [], "content/tau-ceti/PDE/README.md"))
+        # Its text is now its current README's, which is in the roadmap repository, not in the snapshot's mirror of it.
+        self.assertEqual((roadmap["readme"], roadmap["sections"], roadmap["sourcePath"]), (self.PDE_README, [], "TauCetiRoadmap/PDE/README.md"))
         self.assertEqual(roadmap["layersRefreshed"]["snapshotLayers"], 4)
         self.assertIn("no longer lists Lane A, Lane B", roadmap["layersRefreshed"]["reason"])
         # The September report described the lanes: it goes, and the page says the layers were read again.
@@ -434,10 +435,141 @@ class RewrittenRoadmaps(unittest.TestCase):
         self.assertEqual(build.readme_address(data["roadmaps"][3], matches(data, board)[self.OTHER]), blob + "main/TauCetiRoadmap/Other/README.md")
         self.assertEqual(build.readme_address(data["roadmaps"][3], None), blob + "main/TauCetiRoadmap/Other/README.md")
 
+    def test_a_rewritten_roadmaps_text_is_where_its_readme_is_now(self):
+        # The relative links of a README are written against the folder it is in: a layer's text read from the current
+        # README has that README's path in the roadmap repository, not the path of the snapshot's copy.
+        data, _ = self.refreshed()
+        self.assertEqual({s["sourcePath"] for s in self.owned(data, self.PDE)}, {"TauCetiRoadmap/PDE/README.md"})
+        self.assertEqual({e["evidence"]["sourcePath"] for e in data["stageEdges"] if e["source"].startswith(self.PDE + "#")}, {"TauCetiRoadmap/PDE/README.md"})
+        # Since moved to Completed/: the board's path, as the README is cited (readme_address).
+        board = self.board()
+        board["rows"][0].update(id="Completed/PDE", readme="Completed/PDE/README.md", completed=True)
+        data, _ = self.refreshed(board=board, readmes={"Completed/PDE": self.PDE_README})
+        self.assertEqual(data["roadmaps"][0]["sourcePath"], "Completed/PDE/README.md")
+        self.assertEqual({s["sourcePath"] for s in self.owned(data, self.PDE)}, {"Completed/PDE/README.md"})
+        # Without its current README the layers have no text, and the roadmap keeps the snapshot's README and place.
+        data, _ = self.refreshed(readmes={})
+        self.assertEqual((data["roadmaps"][0]["readme"], data["roadmaps"][0]["sourcePath"]), ("# Old PDE\n", "content/tau-ceti/PDE/README.md"))
+        self.assertEqual({(s["sourcePath"], s["description"]) for s in self.owned(data, self.PDE)}, {("content/tau-ceti/PDE/README.md", "")})
+        # A roadmap that was not rewritten is where it was.
+        self.assertNotIn("sourcePath", data["roadmaps"][2])
+
+    HF = "tauceti:TauCetiRoadmap/HeegaardFloer"
+    HF_README = ("# Roadmap: Heegaard Floer homology\n\n## Layer 1: Morse homology\n\nBuilds on [Morse theory](../MorseTheory/README.md), "
+                 "on [curves](../Curves/README.md) and on [the plan](notes/plan.md).\n\n"
+                 "## Layer 3: holomorphic disks\n\nNeeds [compactness](../PseudoholomorphicCurveAnalysis/README.md#layer-2-gromov-compactness).\n")
+
+    def floer(self):
+        """The atlas with a roadmap of the snapshot, rewritten since, whose current README links to two roadmaps Tau
+        Ceti accepted after the snapshot (the finding on HeegaardFloer, 2026-12-08), built as the build builds it."""
+        from tauceti_progress import add_new_roadmaps, refresh_roadmaps
+        other = "# Roadmap: {}\n\n## Layer 0: basics\n\nBasics.\n"
+        data, board = self.atlas(), self.board()
+        data["roadmaps"].append({"id": self.HF, "origin": "tauceti", "group": "pde", "title": "Heegaard Floer", "readme": "# Old\n",
+                                 "sourcePath": "content/tau-ceti/HeegaardFloer/README.md", "stages": [self.HF + "#hf0"]})
+        data["roadmaps"][2]["sourcePath"] = "content/tau-ceti/Curves/README.md"
+        data["stages"].append(dict(self.stage(self.HF, "HF0", "HF0. Morse homology"), sourcePath="content/tau-ceti/HeegaardFloer/README.md"))
+        data.update(groups=[{"id": "pde", "label": "Analysis of PDE"}], fields=[])
+        row = lambda name, layers, text: {"id": "TauCetiRoadmap/" + name, "title": name, "completed": False, "readme": f"TauCetiRoadmap/{name}/README.md",
+                                          "readme_sha": self.sha(text), "layer_ids": json.dumps([layer.split(":")[0] for layer in layers]),
+                                          "layers": json.dumps(layers), "states": json.dumps(["partial"] * len(layers))}
+        readmes = {**self.readmes(), "TauCetiRoadmap/HeegaardFloer": self.HF_README}
+        board["rows"].append(row("HeegaardFloer", ["Layer 1: Morse homology", "Layer 3: holomorphic disks"], self.HF_README))
+        for name in ("MorseTheory", "PseudoholomorphicCurveAnalysis"):
+            readmes["TauCetiRoadmap/" + name] = other.format(name + ", in the analysis of PDE")
+            board["rows"].append(row(name, ["Layer 0: basics"], readmes["TauCetiRoadmap/" + name]))
+        refresh_roadmaps(data, board, readmes)
+        added = add_new_roadmaps(data, board, readmes, placements={}, categories={})
+        self.assertEqual(added, ["tauceti:TauCetiRoadmap/MorseTheory", "tauceti:TauCetiRoadmap/PseudoholomorphicCurveAnalysis"])
+        return data
+
+    def test_a_rewritten_roadmap_links_to_roadmaps_of_the_atlas_and_to_files_where_they_are(self):
+        # Through the page's own reading of a link (src/links.js), which needs Node, as the build does.
+        import os
+        import shutil
+        import subprocess
+        node = os.environ.get("ATLAS_NODE") or shutil.which("node") or shutil.which("nodejs")
+        if not node:
+            self.skipTest("needs Node")
+        data = self.floer()
+        stages = self.owned(data, self.HF)
+        self.assertEqual({s["sourcePath"] for s in stages}, {"TauCetiRoadmap/HeegaardFloer/README.md"})
+        import re
+        asked = [[link, stage["sourcePath"]] for stage in stages for link in re.findall(r"\]\(([^)\s]+)\)", stage["description"])]
+        self.assertEqual(len(asked), 4)
+        page = "https://taucetiproject.org/atlas/tauceti/"
+        script = ("const vm=require('vm'),fs=require('fs');const box={window:{},URL};vm.runInNewContext(fs.readFileSync(process.argv[1],'utf8'),box);"
+                  "const input=JSON.parse(fs.readFileSync(0,'utf8')),links=box.window.TauLinks.create(input.data);"
+                  "console.log(JSON.stringify(input.asked.map(([raw,base])=>{const to=links.resolve(raw,base,input.page);"
+                  "return to.roadmap?[to.roadmap.id,to.kind,to.hash]:to.href;})));")
+        roadmaps = [{key: roadmap.get(key) for key in ("id", "origin", "sourcePath")} for roadmap in data["roadmaps"]]
+        result = subprocess.run([node, "-e", script, str(ROOT / "src" / "links.js")], input=json.dumps({"data": {"roadmaps": roadmaps}, "asked": asked, "page": page}),
+                                capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        blob = "https://github.com/TauCetiProject/TauCetiRoadmap/blob/main/TauCetiRoadmap/"
+        self.assertEqual(json.loads(result.stdout), [
+            ["tauceti:TauCetiRoadmap/MorseTheory", "readme", ""],          # added after the snapshot
+            [self.CURVES, "readme", ""],                                     # of the snapshot, still read from its mirror
+            blob + "HeegaardFloer/notes/plan.md",                            # a file, on GitHub beside the README
+            ["tauceti:TauCetiRoadmap/PseudoholomorphicCurveAnalysis", "readme", "#layer-2-gromov-compactness"]])
+
+    def test_a_layer_whose_heading_has_not_changed_keeps_the_id_the_snapshot_gave_it(self):
+        # The snapshot named a layer as GitHub anchors its heading, which is not how a new layer is named (slug): ReductiveGroups'
+        # `Layer 9: pinned Chevalley–Demazure group schemes over ℤ`. A link to the layer by its id must still open it.
+        from tauceti_progress import refresh_roadmaps
+        forms = self.FORMS
+        kept = [f"{forms}#layer-0-basics-the-specification", f"{forms}#layer-1-pinned-chevalleydemazure-group-schemes-over-ℤ"]
+        headings = ["Layer 0: basics", "Layer 1: pinned Chevalley–Demazure group schemes over ℤ", "Layer 2: Tate's theorem", "Layer 9: newforms"]
+        readme = "# Roadmap: forms\n\n" + "".join(f"## {heading}\n\nText of {heading.split(':')[0]}.\n\n" for heading in headings)
+
+        def atlas():
+            data = self.atlas()
+            old = {s["id"]: s for s in data["stages"]}
+            old[f"{forms}#layer-0"].update(id=kept[0], title="Layer 0: basics (the specification)")
+            old[f"{forms}#layer-1"].update(id=kept[1], title=headings[1])
+            # A layer retitled since, and a sub-layer with the heading of a current layer: neither id is kept.
+            data["stages"] += [dict(self.stage(forms, "Layer 2", "Layer 2: Tate cohomology"), id=f"{forms}#layer-2-old"),
+                               dict(self.stage(forms, "Layer 9", "Layer 9: newforms", kept[0]), id=f"{forms}#sub")]
+            data["stagePresentation"][kept[1]] = {"summary": "Of the snapshot's layer"}
+            return data
+        board = self.board()
+        board["rows"][1].update(layer_ids=json.dumps([heading.split(":")[0] for heading in headings]), layers=json.dumps(headings),
+                                states=json.dumps(["done", "partial", "untouched", "untouched"]), readme_sha=self.sha(readme))
+        data = atlas()
+        gone = refresh_roadmaps(data, board, {**self.readmes(), "TauCetiRoadmap/Forms": readme})
+        stages = self.owned(data, forms)
+        self.assertEqual([s["id"] for s in stages], kept + [f"{forms}#layer-2-tate-s-theorem", f"{forms}#layer-9-newforms"])
+        self.assertEqual(data["roadmaps"][1]["stages"], [s["id"] for s in stages])
+        # The layers are chained under the ids they have, and each is the current README's section.
+        self.assertEqual((stages[1]["requires"], stages[1]["consumers"], stages[1]["description"]), ([kept[0]], [stages[2]["id"]], "Text of Layer 1."))
+        self.assertIn({"source": kept[0], "target": kept[1]}, [{k: e[k] for k in ("source", "target")} for e in data["stageEdges"]])
+        # Nothing recorded of the old layer stays under the kept id, and tables read later leave it out as before.
+        self.assertNotIn(kept[1], data["stagePresentation"])
+        self.assertTrue(set(kept) <= gone)
+        apply(data, board)
+        self.assertEqual([data["progress"]["stages"][s["id"]]["status"] for s in stages], ["complete", "in_progress", "planned", "planned"])
+        # Two layers never share an id: when the snapshot's id for one layer is the name a different current layer gets,
+        # the roadmap's layers are all named afresh.
+        data = atlas()
+        next(s for s in data["stages"] if s["id"] == kept[1])["id"] = f"{forms}#layer-9-newforms"
+        refresh_roadmaps(data, board, {**self.readmes(), "TauCetiRoadmap/Forms": readme})
+        self.assertEqual([s["id"] for s in self.owned(data, forms)],
+                         [f"{forms}#layer-0-basics", f"{forms}#layer-1-pinned-chevalley-demazure-group-schemes-over", f"{forms}#layer-2-tate-s-theorem", f"{forms}#layer-9-newforms"])
+
     def test_nothing_in_the_atlas_refers_to_a_replaced_layer(self):
         from tauceti_progress import tauceti_only
-        data, gone = self.refreshed()
-        self.assertTrue(set(data.pop("old")) <= gone)
+        data = self.atlas()
+        # Forms' Layer 0 and Layer 1 keep their headings, and so their ids: what the snapshot recorded of them goes all the same.
+        same = {f"{self.FORMS}#layer-0", f"{self.FORMS}#layer-1"}
+        data["stagePresentation"][f"{self.FORMS}#layer-1"] = {"summary": "Hecke, as the snapshot's section had it"}
+        data["landmarkLabels"][f"{self.FORMS}#layer-0::landmark:1"] = "Of the snapshot's section"
+        data, gone = self.refreshed(data)
+        self.assertTrue(set(data.pop("old")) | same <= gone)
+        from tauceti_progress import STAGE_TABLES
+        self.assertEqual({s["id"] for s in data["stages"]} & gone, same)
+        self.assertFalse([key for table in STAGE_TABLES for key in data.get(table, {}) if key.split("::landmark:")[0] in same])
+        # The ids still in use name current layers; every other replaced id is nowhere.
+        gone = gone - same
         # The roadmaps stay linked; the links between their old layers go.
         self.assertEqual(data["edges"], [{"source": self.PDE, "target": self.OTHER}])
         self.assertIsNone(data["roadmapLinks"][0]["targetStageId"])

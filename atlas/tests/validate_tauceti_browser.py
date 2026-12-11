@@ -75,6 +75,25 @@ with sync_playwright() as p:
                 page.wait_for_timeout(700)
                 record('A roadmap whose layers come from its README says so in its report', page.evaluate("""() =>
                   [...document.querySelectorAll('#inspector-content .detail-note')].some(p=>p.textContent.includes('lists no layers for this roadmap'))"""))
+        if scope == 'Desktop':
+            # A roadmap rewritten since the snapshot shows its current README's text, whose relative links are written
+            # against its folder in the roadmap repository. Each one opens a roadmap of the atlas (its page, or its
+            # README on GitHub at the section named) or a file on GitHub; never an address beside this page, which has
+            # no such file (src/links.js).
+            linked = page.evaluate("""() => TauExplorer.lazy.all().then(() => { const d=TauExplorer.data, fresh=new Set(d.roadmaps.filter(r=>r.layersRefreshed&&r.layersRefreshed.readme).map(r=>r.id));
+              const found=d.stages.find(s=>fresh.has(s.owner)&&/\\]\\(\\.\\.\\/[^)\\s]*README\\.md[^)\\s]*\\)/.test(s.description||'')); return found?found.id:null; })""")
+            if linked:
+                page.evaluate("id => TauExplorer.openStage(id)", linked)
+                page.wait_for_timeout(700)
+                clicked = page.evaluate("""() => { const opened=[], open=window.open; window.open=href=>{opened.push(String(href));return null;};
+                  const links=[...document.querySelectorAll('#inspector-content a[data-doc-link]')].filter(a=>!a.dataset.docLink.startsWith('#'));
+                  try { links.forEach(a=>a.click()); } finally { window.open=open; }
+                  const pages=new Set(TauExplorer.data.roadmaps.map(r=>r.page&&r.page.href)), here=new URL('.',location.href).href;
+                  return {links:links.map(a=>a.dataset.docLink), bases:[...new Set(links.map(a=>a.dataset.basePath))], opened,
+                          good:opened.every(h=>!h.startsWith(here)&&(pages.has(h)||h.startsWith('https://github.com/TauCetiProject/TauCetiRoadmap/blob/')))}; }""")
+                record('A rewritten roadmap\'s relative links open roadmaps of the atlas or files on GitHub, not addresses beside the page',
+                       len(clicked['links']) > 0 and len(clicked['opened']) == len(clicked['links']) and clicked['good']
+                       and all(base.startswith(('TauCetiRoadmap/', 'Completed/')) for base in clicked['bases']))
         record(scope + ' has no application errors', not errors)
         page.close()
     browser.close()

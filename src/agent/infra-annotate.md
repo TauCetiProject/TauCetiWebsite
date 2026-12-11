@@ -47,12 +47,33 @@ requests or deciding anything about them.
 
    The workflow checks the proposal again, against the current annotations and the published
    snapshot, and commits the result to `tracker-data`. Watch it (`gh run watch`, or the run's page): if
-   it refuses the proposal it publishes nothing and says why. The site shows the change at its next
-   build, within about three hours. A proposal must fit in the workflow's input, about 65,000
+   it refuses the proposal it publishes nothing and says why. The page shows the change when its data is
+   next refreshed: within minutes on the data branch it reads first (`tracker-live`), and at the site's
+   next build, within about three hours, in the site's own copy. A proposal must fit in the workflow's input, about 65,000
    characters; split a larger one.
 
 If something you published is wrong, publish a correction the same way; a person with write access can
 also revert the commit on `tracker-data`.
+
+## Chores
+
+The same proposal can declare chores: follow-up work that is nobody's pull request and falls due when pull
+requests merge ("after TauCetiProgress#77 merges, move the roadmap gate's pin, then the worker's"). People
+carry these in handoff notes, where nobody else sees them.
+
+```json
+{"chores": {"progress-pins": {"text": "Move the roadmap gate's TauCetiProgress pin, then the worker's",
+                              "after": ["TauCetiProgress#77"], "owner": "roed-math"},
+            "label-backfill": null}}
+```
+
+`text` is one line of at most 200 characters saying what to do, in the order to do it. `after` lists the pull
+requests it waits for, open or not (none: it is due now). `owner` is the login it falls to, if someone has
+taken it. `done_when` lists pull requests whose merging finishes it: give it whenever the chore is itself
+done by a pull request, so that it clears by itself. `null` removes a chore; remove one when your person
+says it is done or no longer wanted. Declare a chore only when your person or a pull request's own text
+says the follow-up is needed; do not invent them from a diff. A pin that `tracker/config.json` already
+watches needs no chore.
 
 ## How to place a pull request
 

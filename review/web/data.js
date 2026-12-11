@@ -6,19 +6,35 @@
   /* Where the build's data/ is: beside the page, unless the page names another place. The website serves
      this app and reads the data/ the review data repository's Pages publish (<meta name="tau-review-data">). */
   const BASE = (document.querySelector('meta[name="tau-review-data"]') || {}).content || 'data/';
+  /* The files the review data repository's build gzips (its scripts/build_site.py, PACKED: GitHub Pages serves at
+     most 1 GB) are asked for at `<path>.gz`; its meta.json lists them (`packed`: a directory ends with `/`), and one
+     written before it did packed the module files alone. Every other file is plain JSON. A file that is not there
+     under the name asked for (404) is asked for under the other, so that this app and that build still meet if they
+     disagree. */
+  const PACKED_BEFORE = ['m/', 'u/'];
   function json(path) {
-    if (!cache.has(path)) {
-      cache.set(path, fetch(BASE + path).then(r => {
-        if (!r.ok) throw new Error(`${BASE}${path}: ${r.status}`);
-        return path.endsWith('.gz') ? unpacked(r) : r.json();
-      }).catch(e => { cache.delete(path); throw e; }));
-    }
-    return cache.get(path);
+    if (path === 'meta.json' || path.endsWith('.gz')) return file(path);
+    return meta().then(m => file((m.packed || PACKED_BEFORE).some(p => p.endsWith('/') ? path.startsWith(p) : path === p)
+      ? path + '.gz' : path));
   }
-  /* A module's file (data/m/, data/u/) is gzipped by the build (the review data repository's
-     scripts/build_site.py, write_packed): the host serves it as a file, not as an encoding, so it is unpacked
-     here. The bytes say which they are: a server that does send it as an encoding, or a test that answers with
-     plain JSON, has already left JSON text. */
+  function file(name) {
+    if (!cache.has(name)) {
+      cache.set(name, read(name).catch(e => { cache.delete(name); throw e; }));
+    }
+    return cache.get(name);
+  }
+  async function read(name) {
+    let r = await fetch(BASE + name);
+    if (r.status === 404) {
+      const other = await fetch(BASE + (name.endsWith('.gz') ? name.slice(0, -3) : name + '.gz'));
+      if (other.ok) r = other;
+    }
+    if (!r.ok) throw new Error(`${BASE}${name}: ${r.status}`);
+    return unpacked(r);
+  }
+  /* A packed file is served as a file, not as an encoding, so it is unpacked here. The bytes say which they are: a
+     server that does send it as an encoding, a test that answers with plain JSON, or a file that is plain, has left
+     JSON text. */
   async function unpacked(r) {
     const bytes = new Uint8Array(await r.arrayBuffer());
     if (bytes[0] !== 0x1f || bytes[1] !== 0x8b) return JSON.parse(new TextDecoder().decode(bytes));
@@ -81,13 +97,47 @@
     }
     return Object.hasOwn(shard, name) ? shard[name] : null;
   }
+  /* The library's `example`s that test a declaration, which are those whose statement names it (the build reads
+     them from the sources: scripts/examples.py), from the shard of its id in data/examples/: how many there are
+     (`n`), the first of them as the page lists them (`list`: each its `file`, `line`, `end`, `statement` and, when
+     it has one, `doc`), and the commit their lines are of. Null when it has none; and null, with nothing asked
+     for, when the data is of a build from before the examples were read (its meta.json names no such shards), or
+     when the shard cannot be had: the page then lists none, rather than failing. */
+  async function examples(id) {
+    const m = await meta();
+    if (id == null || !(m.shards && m.shards.examples)) return null;
+    let shard;
+    try {
+      shard = await json(`examples/${Math.floor(id / m.shards.examples)}.json`);
+    } catch (e) {
+      return null;
+    }
+    const hit = shard && shard.decls && Object.hasOwn(shard.decls, id) ? shard.decls[id] : null;
+    return hit && Array.isArray(hit.x) && hit.x.length
+      ? {commit: shard.commit || m.library.commit, n: hit.n || hit.x.length, list: hit.x, targets: Array.isArray(hit.targets) ? hit.targets : [],
+         possible: Array.isArray(hit.possible) ? hit.possible : []} : null;
+  }
+  /* The roadmaps' tagged Checks (data/checks.json: the build reads them from TauCetiProject/TauCetiRoadmap, its
+     scripts/roadmap_checks.py), by target: each Check's tag, where it is, whether an example of the library carries
+     its tag (`passes`) or none does (`missing`), and those examples. Null, with nothing asked for, when the data
+     names no roadmaps (a build from before, or one made without them), or when the file cannot be had. */
+  async function checks() {
+    const m = await meta();
+    if (!m.roadmaps) return null;
+    try {
+      const file = await json('checks.json');
+      return file && file.targets ? file : null;
+    } catch (e) {
+      return null;
+    }
+  }
   async function moduleByName(name) {
     const rows = await json('modules.json');
     const n = rows.findIndex(r => r[0] === name);
     return n < 0 ? null : {index: n, row: rows[n], file: n < (await meta()).counts.modules ? await json(`m/${n}.json.gz`) : null};
   }
   window.TauData = Object.freeze({
-    json, meta, node, nodes, idOf, decl, standard, moduleByName, fnv, KINDS, FLAG, STATES,
+    json, meta, node, nodes, idOf, decl, standard, examples, checks, moduleByName, fnv, KINDS, FLAG, STATES,
     modules: () => json('modules.json'), named: () => json('named.json'), search: () => json('search.json'),
     titles: () => json('titles.json'), activity: () => json('activity.json'), upstream: () => json('upstream.json'),
     reviewed: () => json('reviewed.json'),

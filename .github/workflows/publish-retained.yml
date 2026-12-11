@@ -77,7 +77,8 @@ jobs:
         env:
           REVIEW_DATA_URL: ${{ vars.REVIEW_DATA_URL }}
         run: |
-          python3 scripts/build_site.py --out updated --data published/data
+          # The retained news section is rebuilt as it was published, and feeds the homepage.
+          python3 scripts/build_site.py --out updated --data published/data --blog published
           cp -a updated/. published/
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3

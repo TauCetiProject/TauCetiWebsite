@@ -52,6 +52,18 @@ the review app's tests pass against the data repository (`REVIEW_DATA_REPO`).
   For agents it also writes `data/infra/LOGIN.json` and `.md` (what waits on each person, with the next
   action and a link to what changed since their last review) and `data/infra/unreviewed.*`;
   `src/agent/infra.md`, served at `/infra.md`, is their guide.
+  The snapshot also carries `chores`, work that is nobody's pull request: the follow-ups the
+  annotations declare (`chores`: a line of text, the pull requests it comes `after`, an owner), each
+  blocked until those merge and due after, and the places `tracker/config.json` lists (`pins`) where
+  one repository holds another's commit, each current, behind or due by that pin's own allowance.
+  The site's build makes these every few hours, and a deploy can wait hours more, so the page and
+  agents read a fresher copy first: `scripts/tracker_live.sh` runs the generator incrementally
+  (`--incremental`: it lists the pull requests and reads again only those whose listing changed, in
+  about half a minute where a full read takes one and a half to four) and force-pushes the files, with
+  the cache the next run needs, as the only commit of the branch `tracker-live`. The "Tracker live
+  data" workflow runs it on a ten-minute schedule that GitHub does not keep in this organization;
+  `gh workflow run tracker-live.yml`, or the script itself from a cron job on any machine with push
+  access, is a clock that does. The page falls back to the build's copy and says how old its data is.
 - `scripts/build_data.py` generates the rest, into `data/`:
   - `library-loc.json`: lines under `TauCeti/` by day, from TauCeti's git history.
   - `mathlib-baseline.json`: source line count at TauCeti's exact Mathlib pin, used as a fixed
@@ -82,6 +94,49 @@ the review app's tests pass against the data repository (`REVIEW_DATA_REPO`).
   they are retained for seven days, independently of the shorter-lived Pages deployment artifact.
 
 Charts are plain SVG drawn by `static/js/common.js`; there are no dependencies.
+
+## News posts
+
+The news section, `/blog/`, is written in [Verso](https://verso.lean-lang.org/), in the Lean
+project under `blog/`. Each post is a file `blog/TauCetiBlog/Posts/Name.lean`: a title, an
+authors-and-date block, then Markdown-like text.
+
+```
+import VersoBlog
+open Verso Genre Blog
+open TauCetiBlog
+
+#doc (Post) "An example post" =>
+
+%%%
+authors := ["Kim Morrison"]
+date := {year := 2026, month := 12, day := 10}
+%%%
+
+A paragraph, with a [link](https://lean-lang.org/), _emphasis_ and *bold*. Links within the site
+are root-absolute, like [growth](/growth.html) or ![a chart](/static/img/blog/chart.svg).
+
+# A section
+
+:::table (label := "What the table is")
+* * Header
+  * Header
+* * Row heading
+  * Cell
+:::
+```
+
+To publish it, import the file in `blog/TauCetiBlog.lean`, and list it in `blog/Main.lean` with a
+one-line description (the build fails without one). The post's address is
+`/blog/<year>-<month>-<day>-<title>/`, from its date and title. `scripts/build_blog.sh` builds the
+section (it needs [elan](https://github.com/leanprover/elan)); `blog/TauCetiBlog/Theme.lean` lays
+out the posts inside the top bar and footer that `scripts/build_site.py --blog-shell` renders, so
+they match every other page. To preview:
+
+```bash
+scripts/build_blog.sh _blog
+python3 scripts/build_site.py --blog _blog
+```
 
 The migration's browser regressions run with `npm ci`, `npx playwright install --with-deps chromium`,
 `python3 -m unittest discover -s tests`, and `npm test`. They exercise the generated `/ci/` page,

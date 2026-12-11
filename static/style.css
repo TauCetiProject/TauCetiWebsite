@@ -419,6 +419,10 @@ pre.sig a:hover { color: var(--link); }
 
 /* News */
 .posts { display: grid; gap: 1rem; margin: 1.4rem 0; }
+ul.post-list { list-style: none; padding: 0; margin: 1.4rem 0; display: grid; gap: 1rem; }
+ul.post-list > li > a.card { text-decoration: none; }
+.post-body table.data th > p, .post-body table.data td > p { margin: 0; }
+.post-body img { width: 100%; height: auto; display: block; border-radius: 10px; border: 1px solid var(--line); background: #0f1633; }
 .card.post h3 { margin-top: 0; }
 .byline { color: var(--muted); font-size: 0.9rem; margin: 0.2rem 0 1rem; }
 .card .byline { margin: 0.2rem 0 0.4rem; }
@@ -429,8 +433,9 @@ pre.sig a:hover { color: var(--link); }
 .hero .latest { margin-top: 1.1rem; }
 
 /* infra.html */
-.infra-controls label { display: inline-flex; align-items: center; gap: 0.35rem; color: var(--muted); font-size: 0.88rem; }
-.infra-controls button { background: var(--surface-2); color: var(--text); border: 1px solid var(--line-strong); border-radius: 8px; padding: 0.35rem 0.7rem; font: inherit; cursor: pointer; margin-left: auto; }
+.infra-controls label { display: inline-flex; align-items: center; gap: 0.3rem; color: var(--muted); font-size: 0.86rem; white-space: nowrap; }
+.infra-controls { gap: 0.5rem 0.8rem; }
+.infra-controls select { max-width: 10rem; font-size: 0.86rem; padding: 0.3rem 0.4rem; }
 table.infra td { vertical-align: top; }
 table.infra td:first-child { width: 46%; overflow-wrap: anywhere; }
 table.infra .pr-id, .resolved .pr-id { font-weight: 600; white-space: nowrap; }
@@ -441,4 +446,10 @@ ul.resolved { list-style: none; padding: 0; margin: 0 0 1rem; }
 ul.resolved li { padding: 0.35rem 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 #infra-age p { margin: 0.15rem 0; }
 #infra-age .small { font-size: 0.86rem; }
+ul.chores li { margin-bottom: 0.45rem; }
+.callout.stale { border-left-color: var(--warning); background: var(--partial-bg); }
+#infra.stale table.infra td.turn-author, #infra.stale table.infra td.turn-reviewer, #infra.stale table.infra td.turn-review { color: var(--muted); }
+table.infra tr.moved > td:first-child { box-shadow: inset 3px 0 0 var(--warning); }
+table.infra button.check-now { font: inherit; font-size: 0.78rem; color: var(--muted); background: none; border: 1px dashed var(--line); border-radius: 999px; padding: 0.05rem 0.5rem; cursor: pointer; }
+table.infra button.check-now:hover, table.infra button.check-now:focus-visible { color: var(--text); border-style: solid; }
 #infra-age ul.opened { margin: 0.3rem 0 0.2rem 1.1rem; padding: 0; font-size: 0.86rem; }

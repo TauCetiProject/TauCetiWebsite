@@ -17,5 +17,20 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: python3 -m unittest discover -s tests
+      - name: Install elan
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      # Verso takes a few minutes to compile; its build is reused while blog/'s pins stay the same.
+      - name: Restore the news section's Lean build
+        uses: actions/cache@v4
+        with:
+          path: blog/.lake
+          key: blog-lake-${{ hashFiles('blog/lean-toolchain', 'blog/lake-manifest.json') }}-${{ hashFiles('blog/**/*.lean') }}
+          restore-keys: blog-lake-${{ hashFiles('blog/lean-toolchain', 'blog/lake-manifest.json') }}-
+      - name: Build the news section
+        run: scripts/build_blog.sh _blog
       - run: npm test
+        env:
+          TAUCETI_BLOG: _blog
       - run: node --test atlas/tests/live.test.mjs tests/live_stars.test.mjs

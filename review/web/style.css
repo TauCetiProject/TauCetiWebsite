@@ -304,6 +304,27 @@ details.twisty > summary:hover .gist { color: var(--ink); }
 .twisty-body .lean:empty { display: none; }
 .twisty-body .lean pre { padding: 8px 12px; font-size: 12.5px; }
 .twisty.test > summary { font-size: 13px; }
+/* The library's examples of a declaration, after its recorded tests: each its statement and where it is. */
+.review details.examples-box { margin: 10px 0 4px; }
+.review details.examples-box > summary .group { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--faint); }
+.review details.examples-box > summary:hover .group { color: var(--ink-soft); }
+.examples-box .example { margin: 8px 0 12px; }
+.examples-box .example .lean { margin: 6px 0 2px; }
+.examples-box .example .line { margin: 2px 0 0; font-size: 12.5px; color: var(--muted); }
+.examples-box .example .gist { overflow-wrap: anywhere; }
+.examples-box .example .check { color: var(--faint); }
+/* The roadmap targets its examples are Checks of, each with its tagged Checks: passes or missing. */
+.review details.checks-box { margin: 6px 0 4px; }
+.review details.checks-box > summary .group { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--faint); }
+.review details.checks-box > summary:hover .group { color: var(--ink-soft); }
+.checks-box .target { margin: 8px 0 10px; }
+.checks-box .target .line { margin: 2px 0; font-size: 12.5px; color: var(--muted); }
+.checks-box .target .check-row { padding-left: 12px; }
+/* A suggestion of a model, which nobody has confirmed: dashed, in italics, and said to be one. */
+.examples-box .example .suggestion { display: inline-block; margin-top: 3px; padding: 1px 6px; border: 1px dashed var(--edge); border-radius: 6px; font-style: italic; }
+.checks-box .target .check-row.suggestion { font-style: italic; }
+.suggestion .maybe { color: var(--st-uncounted); font-style: normal; font-weight: 600; }
+.suggestion .unconfirmed { color: var(--faint); }
 .twisty .suggested { color: var(--concept); font-weight: 600; }
 .twisty.closed { opacity: .65; }
 .report .line { margin: 3px 0; font-size: 12.5px; color: var(--muted); }

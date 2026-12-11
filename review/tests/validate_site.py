@@ -1314,6 +1314,183 @@ def fields(browser, url, errors):
            "a name's card lists them too")
 
 
+@check
+def examples_in_the_library(browser, url, errors):
+    """The library's `example`s of a declaration, which the review data repository's build reads from the sources
+    (its scripts/examples.py, from 2026-12-09) and publishes as data/examples/, by declaration id as data/nodes/ is
+    sharded: listed under Tests, after the recorded tests and counted apart from them. The fixture built here has
+    none, as the data had none before: the page then asks for none and is as it was. The data that has them is
+    given to the page here as that build writes it."""
+    asked = []
+    watch = lambda page: page.on("request", lambda r: asked.append(r.url) if "/examples/" in r.url else None)
+    page = visit(browser, url, "#/d/Fixture.IsSmall", errors, before=watch)
+    expect(not asked and page.locator("details.examples-box").count() == 0
+           and "No tests yet." in page.locator(".review").inner_text(), "data with no examples: none asked for, none shown")
+    ident = page.evaluate("async () => await TauData.idOf('Fixture.IsSmall')")
+    shard = {"commit": "c0ffee", "decls": {str(ident): {"n": 14, "x": [
+        {"file": "Fixture/Uses.lean", "line": 28, "end": 29, "statement": "example : IsSmall 3 ∧\n    ¬ IsSmall 12",
+         "doc": "*test_small*: three is, twelve is not. <img src=x onerror=\"window.pwned=1\">"},
+        {"file": "Fixture/Deep/Other.lean", "line": 7, "end": 7, "statement": "example := isSmall_three"}]}}}
+
+    def given(page):
+        def meta(m):
+            m["shards"]["examples"] = 2048
+            m["packed"] = [*m.get("packed", ["m/", "u/"]), "examples/"]
+        edited(("**/data/meta.json", meta))(page)
+        page.route("**/data/examples/0.json.gz", lambda route: route.fulfill(
+            status=200, content_type="application/json", body=json.dumps(shard, ensure_ascii=False)))
+        watch(page)
+    page = visit(browser, url, "#/d/Fixture.IsSmall", errors, before=given)
+    box = page.locator(".review")
+    expect(any(u.endswith("/data/examples/0.json.gz") for u in asked), "the shard of its id, asked for packed")
+    expect(" ".join(box.locator(".mark.tally.tested .who").inner_text().split()) == "14 examples in the library"
+           and box.locator(".tests-list details").count() == 0, "Tested by: its examples, and no test listed")
+    group = box.locator("details.examples-box")
+    expect(group.count() == 1 and group.evaluate("d => d.open")
+           and "examples in the library · 14" in " ".join(group.locator("summary").inner_text().lower().split()),
+           "Examples in the library, open, saying how many")
+    expect(group.locator(".example .lean pre").all_inner_texts() == ["example : IsSmall 3 ∧\n    ¬ IsSmall 12", "example := isSmall_three"],
+           "each example's statement, as it is written")
+    expect(group.locator(".example a").evaluate_all("as => as.map(a => a.href)") ==
+           ["https://github.com/test/fixture/blob/c0ffee/Fixture/Uses.lean#L28-L29",
+            "https://github.com/test/fixture/blob/c0ffee/Fixture/Deep/Other.lean#L7-L7"],
+           "each linked to its lines, at the commit its shard names")
+    expect(group.locator(".example a").all_inner_texts() == ["Uses.lean, lines 28–29 ↗", "Other.lean, line 7 ↗"], "named by file and lines")
+    expect("*test_small*: three is, twelve is not." in group.locator(".example .gist").inner_text()
+           and group.locator("img").count() == 0 and not page.evaluate("window.pwned"), "its docstring, as text and never as HTML")
+    expect("and 12 more examples, not listed here" in group.inner_text(), "and how many more there are")
+    # Beside a recorded test: counted apart, the tests first.
+    triple = page.evaluate("async () => await TauData.idOf('Fixture.triple')")
+    shard["decls"] = {str(triple): {"n": 1, "x": shard["decls"][str(ident)]["x"][:1]}}
+    page = visit(browser, url, "#/d/Fixture.triple", errors, before=given)
+    box = page.locator(".review")
+    expect("1 test that passes · 1 example in the library" in " ".join(box.locator(".mark.tally.tested .who").inner_text().split())
+           and box.locator(".tests-list details.test").count() >= 1 and box.locator(".tests-list details.examples-box").count() == 0
+           and box.locator("details.examples-box .example").count() == 1, "beside a recorded test: counted apart, after the tests")
+    # A shard that cannot be had: the page lists none, and goes on.
+    def gone(page):
+        edited(("**/data/meta.json", lambda m: m["shards"].update(examples=2048)))(page)
+        page.route("**/data/examples/**", lambda route: route.fulfill(status=404, body="Not Found"))
+    quiet = []
+    page = visit(browser, url, "#/d/Fixture.triple", quiet, before=gone)
+    expect(page.locator("details.examples-box").count() == 0 and page.locator(".tests-list details.test").count() >= 1
+           and page.locator("h1").count() == 1, "a shard that is not there: no examples, and the page as it was")
+
+
+@check
+def roadmap_checks(browser, url, errors):
+    """The roadmap Check an example is, and its target's tagged Checks: the review data repository's build ties an
+    example to the Check whose tag heads its docstring (its scripts/roadmap_checks.py, from 2026-12-09) and publishes
+    data/checks.json, every tagged Check by target, "passes" or "missing". The fixture built here has neither, as the
+    data had none before: the data that has them is given to the page here as that build writes it."""
+    road = "https://github.com/TauCetiProject/TauCetiRoadmap/blob/c0ffee/TauCetiRoadmap/Doubling/README.md"
+    key = "TauCetiRoadmap/Doubling/README.md#L8"
+    view = lambda tag, line: {"tag": tag, "roadmap": "Doubling", "target": "1.1 The double of a number",
+                              "file": "TauCetiRoadmap/Doubling/README.md", "line": line, "url": f"{road}#L{line}"}
+    page = visit(browser, url, "#/d/Fixture.IsSmall", errors)
+    ident = page.evaluate("async () => await TauData.idOf('Fixture.IsSmall')")
+    shard = {"commit": "beef", "decls": {str(ident): {"n": 1, "targets": [key, "a target the file has not"], "x": [
+        {"file": "Fixture/Uses.lean", "line": 37, "end": 39, "statement": "example : IsSmall 3 ∧ ¬ IsSmall 12",
+         "doc": "*Double.test_small*, *Double.test_twelve*: three is small, twelve is not.",
+         "checks": [view("Double.test_small", 18), view("test_twelve", 18)]}]}}}
+    checks = {"repo": "TauCetiProject/TauCetiRoadmap", "commit": "c0ffee", "library": "beef", "targets": {key: {
+        "roadmap": "Doubling", "target": "1.1 The double of a number", "file": "TauCetiRoadmap/Doubling/README.md",
+        "line": 8, "url": road + "#L8", "checks": [
+            {"tag": "test_double_three", "line": 15, "url": road + "#L15", "state": "passes",
+             "examples": [{"file": "Fixture/Uses.lean", "line": 28, "end": 29}]},
+            {"tag": "<img src=x onerror=\"window.pwned=1\">", "line": 16, "url": road + "#L16", "state": "missing"},
+            {"tag": "Double.test_small", "line": 18, "url": road + "#L18", "state": "passes",
+             "examples": [{"file": "Fixture/Uses.lean", "line": 37, "end": 39}]}]}}}
+    asked = []
+
+    def given(with_checks=True, roadmaps=True):
+        def before(page):
+            def meta(m):
+                m["shards"]["examples"] = 2048
+                m["packed"] = [*m.get("packed", ["m/", "u/"]), "examples/"]
+                if roadmaps:
+                    m["roadmaps"] = {"repo": "TauCetiProject/TauCetiRoadmap", "commit": "c0ffee"}
+            edited(("**/data/meta.json", meta))(page)
+            page.route("**/data/examples/0.json.gz", lambda route: route.fulfill(
+                status=200, content_type="application/json", body=json.dumps(shard, ensure_ascii=False)))
+            page.route("**/data/checks.json", lambda route: route.fulfill(
+                status=200, content_type="application/json", body=json.dumps(checks, ensure_ascii=False))
+                if with_checks else route.fulfill(status=404, body="Not Found"))
+            page.on("request", lambda r: asked.append(r.url) if "checks.json" in r.url else None)
+        return before
+    page = visit(browser, url, "#/d/Fixture.IsSmall", errors, before=given())
+    ex = page.locator(".review details.examples-box .example")
+    expect(ex.locator(".line").inner_text().count("roadmap check:") == 1
+           and ex.locator("a").nth(1).inner_text() == "Doubling §1.1 The double of a number ↗"
+           and ex.locator("a").nth(1).get_attribute("href") == road + "#L18"
+           and ex.locator("a").nth(1).get_attribute("title") == "Check Double.test_small, test_twelve",
+           "an example that is a roadmap Check says of which roadmap and target, once, linked to the Check's line")
+    group = page.locator(".review details.checks-box")
+    expect(group.count() == 1 and not group.evaluate("d => d.open")
+           and "roadmap checks · 2 of 3 tagged checks have an example" in " ".join(group.locator("summary").inner_text().lower().split()),
+           "Roadmap Checks: a group after the examples, closed, saying how many have an example")
+    group.locator("summary").click()
+    expect(group.locator(".target > .line a").first.get_attribute("href") == road + "#L8", "the target, linked to its heading")
+    expect([" ".join(t.split()) for t in group.locator(".check-row").all_inner_texts()] ==
+           ["passes · test_double_three · Uses.lean, lines 28–29 ↗", 'missing · <img src=x onerror="window.pwned=1">',
+            "passes · Double.test_small · Uses.lean, lines 37–39 ↗"],
+           "each tagged Check of the target: passes, with its example, or missing; a tag is text")
+    expect(group.locator("img").count() == 0 and not page.evaluate("window.pwned"), "and never HTML")
+    expect(group.locator(".check-row a").nth(1).get_attribute("href") == "https://github.com/test/fixture/blob/beef/Fixture/Uses.lean#L28-L29",
+           "an example linked at the commit its shard names")
+    # A Check an AI model suggested an example is, where no tag ties it (the data repository's
+    # scripts/check_suggestions.py, from 2026-12-09): the example's entry has it under `suggested`, a declaration's
+    # entry the targets under `possible`, and checks.json lists it under its target's `suggested`. It is said as a
+    # suggestion, in other words and another style than a tie, and it is never a state.
+    other = "TauCetiRoadmap/Doubling/README.md#L20"
+    entry = shard["decls"][str(ident)]
+    tied = entry["x"][0]
+    entry["possible"] = [other]
+    entry["x"] = [tied, {"file": "Fixture/Uses.lean", "line": 32, "end": 33, "statement": "example : double n + n = triple n",
+                         "suggested": [{"suggested": True, "roadmap": "Doubling", "target": "1.2 Doubling and tripling",
+                                        "file": "TauCetiRoadmap/Doubling/README.md", "line": 22, "url": road + "#L22",
+                                        "text": "doubling, then once more, is <b>tripling</b>.", "confidence": 95,
+                                        "reason": "Both say the same."}]}]
+    entry["n"] = 2
+    checks["targets"][key]["suggested"] = [{"suggested": True, "line": 17, "url": road + "#L17", "text": "The double of a number is even.",
+                                            "examples": [{"file": "Fixture/Uses.lean", "line": 40, "end": 41}]}]
+    checks["targets"][other] = {"roadmap": "Doubling", "target": "1.2 Doubling and tripling", "file": "TauCetiRoadmap/Doubling/README.md",
+                                "line": 20, "url": road + "#L20",
+                                "checks": [{"tag": "test_shared", "line": 22, "url": road + "#L22", "state": "missing"}],
+                                "suggested": [{"suggested": True, "line": 22, "url": road + "#L22", "text": "doubling, then once more, is tripling.",
+                                               "examples": [{"file": "Fixture/Uses.lean", "line": 32, "end": 33}]}]}
+    page = visit(browser, url, "#/d/Fixture.IsSmall", errors, before=given())
+    notes = page.locator(".review details.examples-box .example .suggestion")
+    expect(notes.count() == 1 and " ".join(notes.inner_text().split()) ==
+           "possibly roadmap check: Doubling §1.2 Doubling and tripling ↗ — doubling, then once more, is <b>tripling</b>. (suggested, not confirmed)"
+           and notes.locator("a").get_attribute("href") == road + "#L22" and notes.locator("b").count() == 0
+           and "AI model" in notes.get_attribute("title") and "Both say the same." in notes.get_attribute("title"),
+           "a suggested Check: 'possibly roadmap check', its text in short as text, marked a suggestion, linked to its line")
+    expect(notes.evaluate("e => getComputedStyle(e).fontStyle") == "italic" and notes.evaluate("e => getComputedStyle(e).borderTopStyle") == "dashed"
+           and page.locator(".review details.examples-box").inner_text().count("roadmap check:") == 2,
+           "not in the style of a tie; the tied example keeps its own line")
+    group = page.locator(".review details.checks-box")
+    expect("roadmap checks · 2 of 3 tagged checks have an example · 2 possibly covered" in " ".join(group.locator("summary").inner_text().lower().split()),
+           "Roadmap Checks: what is possibly covered, counted apart from what has an example")
+    group.locator("summary").click()
+    rows = [" ".join(t.split()) for t in group.locator(".check-row").all_inner_texts()]
+    expect(rows[3:] == ["possibly covered · The double of a number is even. · by Uses.lean, lines 40–41 ↗ (suggested, not confirmed)",
+                        "possibly covered · doubling, then once more, is tripling. · by Uses.lean, lines 32–33 ↗ (suggested, not confirmed)"]
+           and group.locator(".check-row .pass").count() == 2 and group.locator(".check-row .fail").count() == 1,
+           "a suggested Check is 'possibly covered by' its example; of a target that only a suggestion names, only what is suggested; no state changes")
+    del entry["possible"], checks["targets"][key]["suggested"], checks["targets"][other]
+    entry["x"], entry["n"] = [tied], 1
+    # checks.json not there, or data that names no roadmaps: the examples as they were, and no group.
+    quiet = []
+    page = visit(browser, url, "#/d/Fixture.IsSmall", quiet, before=given(with_checks=False))
+    expect(page.locator(".review details.checks-box").count() == 0 and page.locator(".review details.examples-box .example").count() == 1
+           and "roadmap check:" in page.locator(".review details.examples-box").inner_text(),
+           "checks.json not there: the example still says which Check it is, and no Checks are listed")
+    asked.clear()
+    page = visit(browser, url, "#/d/Fixture.IsSmall", errors, before=given(roadmaps=False))
+    expect(not asked and page.locator(".review details.checks-box").count() == 0, "data that names no roadmaps: checks.json not asked for")
+
+
 def outside_statements(browser, url, errors):
     """A declaration outside the library that someone reviewed shows its statement too (`zero_smul` showed
     none on 2026-10-26), as the site's data has it."""
@@ -1324,6 +1501,53 @@ def outside_statements(browser, url, errors):
         expect(bool(sig), f"{name}: a statement outside the library")
         shown = " ".join(page.locator(".lean pre").first.inner_text().split())
         expect(shown == " ".join(f"{kw} {sig}".split()), f"{name}: its statement shown as the site's data has it")
+
+
+def carried_by(name: str, carried: dict, extra: dict | None = None):
+    """A `before` for `visit`: the first review of ``name`` as the site shows one its store's carrier carried to this
+    version (S3's carry; scripts/site_data.py gives evidence-core's view of it): current, and `carried` saying by
+    which bridges."""
+    def carry(e):
+        first = next(v for v in e["records"] if v["kind"] == "review")
+        first.update({"status": "current", "applies": True, "carried": carried, **(extra or {})})
+    return edited(("**/data/m/*.json.gz", in_module(name, carry)))
+
+
+@check
+def carried_review(browser, url, errors):
+    """A review carried to this version by bridges: its mark stands and says `carried`, and says how on hover; one
+    bridge of the declaration itself, or the bridges of what it rests on, definitionally equal or proved equal. The
+    rest of the review box is as it was, and a review that was not carried reads as before."""
+    bridge = "Fixture.Bridges.FromA.bridge.Fixture.double"
+    page = visit(browser, url, "#/d/Fixture.double_triple", errors)
+    box = page.locator(".review")
+    subs = box.locator(".sub").all_text_contents()
+    expect(box.locator(".reviews-list .mark.person.stale .note").all_inner_texts() == ["what it rests on has changed"],
+           "not carried: a review of what has changed underneath is greyed and says so")
+    page = visit(browser, url, "#/d/Fixture.double_triple", errors,
+                 before=carried_by("Fixture.double_triple", {"relation": "eq", "via": {"bridges": [bridge]}, "by": "carrier[bot]"}))
+    box = page.locator(".review")
+    mark = box.locator(".reviews-list .mark.person")
+    expect(mark.count() == 1 and box.locator(".reviews-list .mark.stale").count() == 0
+           and mark.locator(".note").all_inner_texts() == ["carried"], "carried: the review stands, and its mark says carried")
+    expect("Made on an earlier version and carried to this one: what Mathlib rewrote underneath is proved equal to its "
+           "old version by 1 bridge (Fixture.double)." in mark.get_attribute("title"), "and how, on hover: by which bridges")
+    expect(box.locator(".sub").all_text_contents() == subs, "the rest of the review box is as it was")
+    four = [f"Fixture.Bridges.FromA.bridge.Fixture.d{i}" for i in range(4)]
+    page = visit(browser, url, "#/d/Fixture.triple", errors,
+                 before=carried_by("Fixture.triple", {"relation": "defeq", "via": {"bridges": four}}))
+    box = page.locator(".review")
+    title = box.locator(".reviews-list .mark.person").first.get_attribute("title")
+    expect("proved definitionally equal to its old version by 4 bridges (Fixture.d0, Fixture.d1, Fixture.d2, …)." in title,
+           "definitional bridges say so, the first three named")
+    expect(box.locator(".sub").all_text_contents() == ["Reviews", "AI review", "What could be better", "Tests"]
+           and box.locator(".tests-list").count() == 1, "with the AI review, the suggestions and the tests as they were")
+    page = visit(browser, url, "#/d/Fixture.double", errors,
+                 before=carried_by("Fixture.double", {"relation": "eq", "via": {"theorem": bridge}}))
+    mark = page.locator(".review .reviews-list .mark.person")
+    expect(mark.locator(".note").all_inner_texts() == ["carried"]
+           and "proved equal to its old version by the bridge Fixture.double." in mark.get_attribute("title"),
+           "a review of the rewritten definition itself: carried by its own bridge")
 
 
 def main(argv: list[str]) -> int:

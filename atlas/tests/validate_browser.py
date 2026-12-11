@@ -389,7 +389,7 @@ def legend_matches_map_encoding(page):
  }""")
 def center_on(page,node_id):
  # Pan, without zooming, so that the node is in the middle of the chart.
- page.evaluate("id => { const g=TauExplorer.graph,n=TauExplorer.getUniverse().byId.get(id); g.svg.interrupt(); g.svg.call(g.zoom.translateTo,n.x,n.y); }",node_id);page.wait_for_timeout(400)
+ page.evaluate("id => { const g=TauExplorer.graph,n=TauExplorer.getUniverse().byId.get(id); (g.zoomHost||g.svg).interrupt(); g.svg.call(g.zoom.translateTo,n.x,n.y); }",node_id);page.wait_for_timeout(400)
 # A roadmap's point brought within a reader's reach: centred at the overview's scale, then closer, half as much again
 # each time, while another mark is what lies at its point's centre, for as long as no roadmap resolves into its layers.
 # True when the point is on top there, and still a point.
@@ -698,7 +698,7 @@ def check_fields(page):
   record('Clicking a field\'s name brings all its areas into view, named',view['inView'] and view['named']>=len(members)-2)
  # Closer in, named areas keep their colours on every screen.
  page.mouse.move(5,5)
- page.evaluate("f => { const g=TauExplorer.graph; g.svg.interrupt(); const t=g.overviewTransform(),k=t.k*f,cx=(g.width/2-t.x)/t.k,cy=(g.height/2-t.y)/t.k; g.svg.call(g.zoom.transform,d3.zoomIdentity.translate(g.width/2-cx*k,g.height/2-cy*k).scale(k)); }",1.7);page.wait_for_timeout(500)
+ page.evaluate("f => { const g=TauExplorer.graph; (g.zoomHost||g.svg).interrupt(); const t=g.overviewTransform(),k=t.k*f,cx=(g.width/2-t.x)/t.k,cy=(g.height/2-t.y)/t.k; g.svg.call(g.zoom.transform,d3.zoomIdentity.translate(g.width/2-cx*k,g.height/2-cy*k).scale(k)); }",1.7);page.wait_for_timeout(500)
  faded=page.evaluate("""() => Array.from(document.querySelectorAll('.tau-label-galaxy')).map(e=>e.getAttribute('data-label-for')).filter(id=>{
   const g=document.querySelector('.tau-galaxy[data-node-id="'+CSS.escape(id)+'"]'),far=g&&g.querySelector('.tau-dust-far'),near=g&&g.querySelector('.tau-dust-near');
   return !far||!(Number(far.getAttribute('opacity'))>=.9||Number(near?.getAttribute('opacity')||0)>=.3);}).length""")
@@ -853,7 +853,7 @@ def check_refinements(page):
  # Deeper zoom keeps adding structure: kind and excerpt, then the refinement's
  # hypotheses, proof steps and checks as moons, and the links among refinements.
  page.evaluate("x => TauExplorer.openStage(x)",refinement);page.wait_for_timeout(600)
- page.evaluate("""x => { const g=TauExplorer.graph,u=TauExplorer.getUniverse(),p=u.byId.get(x),star=u.byId.get(p.starId); const k=g.transformFor({x:star.x-star.room*1.35,y:star.y-star.room*1.35,w:star.room*2.7,h:star.room*2.7}).k*3; g.svg.interrupt(); g.svg.call(g.zoom.transform,d3.zoomIdentity.translate(g.width/2-p.x*k,g.height/2-p.y*k).scale(k)); }""",refinement);page.wait_for_timeout(500)
+ page.evaluate("""x => { const g=TauExplorer.graph,u=TauExplorer.getUniverse(),p=u.byId.get(x),star=u.byId.get(p.starId); const k=g.transformFor({x:star.x-star.room*1.35,y:star.y-star.room*1.35,w:star.room*2.7,h:star.room*2.7}).k*3; (g.zoomHost||g.svg).interrupt(); g.svg.call(g.zoom.transform,d3.zoomIdentity.translate(g.width/2-p.x*k,g.height/2-p.y*k).scale(k)); }""",refinement);page.wait_for_timeout(500)
  record('Deep zoom reveals a refinement\'s kind, excerpt, moons and internal links',page.locator('.tau-label-card[data-label-for='+json.dumps(refinement)+']').count()==1 and page.locator('.tau-moon').count()>0 and page.locator('.tau-system-link').count()>0 and labels_are_clean(page))
  page.screenshot(path=str(ROOT/'preview-deep-zoom.png'),animations='disabled')
  page.screenshot(path=str(ROOT/'preview-refined-layer.png'),animations='disabled')
@@ -900,6 +900,55 @@ def check_performance(page):
  record('Sixteen zoom frames from the universe to a system render quickly',elapsed<2500)
  print('zoom frames ms',elapsed,flush=True)
  fit_all(page)
+# A map point's place on the screen, and the map point at a place on the screen, through the map's SVG (its viewBox too).
+SCREEN_OF="""([x, y]) => { const g=TauExplorer.graph,t=g.transform,svg=g.svg.node(),p=svg.createSVGPoint(); p.x=x*t.k+t.x; p.y=y*t.k+t.y; const s=p.matrixTransform(svg.getScreenCTM()); return [s.x,s.y]; }"""
+MAP_AT="""([x, y]) => { const g=TauExplorer.graph,t=g.transform,svg=g.svg.node(),p=svg.createSVGPoint(); p.x=x; p.y=y; const u=p.matrixTransform(svg.getScreenCTM().inverse()); return [(u.x-t.x)/t.k,(u.y-t.y)/t.k]; }"""
+def check_small_chart(browser):
+ # A chart under 160 px either way shows the map scaled down to its box (src/graph.js, resize), as a landscape phone's
+ # does under a roadmap's sheet: a drag still moves the map as far as the pointer, and a wheel zoom keeps the map's
+ # point under the pointer where it is.
+ small=browser.new_context(viewport={'width':568,'height':320})
+ sp=small.new_page();sp.on('pageerror',lambda e:errors.append('small chart: '+str(e)))
+ if url.startswith('file:'):
+  sp.route('http://**/*',abort_offline)
+  sp.route('https://**/*',abort_offline)
+ sp.goto(url,wait_until='load');sp.wait_for_function('!!window.TauExplorer');sp.evaluate('() => TauExplorer.lazy.all()');sp.wait_for_timeout(500)
+ sp.evaluate("id => TauExplorer.openItem(id)",ROADMAP);sp.wait_for_function('!TauExplorer.graph.busy');sp.wait_for_timeout(600)
+ box=sp.locator('#graph').bounding_box();x0,y0=box['x']+box['width']/2,box['y']+box['height']/2
+ # A mark of the map in the chart's middle third, followed by its place on the screen.
+ mark=sp.evaluate("""([x0,y0,w]) => { const marks=Array.from(document.querySelectorAll('#graph svg.tau-graph [data-node-id]')).map(e=>({id:e.getAttribute('data-node-id'),r:e.getBoundingClientRect()}))
+  .filter(m=>m.r.width>0&&m.r.width<40&&Math.abs(m.r.left+m.r.width/2-x0)<w/6&&Math.abs(m.r.top+m.r.height/2-y0)<20); return marks.length?marks[0].id:null; }""",[x0,y0,box['width']])
+ at=lambda:sp.evaluate("id => { const r=document.querySelector('#graph svg.tau-graph [data-node-id=\"'+CSS.escape(id)+'\"]').getBoundingClientRect(); return [r.left+r.width/2,r.top+r.height/2]; }",mark)
+ inside=sp.evaluate("([x,y]) => !!document.elementFromPoint(x,y)?.closest('#graph')",[x0,y0])
+ before=at() if mark else None
+ drag_path(sp,[(x0+60*i/10,y0) for i in range(11)]);sp.wait_for_timeout(400)
+ after=at() if mark else None
+ moved=[after[0]-before[0],after[1]-before[1]] if mark else None
+ print('small chart',json.dumps({'chart':box,'mark':mark,'moved':moved}),flush=True)
+ record('A drag on a chart under 160 px moves the map as far as the pointer',box['height']<160 and inside and mark is not None and abs(moved[0]-60)<=1 and abs(moved[1])<=1)
+ sp.wait_for_function('!TauExplorer.graph.busy');px,py=box['x']+box['width']*.3,y0
+ point=sp.evaluate(MAP_AT,[px,py]);k=sp.evaluate('TauExplorer.graph.transform.k')
+ sp.mouse.move(px,py);sp.mouse.wheel(0,-40);sp.wait_for_timeout(500)
+ now=sp.evaluate(SCREEN_OF,point);off=math.hypot(now[0]-px,now[1]-py);k2=sp.evaluate('TauExplorer.graph.transform.k')
+ print('small chart wheel',json.dumps({'scale':[k,k2],'off':off}),flush=True)
+ record('A wheel zoom on a chart under 160 px keeps the point under the pointer',k2>k*1.05 and off<=1.5)
+ small.close()
+def check_card_widths(page):
+ # The release of a sliding drag measures the names it left out on estimates in one batch (src/graph.js, renderLabels).
+ # A card's first line is its heading, set apart (smaller, in capitals): a body line measured while its heading's width
+ # is already known is measured as a body line, not as a heading. A card out of view is never placed, so it is measured.
+ widths=page.evaluate("""() => { const g=TauExplorer.graph,t=g.transform,k=t.k,heading='target',body='Smooth proper schemes over a field '+Date.now();
+  const headKey='9u|'+heading,bodyKey='9n|'+body,known=g.widthCache.has(headKey); if(!known)g.widthCache.set(headKey,30);
+  const card={id:'card:test-widths',nodeId:'test-widths',kind:'card',x:(-5000-t.x)/k,y:(-5000-t.y)/k,lines:[heading,body],font:9,anchor:'start',above:false,priority:15,active:false};
+  g.settleNames=true;g.renderLabels([card],k);const cached=g.widthCache.get(bodyKey);
+  const text=g.layers.label.append('g').attr('class','tau-label tau-label-card').attr('visibility','hidden').attr('transform','scale('+1/k+')').append('text').attr('font-size',9);
+  const first=text.append('tspan').attr('x',0).text(body).node(),asHeading=first.getComputedTextLength();
+  text.selectAll('tspan').remove();text.append('tspan').attr('x',0).text(heading);const asBody=text.append('tspan').attr('x',0).text(body).node().getComputedTextLength();
+  text.node().parentNode.remove();g.widthCache.delete(bodyKey);if(!known)g.widthCache.delete(headKey);g.scheduleRender();
+  return {cached,asBody,asHeading}; }""")
+ page.wait_for_timeout(300)
+ print('card widths',json.dumps(widths),flush=True)
+ record('A card\'s body line measured after its heading is measured as a body line',widths['cached'] is not None and abs(widths['asBody']-widths['asHeading'])>1 and abs(widths['cached']-widths['asBody'])<.01)
 def run_overview_checks(page,browser):
  global mp
  fit_all(page);page.screenshot(path=str(ROOT/'preview-desktop-universe.png'),animations='disabled')
@@ -1212,6 +1261,7 @@ with sync_playwright() as p:
  svg=page.evaluate('TauExplorer.graph.exportSVG()');svgpath=ROOT/'verified-universe.svg';svgpath.write_text(svg)
  record('SVG export contains the universe and no scripts','tau-galaxy-disc' in svg and '<script' not in svg and 'file:///' not in svg)
  svgp=page.context.new_page();svgp.goto(svgpath.as_uri());record('SVG export opens independently',svgp.locator('svg').count()==1);svgp.close()
+ check_card_widths(page);check_small_chart(browser)
  run_reference_checks(page,browser)
  record('No application exceptions',not errors)
  if url.startswith('file:'):record('No network requests needed',not requests)

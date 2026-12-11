@@ -54,8 +54,8 @@ codex login            # if you have a ChatGPT/Codex subscription</code></pre>
   <li>
     <h3>Install the worker and check your setup</h3>
 <pre><code>uv tool install git+https://github.com/TauCetiProject/TauCetiWorker
-tauceti doctor</code></pre>
-    <p class="small muted"><code>tauceti doctor</code> prints a row for each prerequisite and says what is missing. The <code>bubble</code>, <code>incus</code>, <code>pi</code>, <code>kiro-cli</code>, <code>kiro auth</code> and <code>tmux</code> rows can stay missing unless you want the sandbox or another agent. The <code>shared Mathlib</code> row must be ok for the worker to write Lean; while it is missing, the worker can only review.</p>
+tauceti doctor --host</code></pre>
+    <p class="small muted"><code>tauceti doctor --host</code> prints a row for each prerequisite and says what is missing. Without <code>--host</code>, run inside a Lean checkout such as your TauCeti clone, it checks that project's setup instead, which is a long report you do not need here. The <code>bubble</code>, <code>incus</code>, <code>pi</code>, <code>kiro-cli</code>, <code>kiro auth</code> and <code>tmux</code> rows can stay missing unless you want the sandbox or another agent. The <code>shared Mathlib</code> row must be ok for the worker to write Lean; while it is missing, the worker can only review.</p>
   </li>
   <li>
     <h3>Look before you act</h3>

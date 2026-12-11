@@ -138,7 +138,21 @@
                    test: 'Test', challenge: 'Suggested test', named: 'Named', comment: 'Reply'};
     return el('span', 'verdict ' + (v.kind === 'review' ? v.verdict : v.kind), words[v.kind] || v.kind);
   }
+  /* A review carried to this version (S3's carry, by the store's carrier): made on an earlier version, whose
+     declaration reads the same and differs only where Mathlib rewrote definitions that bridges prove equal to
+     their old versions. `defeq`: the old and new versions are definitionally equal; `eq`: proved equal. */
+  function carriedNote(v) {
+    const c = v.carried;
+    if (!c) return '';
+    const bridges = ((c.via || {}).bridges || []).map(b => b.split('.bridge.').pop());
+    const theorem = (c.via || {}).theorem;
+    const what = theorem ? `the bridge ${theorem.split('.bridge.').pop()}`
+      : `${plural(bridges.length, 'bridge')} (${bridges.slice(0, 3).join(', ')}${bridges.length > 3 ? ', …' : ''})`;
+    return `Made on an earlier version and carried to this one: what Mathlib rewrote underneath is proved ` +
+           `${c.relation === 'defeq' ? 'definitionally equal' : 'equal'} to its old version by ${what}.`;
+  }
   function statusNote(v) {
+    if (v.carried && v.status === 'current') return carriedNote(v);
     return ({'stale-underneath': 'Something it rests on has changed since.', stale: 'The declaration has changed since.',
              renamed: `Written about ${v.renamedFrom}, renamed since.`, unavailable: 'Its module did not build at this commit.',
              orphaned: 'The declaration is gone.', incomparable: 'Made with another hasher: cannot be compared.'})[v.status] || '';
@@ -1058,7 +1072,8 @@
     m.append(sign(answer), markWho(v.by));
     const note = !v.inForce && v.state === 'withdrawn' ? 'withdrawn'
       : v.verdict === 'problem' && v.state !== 'open' ? (STATE_WORDS[v.state] || v.state).toLowerCase()
-      : !v.inForce ? 'superseded' : MARK_NOTE[v.status] && MARK_NOTE[v.status](v);
+      : !v.inForce ? 'superseded' : v.carried && v.status === 'current' ? 'carried'
+      : MARK_NOTE[v.status] && MARK_NOTE[v.status](v);
     if (note) m.append(el('span', 'note', note));
     if (v.source) m.append(el('span', 'note', `from the ${v.source.name} store`));
     if ((v.replies || []).length) m.append(el('span', 'note', plural(v.replies.length, 'reply', 'replies')));

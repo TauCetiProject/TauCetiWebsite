@@ -1122,7 +1122,14 @@ with sync_playwright() as p:
  page.locator('#activity-filter').select_option('active');page.wait_for_timeout(400)
  record('Activity filter shows only active roadmaps',page.evaluate("TauExplorer.getGraph().nodes.length>0 && TauExplorer.getGraph().nodes.length<"+str(BUILD['roadmaps'])+" && TauExplorer.getGraph().nodes.every(n=>TauExplorer.progress.roadmap(n.id).active>0)"))
  page.locator('#activity-filter').select_option('all');page.wait_for_timeout(400)
- page.evaluate("TauExplorer.navigate({view:'roadmap',id:"+json.dumps(ROADMAP)+",selected:"+json.dumps(ROADMAP)+",tab:'links'})");page.wait_for_timeout(600)
+ # A supporting layer pair is a link between layers of two roadmaps. A roadmap whose layers were read again since the
+ # snapshot has none: a link to one of its old layers stays a link between the roadmaps (scripts/tauceti_progress.py,
+ # refresh_roadmaps). So this opens ROADMAP when it has such a link, and otherwise a roadmap that has one.
+ LINKED=page.evaluate("""id => { const d=TauExplorer.data, owner=new Map(d.stages.map(s=>[s.id,s.owner]));
+   const pairs=d.stageEdges.map(e=>[owner.get(e.source),owner.get(e.target)]).filter(([a,b])=>a&&b&&a!==b);
+   return pairs.some(p=>p.includes(id))?id:(pairs[0]||[null])[0]; }""",ROADMAP)
+ record('A roadmap has a layer linked to a layer of another roadmap',bool(LINKED))
+ page.evaluate("TauExplorer.navigate({view:'roadmap',id:"+json.dumps(LINKED)+",selected:"+json.dumps(LINKED)+",tab:'links'})");page.wait_for_timeout(600)
  page.locator('.connection-card').first.locator('summary').click()
  record('Roadmap connections expose supporting layer pairs',page.locator('.connection-witness').count()>0)
  related='tauceti:TauCetiRoadmap/RepresentationTheory/LieHighestWeight'

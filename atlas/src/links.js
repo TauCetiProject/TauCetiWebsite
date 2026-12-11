@@ -42,6 +42,13 @@
     return null;
   }
 
+  // Where a document's own file is read: on GitHub when the atlas read it from the roadmap repository as it is now (the
+  // page has no copy of it), else its address as the page resolves it.
+  function sourceURL(path, page) {
+    const found = inRepository(path);
+    return found && !found.mirrored ? REPOSITORY + found.path.split('/').map(encodeURIComponent).join('/') : fileURL(path, page);
+  }
+
   // The path in the roadmap repository of a README cited on GitHub, at whichever commit; else null.
   function cited(address) {
     const found = /^https:\/\/github\.com\/TauCetiProject\/TauCetiRoadmap\/blob\/[^/]+\/([^?#]+)/.exec(String(address || ''));
@@ -117,5 +124,5 @@
     return Object.freeze({ resolve });
   }
 
-  window.TauLinks = Object.freeze({ create, fileURL, inRepository });
+  window.TauLinks = Object.freeze({ create, fileURL, sourceURL });
 })();

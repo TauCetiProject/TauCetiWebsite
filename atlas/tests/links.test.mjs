@@ -8,9 +8,10 @@ import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import vm from 'node:vm';
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+// The page's code is beside the tests (../src), here and in the data repository's copy of the Atlas.
+const SOURCE = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'links.js');
 const sandbox = {window: {}, URL};
-vm.runInNewContext(readFileSync(join(ROOT, 'atlas/src/links.js'), 'utf8'), sandbox, {filename: 'links.js'});
+vm.runInNewContext(readFileSync(SOURCE, 'utf8'), sandbox, {filename: 'links.js'});
 const TauLinks = sandbox.window.TauLinks;
 
 const PAGE = 'https://taucetiproject.org/atlas/tauceti/';
@@ -110,4 +111,10 @@ test('a path is an address as the page resolves it', () => {
   assert.equal(TauLinks.fileURL('/srv/a.md', PAGE), 'file:///srv/a.md');
   assert.equal(TauLinks.fileURL('https://example.org/a.md', PAGE), 'https://example.org/a.md');
   assert.equal(TauLinks.fileURL('content/a.md', 'file:///home/x/index.html'), 'file:///home/x/content/a.md');
+  // A document's own file: on GitHub when it was read from the repository as it is now, else beside the page.
+  assert.equal(TauLinks.sourceURL('TauCetiRoadmap/HeegaardFloer/README.md', PAGE), BLOB + 'TauCetiRoadmap/HeegaardFloer/README.md');
+  assert.equal(TauLinks.sourceURL('Completed/ConformalMapping/STATUS.md', PAGE), BLOB + 'Completed/ConformalMapping/STATUS.md');
+  assert.equal(TauLinks.sourceURL('content/tau-ceti/Curves/README.md', PAGE), PAGE + 'content/tau-ceti/Curves/README.md');
+  assert.equal(TauLinks.sourceURL('content/campaign-guide/CONVENTIONS.md', PAGE), PAGE + 'content/campaign-guide/CONVENTIONS.md');
+  assert.equal(TauLinks.sourceURL('', PAGE), '#');
 });

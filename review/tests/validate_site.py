@@ -1503,6 +1503,53 @@ def outside_statements(browser, url, errors):
         expect(shown == " ".join(f"{kw} {sig}".split()), f"{name}: its statement shown as the site's data has it")
 
 
+def carried_by(name: str, carried: dict, extra: dict | None = None):
+    """A `before` for `visit`: the first review of ``name`` as the site shows one its store's carrier carried to this
+    version (S3's carry; scripts/site_data.py gives evidence-core's view of it): current, and `carried` saying by
+    which bridges."""
+    def carry(e):
+        first = next(v for v in e["records"] if v["kind"] == "review")
+        first.update({"status": "current", "applies": True, "carried": carried, **(extra or {})})
+    return edited(("**/data/m/*.json.gz", in_module(name, carry)))
+
+
+@check
+def carried_review(browser, url, errors):
+    """A review carried to this version by bridges: its mark stands and says `carried`, and says how on hover; one
+    bridge of the declaration itself, or the bridges of what it rests on, definitionally equal or proved equal. The
+    rest of the review box is as it was, and a review that was not carried reads as before."""
+    bridge = "Fixture.Bridges.FromA.bridge.Fixture.double"
+    page = visit(browser, url, "#/d/Fixture.double_triple", errors)
+    box = page.locator(".review")
+    subs = box.locator(".sub").all_text_contents()
+    expect(box.locator(".reviews-list .mark.person.stale .note").all_inner_texts() == ["what it rests on has changed"],
+           "not carried: a review of what has changed underneath is greyed and says so")
+    page = visit(browser, url, "#/d/Fixture.double_triple", errors,
+                 before=carried_by("Fixture.double_triple", {"relation": "eq", "via": {"bridges": [bridge]}, "by": "carrier[bot]"}))
+    box = page.locator(".review")
+    mark = box.locator(".reviews-list .mark.person")
+    expect(mark.count() == 1 and box.locator(".reviews-list .mark.stale").count() == 0
+           and mark.locator(".note").all_inner_texts() == ["carried"], "carried: the review stands, and its mark says carried")
+    expect("Made on an earlier version and carried to this one: what Mathlib rewrote underneath is proved equal to its "
+           "old version by 1 bridge (Fixture.double)." in mark.get_attribute("title"), "and how, on hover: by which bridges")
+    expect(box.locator(".sub").all_text_contents() == subs, "the rest of the review box is as it was")
+    four = [f"Fixture.Bridges.FromA.bridge.Fixture.d{i}" for i in range(4)]
+    page = visit(browser, url, "#/d/Fixture.triple", errors,
+                 before=carried_by("Fixture.triple", {"relation": "defeq", "via": {"bridges": four}}))
+    box = page.locator(".review")
+    title = box.locator(".reviews-list .mark.person").first.get_attribute("title")
+    expect("proved definitionally equal to its old version by 4 bridges (Fixture.d0, Fixture.d1, Fixture.d2, …)." in title,
+           "definitional bridges say so, the first three named")
+    expect(box.locator(".sub").all_text_contents() == ["Reviews", "AI review", "What could be better", "Tests"]
+           and box.locator(".tests-list").count() == 1, "with the AI review, the suggestions and the tests as they were")
+    page = visit(browser, url, "#/d/Fixture.double", errors,
+                 before=carried_by("Fixture.double", {"relation": "eq", "via": {"theorem": bridge}}))
+    mark = page.locator(".review .reviews-list .mark.person")
+    expect(mark.locator(".note").all_inner_texts() == ["carried"]
+           and "proved equal to its old version by the bridge Fixture.double." in mark.get_attribute("title"),
+           "a review of the rewritten definition itself: carried by its own bridge")
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog="validate_site.py", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)

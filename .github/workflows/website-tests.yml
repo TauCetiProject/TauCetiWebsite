@@ -33,4 +33,4 @@ jobs:
       - run: npm test
         env:
           TAUCETI_BLOG: _blog
-      - run: node --test atlas/tests/live.test.mjs tests/live_stars.test.mjs
+      - run: node --test atlas/tests/live.test.mjs atlas/tests/links.test.mjs tests/live_stars.test.mjs

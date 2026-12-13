@@ -1185,6 +1185,33 @@ class Housekeeping(unittest.TestCase):
         others, own = tracker.events(pr(comments={"nodes": [comment("alice", "2026-12-04T00:00:00Z", self.NOTE)]}), CFG)
         self.assertEqual((others, len(own)), ([], 1))
 
+    def approved_then(self, body):
+        """Bob approves the head on the 3rd; Kim posts `body` on the 4th, and nobody answers."""
+        s = tracker.summarize("TauCetiWorker", pr(reviews={"nodes": [review("bob", "2026-12-03T00:00:00Z", "APPROVED")]},
+                                                  comments={"nodes": [comment("kim", "2026-12-04T00:00:00Z", body)]}), CFG)
+        return s["turn"]["who"], s["ready"], tracker.action(s)["do"]
+
+    def test_a_request_in_someone_elses_housekeeping_is_still_the_authors_to_answer(self):
+        # Review of #62 at f2ffd00: these two do not match `findings`, and the note was left out.
+        for ask in ("Could you update the stale index entry before merging?", "Please rename the stale index entry before merging.",
+                    "Rename the stale index entry before merging.", "The stale index entry is for the author.",
+                    "You'll need to regenerate the index.", "The stale index entry still needs a hand.", "@alice, the index entry is stale."):
+            self.assertEqual(self.approved_then(self.NOTE + "\n\n" + ask), ("author", False, "answer"), ask)
+        # TauCetiRoadmap#4526: a real note that leaves one point to the author
+        self.assertEqual(self.approved_then(
+            "Housekeeping at `70579c349c` (drafted with Claude Code), on the merge-order point quoted above.\n\n"
+            "The merge order is a file of the review board, not of this pull request, so nothing needs to change here for it.\n\n"
+            "The other point, an abstract lattice in a finite-dimensional space in place of `ℤ^d`, is for the author."), ("author", False, "answer"))
+
+    def test_a_note_of_maintenance_alone_leaves_an_approval_ready_to_merge(self):
+        for note in (self.NOTE,
+                     # TauCetiRoadmap#1146
+                     "Housekeeping at `11936ba`: merged `main` into this branch. One place needed a hand: in the RepresentationTheory index, `main` "
+                     "and this branch had each rewritten the same Scope bullet on unitary representations. The bullet now has the text of `main` "
+                     "with this branch's sentence kept after it. The index entry merged without a hand.",
+                     self.NOTE + " The checks of the merge are at https://github.com/o/r/actions/runs/1?pr=7, and `check` is green on this head."):
+            self.assertEqual(self.approved_then(note), ("review", True, "merge"), note)
+
 
 class Threads(unittest.TestCase):
     def thread(self, who, at, outdated=False, resolved=False, body="Rename this."):

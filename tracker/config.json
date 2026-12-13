@@ -102,6 +102,7 @@
     "<!--tauceti-reply:"
   ],
   "housekeeping": "^\\W*housekeeping\\b",
+  "requests": "\\?(?![\\w=&%/-])|\\bplease\\b|\\b(?:could|can|would|will|might|may|do|did|shall) (?:you|we|they|the author)\\b|\\byou(?:['\u2019]ll|['\u2019]d| will| would)? (?:need|have to|may want|might want|want to|could|can)\\b|\\b(?:should|must|ought to)\\b|\\b(?<!nothing )(?<!nothing else )needs? to\\b|\\bstill needs?\\b|\\b(?:is|are|remains?|stays?|left) (?:for|with|up to) (?:the author|you)\\b|\\b(?:up|over) to (?:you|the author)\\b|\\bfor (?:the author|you) to\\b|\\bI(?:['\u2019]d| would)? (?:suggest|recommend|propose|ask)\\b|\\blet (?:me|us) know\\b|\\bbefore merging\\b|\\b(?:TODO|FIXME)\\b|(?:^|[\\s(])@[A-Za-z0-9][\\w-]*|(?:^|[.!?]\\s)[\\s>*_+-]*(?:fix|rename|update|add|remove|delete|drop|change|address|rebase|regenerate|re-?run|run|move|split|check|revert|restore|replace|reword|rewrite|document|explain|make|use|consider|squash|resolve|look at|take) (?:the|this|that|these|those|it|them|a|an|its|your|sure|`)",
   "self_answered": "^\\W*(?:fixed|addressed|resolved|done|corrected) (?:in|by|at|with) `?[0-9a-f]{7,40}\\b",
   "live": {
     "url": "https://raw.githubusercontent.com/TauCetiProject/TauCetiWebsite/tracker-live/",

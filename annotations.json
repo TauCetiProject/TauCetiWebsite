@@ -198,10 +198,6 @@
       "group": "merge-gate",
       "rank": 2
     },
-    "TauCetiReview#275": {
-      "group": "roadmap-process",
-      "rank": 1
-    },
     "TauCetiReview#277": {
       "group": "speed",
       "note": "Each sync's checkout refreshed about 255k files per worker clone on tauchonki",
@@ -232,10 +228,6 @@
       "group": "speed",
       "note": "A dataset run took 3 h 28 min, 134 min of it in one extract step"
     },
-    "TauCetiReviewSite#1290": {
-      "group": "speed",
-      "note": "Dataset extraction used all 27.6 GB of swap at part 7 of 8, with 8.5 GB of memory left"
-    },
     "TauCetiRoadmap#3513": {
       "group": "docs",
       "rank": 2
@@ -251,20 +243,6 @@
     "TauCetiRoadmap#3540": {
       "group": "roadmap-process",
       "rank": 5
-    },
-    "TauCetiRoadmap#4174": {
-      "group": "goals",
-      "note": "Ids from metadata.toml that stay the same when a roadmap moves to Completed/",
-      "rank": 1
-    },
-    "TauCetiRoadmap#4175": {
-      "group": "goals",
-      "note": "goals/NAME.toml names root sections; gen_goals.py writes everything they need as an items file",
-      "rank": 2
-    },
-    "TauCetiRoadmap#4178": {
-      "group": "goals",
-      "rank": 3
     },
     "TauCetiRoadmap#4180": {
       "group": "goals",
@@ -323,10 +301,14 @@
       "group": "roadmap-process",
       "note": "Dividing a README anew renumbers its sections and every roadmap citing them has to follow; adds the tool and its check"
     },
-    "TauCetiRoadmap#5003": {
+    "TauCetiRoadmap#5416": {
       "group": "roadmap-process",
-      "note": "Gate side, goes first: brings in section tags left out of README hashes and attribution of PRs that carry no roadmap label",
-      "rank": 8
+      "note": "1,484 sections landed in a week; posts only each roadmap's periodic summary, to a stream topic named by its arXiv class"
+    },
+    "TauCetiRoadmap#5417": {
+      "group": "targets",
+      "note": "Roadmap side of TauCetiWorker#1279: core = true in 1,006 roadmaps' metadata.toml, 124 applied ones left unmarked",
+      "rank": 3
     },
     "TauCetiRoadmapWorker#143": {
       "group": "roadmap-process",
@@ -365,13 +347,14 @@
       "group": "goals",
       "note": "One function turning markers, credits, assessments and fingerprint changes into open, in-flight, provisional, done or held"
     },
-    "TauCetiWebsite#50": {
-      "group": "docs",
-      "note": "PDE showed 26 layers at 15% from the September snapshot where the Progress page lists 9, all done"
+    "TauCetiWebsite#59": {
+      "group": "speed",
+      "note": "Atlas search for 't' took about 1.6 s of main thread per keystroke, now 12 ms; 198 comparisons give the same results"
     },
-    "TauCetiWebsite#58": {
-      "group": "docs",
-      "note": "Posts become Lean files built by a Lake project in blog/; adds an RSS feed at /blog/feed.xml"
+    "TauCetiWebsite#60": {
+      "group": "hosts",
+      "note": "Website side of TauCetiWorker#1269: the worker page and agent guide use doctor --host",
+      "rank": 8
     },
     "TauCetiWebsite#7": {
       "group": "docs"
@@ -470,10 +453,15 @@
       "note": "Opt-in rounds, about one a day, that run the Progress audit steps on the queue's first section and open its assessment PR",
       "rank": 26
     },
-    "TauCetiWorker#1251": {
-      "group": "roadmap-process",
-      "note": "Worker side of TauCetiRoadmap#5003: report writers move to the planner the gate there accepts",
-      "rank": 9
+    "TauCetiWorker#1269": {
+      "group": "hosts",
+      "note": "Inside a TauCeti clone plain doctor ran the project checks, not the prerequisite table the worker page describes",
+      "rank": 7
+    },
+    "TauCetiWorker#1279": {
+      "group": "targets",
+      "note": "With no pin, umbrella, target list or focus, a roadmap round draws its area from core roadmaps; --all-roadmaps widens it",
+      "rank": 2
     },
     "TauCetiWorker#670": {
       "group": "fleet-config",

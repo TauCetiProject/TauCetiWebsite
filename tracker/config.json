@@ -101,6 +101,7 @@
     "<!--tauceti-rubric:",
     "<!--tauceti-reply:"
   ],
+  "housekeeping": "^\\W*housekeeping\\b",
   "self_answered": "^\\W*(?:fixed|addressed|resolved|done|corrected) (?:in|by|at|with) `?[0-9a-f]{7,40}\\b",
   "live": {
     "url": "https://raw.githubusercontent.com/TauCetiProject/TauCetiWebsite/tracker-live/",

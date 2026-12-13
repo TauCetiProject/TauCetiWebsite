@@ -1166,6 +1166,26 @@ class RelayedReviews(unittest.TestCase):
             self.assertEqual(([e.get("ai") for e in others], own), ([True], []), body)
 
 
+class Housekeeping(unittest.TestCase):
+    """A maintainer merges the target into someone's branch and says so (TauCetiRoadmap#4619)."""
+    NOTE = ("Housekeeping at `d7e435c1d44b` (drafted with Claude Code).\n\nMain is merged into this branch again. The one conflict was "
+            "in the generated `umbrellas/GRH-targets.md`, which is regenerated from the merged tree with this branch's generator.")
+
+    def test_someone_elses_housekeeping_asks_the_author_for_nothing(self):
+        talk = [comment("kim", "2026-12-03T00:00:00Z"), comment("alice", "2026-12-03T05:00:00Z", "Narrowed, see the new commit."),
+                comment("kim", "2026-12-04T00:00:00Z", self.NOTE)]
+        t = tracker.whose_turn(pr(comments={"nodes": talk}), CFG)
+        self.assertEqual((t["who"], t["on"], t["reason"]), ("reviewer", ["kim"], "answered comment"))
+        # one that also asks for something is still a request
+        talk[-1] = comment("kim", "2026-12-04T00:00:00Z", self.NOTE + " Please fix the stale index entry, which I left.")
+        t = tracker.whose_turn(pr(comments={"nodes": talk}), CFG)
+        self.assertEqual((t["who"], t["reason"]), ("author", "comment by kim"))
+
+    def test_the_authors_own_housekeeping_is_their_word(self):
+        others, own = tracker.events(pr(comments={"nodes": [comment("alice", "2026-12-04T00:00:00Z", self.NOTE)]}), CFG)
+        self.assertEqual((others, len(own)), ([], 1))
+
+
 class Threads(unittest.TestCase):
     def thread(self, who, at, outdated=False, resolved=False, body="Rename this."):
         c = dict(comment(who, at, body), url="t" + at)

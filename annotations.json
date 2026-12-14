@@ -76,10 +76,6 @@
       "group": "docs",
       "rank": 5
     },
-    "TauCeti#42837": {
-      "group": "docs",
-      "rank": 4
-    },
     "TauCeti#45521": {
       "group": "docs",
       "rank": 3
@@ -170,6 +166,11 @@
       "group": "fleet-config",
       "note": "With both-forge slots, a worker env such as TAUCETI_PR=12 was accepted and every Forgejo-routed slot then exited at startup"
     },
+    "TauCetiFleet#321": {
+      "group": "repair",
+      "note": "Controller side of TauCetiWorker#1291: a reduced allowance goes first to held launches and running rounds, not idle workers",
+      "rank": 13
+    },
     "TauCetiProgress#78": {
       "group": "goals",
       "note": "tauceti-progress audit: check one section against revision R from its evidence and append the verdict to ASSESSMENTS.md"
@@ -193,10 +194,6 @@
     "TauCetiReview#213": {
       "group": "review-quality",
       "rank": 4
-    },
-    "TauCetiReview#272": {
-      "group": "merge-gate",
-      "rank": 2
     },
     "TauCetiReview#277": {
       "group": "speed",
@@ -301,10 +298,6 @@
       "group": "roadmap-process",
       "note": "Dividing a README anew renumbers its sections and every roadmap citing them has to follow; adds the tool and its check"
     },
-    "TauCetiRoadmap#5416": {
-      "group": "roadmap-process",
-      "note": "1,484 sections landed in a week; posts only each roadmap's periodic summary, to a stream topic named by its arXiv class"
-    },
     "TauCetiRoadmap#5417": {
       "group": "targets",
       "note": "Roadmap side of TauCetiWorker#1279: core = true in 1,006 roadmaps' metadata.toml, 124 applied ones left unmarked",
@@ -322,13 +315,10 @@
       "group": "goals",
       "note": "Runs TauCetiRoadmap's check_sections.py in the roadmap worker's gates: cycles, unresolved citations, missing needs"
     },
-    "TauCetiTools#428": {
-      "group": "merge-gate",
-      "rank": 3
-    },
-    "TauCetiTools#433": {
-      "group": "merge-gate",
-      "rank": 1
+    "TauCetiRoadmapWorker#181": {
+      "group": "targets",
+      "note": "Roadmap-worker side of TauCetiRoadmap#5417: briefs say when a roadmap keeps core = true, and the metadata gate flags other values",
+      "rank": 4
     },
     "TauCetiTools#447": {
       "group": "review-quality",
@@ -356,6 +346,10 @@
       "note": "Website side of TauCetiWorker#1269: the worker page and agent guide use doctor --host",
       "rank": 8
     },
+    "TauCetiWebsite#62": {
+      "group": "docs",
+      "note": "infra.html read another person's housekeeping comment as a request, putting e.g. TauCetiRoadmap#4619 on its author's turn"
+    },
     "TauCetiWebsite#7": {
       "group": "docs"
     },
@@ -370,10 +364,6 @@
     "TauCetiWorker#1117": {
       "group": "review-quality",
       "rank": 7
-    },
-    "TauCetiWorker#1150": {
-      "group": "merge-gate",
-      "rank": 4
     },
     "TauCetiWorker#1206": {
       "group": "speed",
@@ -462,6 +452,11 @@
       "group": "targets",
       "note": "With no pin, umbrella, target list or focus, a roadmap round draws its area from core roadmaps; --all-roadmaps widens it",
       "rank": 2
+    },
+    "TauCetiWorker#1291": {
+      "group": "repair",
+      "note": "Records when capacity first refused a round's prepared launch; 23 fix rounds lost 16-20 min of preparation each on tauchonki",
+      "rank": 12
     },
     "TauCetiWorker#670": {
       "group": "fleet-config",

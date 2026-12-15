@@ -56,6 +56,11 @@
       "scope": "Tau Ceti Review's intake rules and instructions after bulk AI review runs."
     },
     {
+      "id": "carried-up-to",
+      "title": "Review site: reviews carried through a structure Mathlib rewrote",
+      "scope": "Carrying reviews through a structure's bridge (up-to), in the review site's data and in both copies of the review app."
+    },
+    {
       "id": "roadmap-process",
       "title": "Roadmap process",
       "scope": "How roadmaps are proposed, claimed, checked and reported on, apart from the goals work."
@@ -175,10 +180,6 @@
       "group": "goals",
       "note": "tauceti-progress audit: check one section against revision R from its evidence and append the verdict to ASSESSMENTS.md"
     },
-    "TauCetiReview#147": {
-      "group": "review-quality",
-      "rank": 6
-    },
     "TauCetiReview#163": {
       "group": "review-quality",
       "rank": 1
@@ -224,6 +225,11 @@
     "TauCetiReviewSite#1265": {
       "group": "speed",
       "note": "A dataset run took 3 h 28 min, 134 min of it in one extract step"
+    },
+    "TauCetiReviewSite#1342": {
+      "group": "carried-up-to",
+      "note": "Moves to upstream extractor 0.20 and evidence-core 0.22, which read up-to bridges; carries.up_to is set to skip, so none count yet",
+      "rank": 1
     },
     "TauCetiRoadmap#3513": {
       "group": "docs",
@@ -350,6 +356,11 @@
       "group": "docs",
       "note": "infra.html read another person's housekeeping comment as a request, putting e.g. TauCetiRoadmap#4619 on its author's turn"
     },
+    "TauCetiWebsite#63": {
+      "group": "carried-up-to",
+      "note": "This site's copy of the review app, mirrored from TauCetiReviewSite#1342: up-to carries read as \"carried up to\" or \"not counted\"",
+      "rank": 2
+    },
     "TauCetiWebsite#7": {
       "group": "docs"
     },
@@ -453,10 +464,22 @@
       "note": "With no pin, umbrella, target list or focus, a roadmap round draws its area from core roadmaps; --all-roadmaps widens it",
       "rank": 2
     },
+    "TauCetiWorker#1289": {
+      "group": "speed",
+      "note": "Piping verification through tail hid its exit status, so agents reran it: in 30 of 48 recent worker1 sessions"
+    },
     "TauCetiWorker#1291": {
       "group": "repair",
       "note": "Records when capacity first refused a round's prepared launch; 23 fix rounds lost 16-20 min of preparation each on tauchonki",
       "rank": 12
+    },
+    "TauCetiWorker#1296": {
+      "group": "speed",
+      "note": "About 45 fix rounds verifying at once on tauchonki evicted the olean page cache; at most 6 whole-library phases now run per host"
+    },
+    "TauCetiWorker#1297": {
+      "group": "speed",
+      "note": "Two Forgejo proxy cuts in a row stopped a retention push, so a 40 to 50 PR batch took about three tries and 16 to 25 min"
     },
     "TauCetiWorker#670": {
       "group": "fleet-config",

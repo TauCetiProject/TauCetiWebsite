@@ -74,6 +74,11 @@
       "id": "docs",
       "title": "Website and docs",
       "scope": "The website's own pages and data, and documentation of how to build and contribute."
+    },
+    {
+      "id": "docstring-lines",
+      "title": "Docstring lines Verso cannot wrap fail the line-length check",
+      "scope": "Long docstring lines holding a single role or formula, which Verso cannot wrap: the line-length checks and the docstring guide."
     }
   ],
   "prs": {
@@ -101,6 +106,14 @@
       "group": "unlabelled",
       "note": "Labeller was down about 21 h on 2-3 Dec; 505 of 948 PRs opened then closed with no roadmap/ label",
       "rank": 1
+    },
+    "TauCeti#56383": {
+      "hidden": true,
+      "why": "Mathematics (PositivePart API); its toolchain, lakefile and manifest changes only align it with main"
+    },
+    "TauCeti#60697": {
+      "group": "docstring-lines",
+      "note": "The guide sent paths and long names to {lit}, hiding them from every check; also turns off Mathlib's longLine linter in the lakefile"
     },
     "TauCetiFleet#164": {
       "group": "repair",
@@ -262,16 +275,6 @@
       "note": "assignable = true gives a goal's items file the target-list marker, so workers can take items",
       "rank": 6
     },
-    "TauCetiRoadmap#4186": {
-      "group": "goals",
-      "note": "The 26 ShortGRH roadmaps restated in the goal format",
-      "rank": 7
-    },
-    "TauCetiRoadmap#4189": {
-      "group": "goals",
-      "note": "303 root sections of 27 roadmaps, 920 items with their needs; not assignable",
-      "rank": 8
-    },
     "TauCetiRoadmap#4349": {
       "group": "goals",
       "note": "Lists on main lag READMEs by a median 9 h (90th percentile 31 h); a branch is regenerated on every push",
@@ -291,10 +294,6 @@
       "group": "goals",
       "note": "Says whether completion recorded against the earlier text of a section carries forward",
       "rank": 12
-    },
-    "TauCetiRoadmap#4723": {
-      "group": "goals",
-      "rank": 13
     },
     "TauCetiRoadmap#4767": {
       "group": "speed",
@@ -342,6 +341,14 @@
     "TauCetiTools#468": {
       "group": "goals",
       "note": "One function turning markers, credits, assessments and fingerprint changes into open, in-flight, provisional, done or held"
+    },
+    "TauCetiTools#477": {
+      "group": "speed",
+      "note": "The no-stacking checker stopped before inspecting a PR once main passed 64,000 commits; ancestry probes grew quadratically with PR bases"
+    },
+    "TauCetiTools#483": {
+      "group": "docstring-lines",
+      "note": "Main declarations lists put one long role at the start of each item; a leading list marker no longer breaks the 100-character exemption"
     },
     "TauCetiWebsite#59": {
       "group": "speed",
@@ -520,6 +527,11 @@
     "TauCetiWorker#994": {
       "group": "speed",
       "rank": 1
+    },
+    "kim-em/bubble#340": {
+      "group": "bubble-incus",
+      "note": "The base image failed to build with FileNotFoundError: 'unzip' on an Ubuntu host with native Incus when elan's apt-get update failed",
+      "rank": 6
     },
     "kim-em/bubble#341": {
       "group": "bubble-incus",

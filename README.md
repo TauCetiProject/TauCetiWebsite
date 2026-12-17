@@ -87,6 +87,15 @@ the review app's tests pass against the data repository (`REVIEW_DATA_REPO`).
   [#30562](https://github.com/TauCetiProject/TauCeti/pull/30562).
 - `.github/workflows/pages.yml` regenerates `data/` and deploys every three hours. Both walks are
   cached between runs, with `data/`.
+- The home page's Atlas picture, `static/img/atlas-mathlib.webp`, is made again once a day from the
+  Atlas just built: `scripts/atlas_hero.py` opens it in headless Chromium with the Mathlib disk open,
+  hides everything but the map and writes a transparent WebP. The first Pages run of a UTC day makes it
+  and caches it for the day's other runs (or by hand: run the workflow with `refresh_hero`); it replaces
+  the committed picture in the deployed site only, and if anything fails the day's cached one, or else
+  the committed one, stays. If the open pull requests' list (from GitHub's API) does not come in time,
+  the script fails rather than make a picture without them, and the next run tries again;
+  `--allow-no-live` takes the picture without them, for local use. The framing (where the sun goes,
+  the disk's size) is set at the top of the script.
 - `Publish with retained data` can publish page changes using the `site` and `atlas` artifacts from
   an explicitly selected successful main-branch Pages run. It preserves the data timestamps,
   generated charts and Atlas, refreshes the small CI snapshot and fixed Mathlib comparison,
@@ -160,6 +169,14 @@ The review app is always included, reading its data from `--review-data` (defaul
 ```bash
 scripts/build_atlas.sh /tmp/atlas-data /tmp/atlas-out
 python3 scripts/build_site.py --atlas /tmp/atlas-out
+```
+
+With the Atlas in `_site`, the home page's picture can be made again locally (it needs Playwright's
+Chromium and Pillow); `--png` also keeps the screenshot:
+
+```bash
+python3 -m pip install -r scripts/requirements-hero.txt && python3 -m playwright install chromium
+python3 scripts/atlas_hero.py _site static/img/atlas-mathlib.webp
 ```
 
 `build_data.py --skip-prs` skips the pull-request walk; without `--tauceti-repo` it skips the

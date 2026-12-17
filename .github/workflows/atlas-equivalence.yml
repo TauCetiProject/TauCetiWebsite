@@ -279,6 +279,10 @@ jobs:
         if: ${{ !cancelled() && steps.compare.outcome != 'skipped' }}
         working-directory: ${{ runner.temp }}/atlas-data
         run: python tests/validate_items_browser.py
+      - name: Picking and selection
+        if: ${{ !cancelled() && steps.compare.outcome != 'skipped' }}
+        working-directory: ${{ runner.temp }}/atlas-data
+        run: python tests/validate_selection_browser.py
       - name: Blueprints
         if: ${{ !cancelled() && steps.compare.outcome != 'skipped' }}
         working-directory: ${{ runner.temp }}/atlas-data

@@ -19,7 +19,7 @@ except ImportError:
 class AtlasHeroTests(unittest.TestCase):
     def test_size_is_the_one_the_home_page_states(self):
         page = (ROOT / "src/pages/index.html").read_text(encoding="utf-8")
-        tag = re.search(r'<img src="static/img/atlas-mathlib\.webp"[^>]*>', page)
+        tag = re.search(r'<img\b[^>]*\bsrc="static/img/atlas-mathlib\.webp"[^>]*>', page)
         self.assertIsNotNone(tag)
         self.assertIn(f'width="{atlas_hero.WIDTH}"', tag[0])
         self.assertIn(f'height="{atlas_hero.HEIGHT}"', tag[0])
@@ -40,12 +40,23 @@ class AtlasHeroTests(unittest.TestCase):
         drawn = Image.new("RGBA", size, (0, 0, 0, 0))
         ImageDraw.Draw(drawn).ellipse((300, 200, 700, 600), fill=(255, 200, 100, 255))
         self.assertEqual(atlas_hero.check(drawn), [])
+        sparse = Image.new("RGBA", size, (0, 0, 0, 0))
+        ImageDraw.Draw(sparse).ellipse((300, 200, 380, 280), fill=(255, 200, 100, 255))
+        self.assertTrue(any("drawn" in p for p in atlas_hero.check(sparse)))
         blank = Image.new("RGBA", size, (0, 0, 0, 0))
         self.assertTrue(any("drawn" in p for p in atlas_hero.check(blank)))
         backdrop = Image.new("RGBA", size, (11, 16, 22, 255))
         self.assertTrue(any("corner" in p for p in atlas_hero.check(backdrop)))
         self.assertTrue(any("560x420" in p for p in atlas_hero.check(drawn.resize((560, 420)))))
         self.assertTrue(any("transparency" in p for p in atlas_hero.check(drawn.convert("RGB"))))
+
+    def test_the_counts_from_the_page_must_show_the_map(self):
+        good = {"roadmaps": 1667, "stars": 10645, "diskItems": 8929, "roadmapsDrawn": 905, "diskItemsDrawn": 913,
+                "liveDrawn": 861, "liveListed": 861, "diskOpen": True}
+        self.assertEqual(atlas_hero.counts_problems(good), [])
+        self.assertEqual(atlas_hero.counts_problems({**good, "liveDrawn": 0, "liveListed": 0}), [])
+        for broken in ({"roadmapsDrawn": 100}, {"stars": 0}, {"diskItemsDrawn": 0}, {"liveDrawn": 0}, {"diskOpen": False}):
+            self.assertNotEqual(atlas_hero.counts_problems({**good, **broken}), [], broken)
 
 
 if __name__ == "__main__":

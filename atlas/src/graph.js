@@ -131,11 +131,18 @@
   const roadmapDiscOpacity = (d, active) => d.resolved ? (active === d.id ? .12 : .07) : 0;
   const roadmapRingR = (d, k) => d.resolved ? d.r * 1.16 : Math.max(d.r * .9, 7 / k);
   const roadmapRingOpacity = (d, active) => active === d.id ? .9 : 0;
+  const roadmapBeaconWidth = (d, k) => (d.unmapped ? 1 : 1.1) / k;
   // What is drawn as a dot is picked before the links over it, what is drawn as an area after them: a roadmap drawn as a
-  // point within its hit (roadmapHitR: at least 11 px, 14 on a touch screen), a layer within its dot (its disc, at least
-  // 10 px, 14 on a touch screen, never past its hit), papers and planets; then the open pull requests' stars; then the
-  // links; then a layer's hit beyond its dot and an opened roadmap's disc. A layer's dot, in CSS px at scale k:
-  const starDotR = (d, k, coarse, hitR) => Math.min(Math.max(d.r, (coarse ? 14 : 10) / k), hitR);
+  // point within its hit or its beacon, where that reaches farther (roadmapPointR), a layer within its dot (starDotR),
+  // papers and planets; then the open pull requests' stars; then the links; then a layer's hit beyond its dot and an
+  // opened roadmap's disc. A link's hit stops at a dot's rim (renderLinks). The dots' radii, at scale k: a roadmap's
+  // point its hit (at least 11 px, 14 on a touch screen, less where its neighbours are closer) or its beacon; an opened
+  // roadmap none above the links; a layer's dot its disc, at least 10 px, 14 on a touch screen, never past its hit.
+  const roadmapPointR = (d, k, coarse) => d.resolved ? 0 : Math.max(roadmapHitR(d, k, coarse), roadmapBeaconR(d, k) + roadmapBeaconWidth(d, k) / 2);
+  const starHitR = (d, k, coarse) => Math.min(Math.max(d.r * 1.8, (coarse ? 14 : 10) / k), Math.max(d.r * 1.2, (d.nearest || d.r * 6) * .48));
+  const starDotR = (d, k, coarse) => Math.min(Math.max(d.r, (coarse ? 14 : 10) / k), starHitR(d, k, coarse));
+  // The layers that only take the pointer (the constructor), which draw nothing.
+  const PROXY_LAYERS = '.tau-layer-star-area, .tau-layer-live-hit, .tau-layer-roadmap-dot';
   // The tooltips of a roadmap's and a layer's marks (their hit shapes above the links carry the same).
   const roadmapTitle = d => normalizeText(d.label) + (progressDescription(d) ? '\n' + progressDescription(d) : '') + '\nClick to open';
   const starTitle = d => normalizeText(d.label) + (progressDescription(d) ? '\n' + progressDescription(d) : '') + '\nClick to open its planets';
@@ -569,8 +576,9 @@
     positionLive() {
       const k = this.transform.k, grow = this.liveGrow(k);
       (this.drawn || (this.drawn = {})).live = k;
-      this.layers.live.selectAll('g.tau-live').attr('transform', d => `translate(${d.x},${d.y}) scale(${grow / k})`);
-      this.layers.liveHit.selectAll('g.tau-live-hit').attr('transform', d => `translate(${d.x},${d.y}) scale(${grow / k})`);
+      // Each star's circles and its hit (liveHit) are written with the same transform, where it changed.
+      const place = function (d) { writeAttr(this, 'transform', `translate(${d.x},${d.y}) scale(${grow / k})`); };
+      this.layers.live.selectAll('g.tau-live').each(place); this.layers.liveHit.selectAll('g.tau-live-hit').each(place);
     }
 
     // What a star looks like now, written into `look`: its circles' opacity and scale, the opacity of its group as a whole,
@@ -1671,7 +1679,7 @@
       enter.select('.tau-constellation-disc').attr('r', d => d.r * 1.12);
       this.paintConstellationHighlight(enter, k, active, true);
       const beaconFill = d => !d.unmapped && hasProgress(d) ? accentOf(d) : BACKGROUND, beaconStroke = d => d.unmapped ? '#8a99a8' : hasProgress(d) ? accentOf(d) : NO_PROGRESS;
-      const beaconWidth = d => (d.unmapped ? 1 : 1.1) / k, beaconDash = d => d.unmapped ? `${2 / k} ${2 / k}` : null, beaconOpacity = d => d.resolved ? 0 : 1;
+      const beaconWidth = d => roadmapBeaconWidth(d, k), beaconDash = d => d.unmapped ? `${2 / k} ${2 / k}` : null, beaconOpacity = d => d.resolved ? 0 : 1;
       enter.select('.tau-beacon').attr('r', d => roadmapBeaconR(d, k)).attr('fill', beaconFill).attr('stroke', beaconStroke)
         .attr('stroke-width', beaconWidth).attr('stroke-dasharray', beaconDash).attr('opacity', beaconOpacity);
       this.paintConstellationHighlight(enter, k, active, false);
@@ -1695,8 +1703,10 @@
       dotEnter.append('circle');
       dotEnter.append('title').text(roadmapTitle);
       this.bindProxy(dotEnter, this.layers.constellation);
-      (scaled ? dotEnter.merge(dots) : dotEnter).select('circle').attr('class', d => d.resolved ? 'tau-hit-off' : 'tau-hit')
-        .attr('r', d => d.resolved ? 0 : Math.max(roadmapHitR(d, k, coarse), roadmapBeaconR(d, k) + beaconWidth(d) / 2));
+      (scaled ? dotEnter.merge(dots) : dotEnter).each(function (d) {
+        const hit = this.firstChild;
+        writeAttr(hit, 'class', d.resolved ? 'tau-hit-off' : 'tau-hit'); writeAttr(hit, 'r', roadmapPointR(d, k, coarse));
+      });
       // Constellation figures: the faint shape that makes a roadmap a constellation. A figure's line is fixed while it is
       // drawn (its roadmap's stars do not move), so only new ones are written.
       const figures = [];
@@ -1735,7 +1745,7 @@
       this.bindInteractions(enter);
       // The layer's own circle takes the pointer over its dot (starDotR), above the links; its hit beyond that is under
       // them (starArea, below).
-      const hitR = d => Math.min(Math.max(d.r * 1.8, (coarse ? 14 : 10) / k), Math.max(d.r * 1.2, (d.nearest || d.r * 6) * .48)), dotR = d => starDotR(d, k, coarse, hitR(d));
+      const hitR = d => starHitR(d, k, coarse), dotR = d => starDotR(d, k, coarse);
       const fill = d => hasProgress(d) ? accentOf(d) : '#1a222c', stroke = d => hasProgress(d) ? accentOf(d) : NO_PROGRESS;
       const width = d => hasProgress(d) ? 1 : 1.3, dash = d => hasProgress(d) ? null : '2 2';
       (lit ? enter.merge(join) : enter).classed('is-selected', d => d.id === this.selectedId).classed('is-hovered', d => d.id === this.hoveredId);
@@ -1759,7 +1769,7 @@
       areaEnter.append('circle').attr('class', 'tau-area-hit');
       areaEnter.append('title').text(starTitle);
       this.bindProxy(areaEnter, this.layers.star);
-      (scaled ? areaEnter.merge(areas) : areaEnter).select('circle').attr('r', hitR);
+      (scaled ? areaEnter.merge(areas) : areaEnter).each(function (d) { writeAttr(this.firstChild, 'r', hitR(d)); });
     }
 
     paintStarHighlight(selection, active) { selection.select('.tau-select-ring').attr('r', d => d.r * 2.2).attr('opacity', d => active === d.id ? 1 : 0); }
@@ -2170,15 +2180,13 @@
             reference: false, level: 'artefact', source: edge.source, target: edge.target, count: edge.count, whole: edge.whole });
         });
       }
-      // The wide invisible edge that picks a link out keeps clear of an end drawn as a dot, by the dot's hit (starDotR:
-      // a roadmap drawn as a point by its radius or 11 pixels, 14 on a touch screen; a layer by its radius or 10, 14):
-      // the dots take the pointer over the links anyway. An opened roadmap's disc and a paper do not cut it, so that the
-      // link is picked where it runs over the disc. It runs along the same curve, cut at both ends (the curve's blossom
-      // gives the piece between).
+      // The wide invisible edge that picks a link out keeps clear of an end drawn as a dot, by exactly the dot's hit
+      // (roadmapPointR, starDotR): the dots take the pointer over the links, and the link takes it up to their rim. An
+      // opened roadmap's disc and a paper do not cut it, so that the link is picked where it runs over the disc. It runs
+      // along the same curve, cut at both ends (the curve's blossom gives the piece between).
       const coarse = this.isCoarse, clearance = id => { const node = this.universe && this.universe.byId.get(id);
         if (!node) return 0;
-        if (node.level === 'constellation') return node.resolved ? 0 : Math.max(node.r, (coarse ? 14 : 11) / k);
-        return node.level === 'star' ? Math.max(node.r, (coarse ? 14 : 10) / k) : 0; };
+        return node.level === 'constellation' ? roadmapPointR(node, k, coarse) : node.level === 'star' ? starDotR(node, k, coarse) : 0; };
       const blossom = (u, v, a, b, c) => (1 - u) * (1 - v) * a + ((1 - u) * v + u * (1 - v)) * b + u * v * c;
       links.forEach(link => {
         const [x0, y0, x1, y1, x2, y2] = link.ends, length = Math.max(1e-6, Math.hypot(x2 - x0, y2 - y0));
@@ -2448,7 +2456,7 @@
       const now = performance.now(), still = !!(this.reducedMotion && this.reducedMotion.matches), plain = !!(this.plainStars && this.plainStars.matches), look = {};
       parts.forEach(([original, copied]) => { const copies = [copied, ...copied.querySelectorAll('*')]; [original, ...original.querySelectorAll('*')].forEach((element, index) => {
         const copy = copies[index], tag = element.tagName.toLowerCase();
-        if (['style', 'title', 'desc', 'defs'].includes(tag)) return;
+        if (['style', 'title', 'desc', 'defs'].includes(tag) || element.closest(PROXY_LAYERS)) return;
         const computed = window.getComputedStyle(element);
         copy.removeAttribute('style');
         presentation.forEach(property => {
@@ -2468,7 +2476,7 @@
       clone.querySelector('.tau-viewport').appendChild(parts[1][1]); clone.appendChild(parts[2][1]); clone.removeAttribute('aria-owns');
       clone.querySelectorAll('style').forEach(style => style.remove());
       // The layers that only take the pointer draw nothing.
-      clone.querySelectorAll('.tau-layer-star-area, .tau-layer-live-hit, .tau-layer-roadmap-dot').forEach(layer => layer.remove());
+      clone.querySelectorAll(PROXY_LAYERS).forEach(layer => layer.remove());
       clone.querySelectorAll('title').forEach(title => { title.textContent = title.textContent.replace(/\nClick to .*$/, ''); });
       const backdrop = document.createElementNS(SVG_NS, 'rect');
       backdrop.setAttribute('class', 'tau-export-background'); backdrop.setAttribute('x', box.x); backdrop.setAttribute('y', box.y); backdrop.setAttribute('width', box.w); backdrop.setAttribute('height', box.h); backdrop.setAttribute('fill', BACKGROUND);

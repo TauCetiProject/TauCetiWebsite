@@ -2,7 +2,8 @@
 """Browser checks for picking and selection on the map (src/graph.js, src/app.js), each the case a reader met:
 a roadmap drawn as a point, a layer's dot and a paper are picked before the links over them and before the open
 pull requests' stars; the stars before the links; an opened roadmap's disc only where no link is, so the link that
-ends at it is picked inside it;
+ends at it is picked inside it. A press on a point focuses its mark, and the shapes that take the pointer for the
+marks have no keyboard stop.
 Runs on the atlas (index.html) unless given another page. Prints each check, and exits 1 if any failed."""
 import json
 import sys

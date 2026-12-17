@@ -46,6 +46,11 @@
       "scope": "What a fleet profile can say about its workers: billing, agents, slot groups, forges, and what status reports."
     },
     {
+      "id": "worker-records",
+      "title": "Worker activity and status records misreport what a round did",
+      "scope": "What a worker's activity store, status and wait messages tell an operator about a round that is not what happened."
+    },
+    {
       "id": "review-quality",
       "title": "Review quality and reviewers",
       "scope": "What AI reviewers are asked and which reviewers exist: rubrics, models, review inputs."
@@ -110,6 +115,9 @@
     "TauCeti#56383": {
       "hidden": true,
       "why": "Mathematics (PositivePart API); its toolchain, lakefile and manifest changes only align it with main"
+    },
+    "TauCeti#58005": {
+      "group": "docs"
     },
     "TauCeti#60697": {
       "group": "docstring-lines",
@@ -230,6 +238,10 @@
       "group": "review-quality",
       "note": "claude and codex reviewers ran at their CLI's default reasoning effort and no record kept it; now launched at high and recorded"
     },
+    "TauCetiReview#287": {
+      "group": "review-quality",
+      "note": "Reviewers disagreed on TauCeti#60443 whether code must cite the closed PR it replaces; the attribution rubric makes it optional"
+    },
     "TauCetiReviewSite#1246": {
       "group": "reviewsite-bulk",
       "note": "A bulk run of about 1,200 actions exposed intake gaps: reviews of one's own declarations, link-only edits",
@@ -346,9 +358,9 @@
       "group": "speed",
       "note": "The no-stacking checker stopped before inspecting a PR once main passed 64,000 commits; ancestry probes grew quadratically with PR bases"
     },
-    "TauCetiTools#483": {
-      "group": "docstring-lines",
-      "note": "Main declarations lists put one long role at the start of each item; a leading list marker no longer breaks the 100-character exemption"
+    "TauCetiTools#488": {
+      "group": "speed",
+      "note": "gh pr list --limit 1000 against 1,536 open PRs: the oldest third were never checked for an empty diff or a spent budget"
     },
     "TauCetiWebsite#59": {
       "group": "speed",
@@ -367,6 +379,10 @@
       "group": "carried-up-to",
       "note": "This site's copy of the review app, mirrored from TauCetiReviewSite#1342: up-to carries read as \"carried up to\" or \"not counted\"",
       "rank": 2
+    },
+    "TauCetiWebsite#64": {
+      "group": "speed",
+      "note": "Every wheel-zoom frame rewrote all open-PR stars: positionLive 2.6 ms to 0.7 ms per frame with 700 stars"
     },
     "TauCetiWebsite#7": {
       "group": "docs"
@@ -487,6 +503,40 @@
     "TauCetiWorker#1297": {
       "group": "speed",
       "note": "Two Forgejo proxy cuts in a row stopped a retention push, so a 40 to 50 PR batch took about three tries and 16 to 25 min"
+    },
+    "TauCetiWorker#1311": {
+      "group": "worker-records",
+      "note": "SQLite kept 15 digits of the cutoff timestamp, so cleanup deleted the earliest round and it left the round totals",
+      "rank": 2
+    },
+    "TauCetiWorker#1312": {
+      "group": "speed",
+      "note": "The Contents API returns 1,000 of 1,191 area directories, so a valid --roadmap-only area was refused as unknown"
+    },
+    "TauCetiWorker#1314": {
+      "group": "hosts",
+      "note": "The darwin_boot() hunk of TauCetiWorker#682 on its own: under cron's PATH live owners read as stopped",
+      "rank": 4.5
+    },
+    "TauCetiWorker#1315": {
+      "group": "worker-records",
+      "note": "With a forge's count unavailable the wait read \"0 open PRs (>= 1)\", pointing at the limit and not the unreachable forge",
+      "rank": 4
+    },
+    "TauCetiWorker#1316": {
+      "group": "worker-records",
+      "note": "A saved review that needs its publisher's credentials (engine exit 86) showed only in round logs; status said idle",
+      "rank": 3
+    },
+    "TauCetiWorker#1317": {
+      "group": "hosts",
+      "note": "A setsid or daemonised command outlives the loop on macOS and writes in the checkout the next loop starts in",
+      "rank": 9
+    },
+    "TauCetiWorker#1318": {
+      "group": "worker-records",
+      "note": "A round whose candidates all became unavailable was counted as a failed fix-ci round though no agent launched",
+      "rank": 1
     },
     "TauCetiWorker#670": {
       "group": "fleet-config",

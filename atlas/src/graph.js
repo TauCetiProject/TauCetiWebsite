@@ -131,6 +131,14 @@
   const roadmapDiscOpacity = (d, active) => d.resolved ? (active === d.id ? .12 : .07) : 0;
   const roadmapRingR = (d, k) => d.resolved ? d.r * 1.16 : Math.max(d.r * .9, 7 / k);
   const roadmapRingOpacity = (d, active) => active === d.id ? .9 : 0;
+  // What is drawn as a dot is picked before the links over it, what is drawn as an area after them: a roadmap drawn as a
+  // point within its hit (roadmapHitR: at least 11 px, 14 on a touch screen), a layer within its dot (its disc, at least
+  // 10 px, 14 on a touch screen, never past its hit), papers and planets; then the open pull requests' stars; then the
+  // links; then a layer's hit beyond its dot and an opened roadmap's disc. A layer's dot, in CSS px at scale k:
+  const starDotR = (d, k, coarse, hitR) => Math.min(Math.max(d.r, (coarse ? 14 : 10) / k), hitR);
+  // The tooltips of a roadmap's and a layer's marks (their hit shapes above the links carry the same).
+  const roadmapTitle = d => normalizeText(d.label) + (progressDescription(d) ? '\n' + progressDescription(d) : '') + '\nClick to open';
+  const starTitle = d => normalizeText(d.label) + (progressDescription(d) ? '\n' + progressDescription(d) : '') + '\nClick to open its planets';
 
   function progressValue(value) {
     return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : null;
@@ -196,6 +204,11 @@
         .tau-graph text, .tau-above text { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif; pointer-events: none; paint-order: stroke fill; stroke: ${BACKGROUND}; stroke-linejoin: round; }
         .tau-graph .tau-node { cursor: pointer; outline: none; }
         .tau-graph .tau-hit { fill: transparent; pointer-events: all; }
+        .tau-graph .tau-hit-off { fill: transparent; pointer-events: none; }
+        .tau-graph .tau-proxy { cursor: pointer; }
+        .tau-graph .tau-area-hit { fill: transparent; pointer-events: all; }
+        .tau-graph .tau-live-hit circle { fill: transparent; pointer-events: fill; }
+        .tau-graph .tau-layer-live { pointer-events: none; }
         .tau-graph .tau-core, .tau-graph .tau-galaxy-disc, .tau-graph .tau-dust, .tau-graph .tau-constellation-disc, .tau-graph .tau-figure, .tau-graph .tau-orbit, .tau-graph .tau-field, .tau-graph .tau-link, .tau-graph .tau-route, .tau-graph .tau-ring { pointer-events: none; }
         .tau-graph .tau-disk-base, .tau-graph .tau-disk-rule, .tau-graph .tau-disk-dust { pointer-events: none; }
         .tau-graph .tau-disk-dust path, .tau-graph .tau-disk-item path { fill: none; stroke-linecap: round; }
@@ -282,7 +295,15 @@
       LIVE_STAR.forEach(([offset, colour, opacity]) => liveStar.append('stop').attr('offset', offset).attr('stop-color', colour).attr('stop-opacity', opacity));
       this.viewport = this.svg.append('g').attr('class', 'tau-viewport');
       this.layers = {};
-      ['field', 'disk', 'core', 'galaxy', 'landed', 'route', 'constellation', 'figure', 'link', 'star', 'planet', 'artefact', 'live'].forEach(name => { this.layers[name] = this.viewport.append('g').attr('class', 'tau-layer-' + name); });
+      // Three layers draw nothing and only take the pointer, where the pick order (starDotR) differs from the order the
+      // marks are drawn in: a layer's hit beyond its dot (starArea, under the links), the open pull requests' stars
+      // (liveHit: the stars themselves are drawn on a canvas, over everything) and the roadmaps drawn as points
+      // (roadmapDot, over the links and under the layers' dots). Their shapes have no keyboard stop: a press on one
+      // focuses its mark (bindProxy).
+      ['field', 'disk', 'core', 'galaxy', 'landed', 'route', 'constellation', 'figure', 'starArea', 'link', 'liveHit', 'roadmapDot', 'star', 'planet', 'artefact', 'live'].forEach(name => {
+        this.layers[name] = this.viewport.append('g').attr('class', 'tau-layer-' + name.replace(/[A-Z]/g, c => '-' + c.toLowerCase()));
+      });
+      ['starArea', 'liveHit', 'roadmapDot'].forEach(name => this.layers[name].attr('aria-hidden', 'true'));
       this.liveItems = []; this.landedCounts = new Map(); this.liveSprites = new Map(); this.spriteBytes = 0; this.liveLook = { opacity: 0, scale: 0, group: 0, change: 0 };
       // Over the map, in the chart's box and in this order: the open pull requests' stars on a canvas (drawStars), and an
       // SVG of the names and the link card. Their groups stay in the map, unseen, for the pointer, their titles and the
@@ -384,13 +405,9 @@
         }, { passive: true });
       });
       this.width = 800; this.height = 600;
-      // The chart's place on the page (overHovered), measured again after anything that can move it.
-      this.chartBox = null; this.chartBoxFor = null; this.chartMoved = () => { this.chartBox = null; };
-      window.addEventListener('scroll', this.chartMoved, { capture: true, passive: true }); window.addEventListener('resize', this.chartMoved, { passive: true });
       this.resize = () => {
         if (this.destroyed) return;
         this.settlePan(false);
-        this.chartBox = null;
         const box = this.container.getBoundingClientRect();
         const previousWidth = this.width, previousHeight = this.height;
         this.width = Math.max(160, box.width || 800); this.height = Math.max(160, box.height || 600); this.box = [box.width, box.height];
@@ -458,6 +475,7 @@
       this.layers.field.selectAll('*').remove(); this.layers.core.selectAll('*').remove(); this.layers.galaxy.selectAll('*').remove(); this.layers.route.selectAll('*').remove();
       this.layers.constellation.selectAll('*').remove(); this.layers.figure.selectAll('*').remove(); this.layers.link.selectAll('*').remove();
       this.layers.star.selectAll('*').remove(); this.layers.planet.selectAll('*').remove(); this.layers.artefact.selectAll('*').remove(); this.layers.label.selectAll('*').remove();
+      this.layers.roadmapDot.selectAll('*').remove(); this.layers.starArea.selectAll('*').remove();
       this.drawField(); this.drawDisk(); this.drawCore(); this.drawGalaxies(); this.drawLanded();
       if (settings.camera) this.restoreCamera(settings.camera);
       else if (settings.keepCamera && this.transform !== d3.zoomIdentity) this.scheduleRender();
@@ -519,7 +537,6 @@
       enter.append('circle').attr('class', 'tau-live-halo').attr('r', LIVE_HALO).attr('fill', `url(#${this.id}-live-star)`);
       enter.append('circle').attr('class', 'tau-live-core').attr('r', LIVE_CORE);
       enter.append('title');
-      enter.on('click', d => { d3.event.stopPropagation(); window.open(d.url, '_blank', 'noopener'); });
       // A new one appears, a closed one fades, and a merged one brightens at once and fades: CSS runs these, and drawStars
       // reads them back.
       const all = enter.merge(join)
@@ -529,9 +546,18 @@
           const d = this.parentNode.__data__;
           return d.state === 'open' ? d.phase + 's' : null;
         });
-      all.select('title').text(d => `#${d.number} ${d.title}\n${d.state === 'merged' ? 'Merged just now' : d.state === 'closed' ? 'Closed' : 'Open pull request'}` +
+      const title = d => `#${d.number} ${d.title}\n${d.state === 'merged' ? 'Merged just now' : d.state === 'closed' ? 'Closed' : 'Open pull request'}` +
         `${d.user ? ' by ' + d.user : ''}` + (d.umbrella ? `\nLabelled for ${d.umbrella} as a whole, so shown beside one of its sub-roadmaps` : '') +
-        '\nClick to open it on GitHub');
+        '\nClick to open it on GitHub';
+      all.select('title').text(title);
+      // The stars take the pointer in their own layer (liveHit), under the dots and over the links: each its halo's circle.
+      const hits = this.layers.liveHit.selectAll('g.tau-live-hit').data(placed, d => d.key);
+      hits.exit().remove();
+      const hitEnter = hits.enter().append('g').attr('class', 'tau-proxy tau-live-hit');
+      hitEnter.append('circle').attr('r', LIVE_HALO);
+      hitEnter.append('title');
+      hitEnter.on('click', d => { d3.event.stopPropagation(); window.open(d.url, '_blank', 'noopener'); });
+      hitEnter.merge(hits).select('title').text(title);
       this.positionLive();
       // Drawn at once, as the circles are placed: the canvas is never a frame behind them.
       this.paintStars();
@@ -544,6 +570,7 @@
       const k = this.transform.k, grow = this.liveGrow(k);
       (this.drawn || (this.drawn = {})).live = k;
       this.layers.live.selectAll('g.tau-live').attr('transform', d => `translate(${d.x},${d.y}) scale(${grow / k})`);
+      this.layers.liveHit.selectAll('g.tau-live-hit').attr('transform', d => `translate(${d.x},${d.y}) scale(${grow / k})`);
     }
 
     // What a star looks like now, written into `look`: its circles' opacity and scale, the opacity of its group as a whole,
@@ -724,6 +751,7 @@
         if (value && typeof value === 'object') { node.progress = value.progress; node.progressLabel = value.progressLabel; if ('unlocked' in value) node.unlocked = value.unlocked; } else node.progress = value;
       });
       this.layers.constellation.selectAll('*').remove(); this.layers.star.selectAll('*').remove(); this.layers.artefact.selectAll('*').remove();
+      this.layers.roadmapDot.selectAll('*').remove(); this.layers.starArea.selectAll('*').remove();
       if (this.drawn) this.drawn.roadmaps = this.drawn.stars = null;
       this.paintDust();
       this.scheduleRender();
@@ -1627,7 +1655,7 @@
       enter.append('circle').attr('class', 'tau-constellation-disc').attr('fill', '#b9cad9');
       enter.append('circle').attr('class', 'tau-beacon tau-survey-beacon');
       enter.append('circle').attr('class', 'tau-ring tau-select-ring').attr('fill', 'none').attr('stroke', ACCENT).attr('vector-effect', 'non-scaling-stroke').attr('stroke-width', 1.4);
-      enter.append('title').text(d => normalizeText(d.label) + (progressDescription(d) ? '\n' + progressDescription(d) : '') + '\nClick to open');
+      enter.append('title').text(roadmapTitle);
       this.bindInteractions(enter);
       // Each write goes to the new marks, and to every mark only when what it depends on changed: the data alone (new
       // marks only, or every mark when nothing was recorded), the scale (scaled), the highlight (lit), or both. The writes
@@ -1637,8 +1665,9 @@
       (lit ? enter.merge(join) : enter).classed('is-selected', d => d.id === this.selectedId).classed('is-hovered', d => d.id === this.hoveredId);
       enter.attr('data-progress', d => progressValue(d.progress)).attr('data-resolved', d => String(!!d.resolved));
       // A target never reaches past the midpoint to its nearest neighbour, so
-      // a tap lands on the object under the finger and nothing else.
-      enter.select('.tau-hit').attr('r', d => roadmapHitR(d, k, coarse));
+      // a tap lands on the object under the finger and nothing else. A roadmap drawn as a point takes the pointer over
+      // the links (roadmapDot, below): its own circle here is then off, and an opened one's disc takes it under them.
+      enter.select('circle').attr('class', d => d.resolved ? 'tau-hit' : 'tau-hit-off').attr('r', d => roadmapHitR(d, k, coarse));
       enter.select('.tau-constellation-disc').attr('r', d => d.r * 1.12);
       this.paintConstellationHighlight(enter, k, active, true);
       const beaconFill = d => !d.unmapped && hasProgress(d) ? accentOf(d) : BACKGROUND, beaconStroke = d => d.unmapped ? '#8a99a8' : hasProgress(d) ? accentOf(d) : NO_PROGRESS;
@@ -1649,7 +1678,7 @@
       if (scaled || lit) join.each(function (d) {
         const [hit, disc, beacon, ring] = this.children;
         if (fresh) writeAttr(this, 'data-progress', progressValue(d.progress));
-        if (scaled) { writeAttr(this, 'data-resolved', String(!!d.resolved)); writeAttr(hit, 'r', roadmapHitR(d, k, coarse)); }
+        if (scaled) { writeAttr(this, 'data-resolved', String(!!d.resolved)); writeAttr(hit, 'class', d.resolved ? 'tau-hit' : 'tau-hit-off'); writeAttr(hit, 'r', roadmapHitR(d, k, coarse)); }
         if (fresh) writeAttr(disc, 'r', d.r * 1.12);
         writeAttr(disc, 'opacity', roadmapDiscOpacity(d, active));
         if (scaled) writeAttr(beacon, 'r', roadmapBeaconR(d, k));
@@ -1657,6 +1686,17 @@
         if (scaled) { writeAttr(beacon, 'stroke-width', beaconWidth(d)); writeAttr(beacon, 'stroke-dasharray', beaconDash(d)); writeAttr(beacon, 'opacity', beaconOpacity(d)); }
         writeAttr(ring, 'r', roadmapRingR(d, k)); writeAttr(ring, 'opacity', roadmapRingOpacity(d, active));
       });
+      // A roadmap drawn as a point takes the pointer over the links: its hit circle, or its beacon where that reaches
+      // farther, made for every roadmap drawn, in the same order as their marks, and on only while it is a point.
+      const dots = this.layers.roadmapDot.selectAll('g.tau-dot').data(items, d => d.id);
+      dots.exit().remove();
+      const dotEnter = dots.enter().append('g').attr('class', 'tau-proxy tau-dot').attr('data-node-id', d => d.id).attr('data-level', 'constellation')
+        .attr('transform', d => `translate(${d.x},${d.y})`);
+      dotEnter.append('circle');
+      dotEnter.append('title').text(roadmapTitle);
+      this.bindProxy(dotEnter, this.layers.constellation);
+      (scaled ? dotEnter.merge(dots) : dotEnter).select('circle').attr('class', d => d.resolved ? 'tau-hit-off' : 'tau-hit')
+        .attr('r', d => d.resolved ? 0 : Math.max(roadmapHitR(d, k, coarse), roadmapBeaconR(d, k) + beaconWidth(d) / 2));
       // Constellation figures: the faint shape that makes a roadmap a constellation. A figure's line is fixed while it is
       // drawn (its roadmap's stars do not move), so only new ones are written.
       const figures = [];
@@ -1691,25 +1731,35 @@
       enter.append('circle').attr('class', 'tau-hit');
       enter.append('circle').attr('class', 'tau-star-core').attr('vector-effect', 'non-scaling-stroke');
       enter.append('circle').attr('class', 'tau-ring tau-select-ring').attr('fill', 'none').attr('stroke', ACCENT).attr('vector-effect', 'non-scaling-stroke').attr('stroke-width', 1.6);
-      enter.append('title').text(d => normalizeText(d.label) + (progressDescription(d) ? '\n' + progressDescription(d) : '') + '\nClick to open its planets');
+      enter.append('title').text(starTitle);
       this.bindInteractions(enter);
-      const hitR = d => Math.min(Math.max(d.r * 1.8, (coarse ? 14 : 10) / k), Math.max(d.r * 1.2, (d.nearest || d.r * 6) * .48));
+      // The layer's own circle takes the pointer over its dot (starDotR), above the links; its hit beyond that is under
+      // them (starArea, below).
+      const hitR = d => Math.min(Math.max(d.r * 1.8, (coarse ? 14 : 10) / k), Math.max(d.r * 1.2, (d.nearest || d.r * 6) * .48)), dotR = d => starDotR(d, k, coarse, hitR(d));
       const fill = d => hasProgress(d) ? accentOf(d) : '#1a222c', stroke = d => hasProgress(d) ? accentOf(d) : NO_PROGRESS;
       const width = d => hasProgress(d) ? 1 : 1.3, dash = d => hasProgress(d) ? null : '2 2';
       (lit ? enter.merge(join) : enter).classed('is-selected', d => d.id === this.selectedId).classed('is-hovered', d => d.id === this.hoveredId);
       enter.attr('data-progress', d => progressValue(d.progress));
-      enter.select('.tau-hit').attr('r', hitR);
+      enter.select('.tau-hit').attr('r', dotR);
       enter.select('.tau-star-core').attr('r', d => d.r).attr('fill', fill).attr('stroke', stroke).attr('stroke-width', width).attr('stroke-dasharray', dash);
       this.paintStarHighlight(enter, active);
       const fresh = !last;
       if (scaled || lit) join.each(function (d) {
         const [hit, core, ring] = this.children;
         if (fresh) writeAttr(this, 'data-progress', progressValue(d.progress));
-        if (scaled) writeAttr(hit, 'r', hitR(d));
+        if (scaled) writeAttr(hit, 'r', dotR(d));
         if (fresh) { writeAttr(core, 'r', d.r); writeAttr(core, 'fill', fill(d)); writeAttr(core, 'stroke', stroke(d)); writeAttr(core, 'stroke-width', width(d)); writeAttr(core, 'stroke-dasharray', dash(d)); }
         if (fresh) writeAttr(ring, 'r', d.r * 2.2);
         if (lit) writeAttr(ring, 'opacity', active === d.id ? 1 : 0);
       });
+      const areas = this.layers.starArea.selectAll('g.tau-area').data(items.filter(d => hitR(d) > dotR(d)), d => d.id);
+      areas.exit().remove();
+      const areaEnter = areas.enter().append('g').attr('class', 'tau-proxy tau-area').attr('data-node-id', d => d.id).attr('data-level', 'star')
+        .attr('transform', d => `translate(${d.x},${d.y})`);
+      areaEnter.append('circle').attr('class', 'tau-area-hit');
+      areaEnter.append('title').text(starTitle);
+      this.bindProxy(areaEnter, this.layers.star);
+      (scaled ? areaEnter.merge(areas) : areaEnter).select('circle').attr('r', hitR);
     }
 
     paintStarHighlight(selection, active) { selection.select('.tau-select-ring').attr('r', d => d.r * 2.2).attr('opacity', d => active === d.id ? 1 : 0); }
@@ -2120,12 +2170,15 @@
             reference: false, level: 'artefact', source: edge.source, target: edge.target, count: edge.count, whole: edge.whole });
         });
       }
-      // The wide invisible edge that picks a link out keeps clear of the two things it joins, by twelve pixels or by an
-      // opened roadmap's disc: it is drawn above the roadmaps, and from far out, where a roadmap is a point, it would
-      // cover the point, so that hovering it would flicker and clicking it would pick the link. It runs along the same
-      // curve, cut at both ends (the curve's blossom gives the piece between).
-      const clearance = id => { const node = this.universe && this.universe.byId.get(id);
-        return Math.max(node && node.level === 'constellation' && node.resolved ? node.r * 1.08 : (node && node.r) || 0, 12 / k); };
+      // The wide invisible edge that picks a link out keeps clear of an end drawn as a dot, by the dot's hit (starDotR:
+      // a roadmap drawn as a point by its radius or 11 pixels, 14 on a touch screen; a layer by its radius or 10, 14):
+      // the dots take the pointer over the links anyway. An opened roadmap's disc and a paper do not cut it, so that the
+      // link is picked where it runs over the disc. It runs along the same curve, cut at both ends (the curve's blossom
+      // gives the piece between).
+      const coarse = this.isCoarse, clearance = id => { const node = this.universe && this.universe.byId.get(id);
+        if (!node) return 0;
+        if (node.level === 'constellation') return node.resolved ? 0 : Math.max(node.r, (coarse ? 14 : 11) / k);
+        return node.level === 'star' ? Math.max(node.r, (coarse ? 14 : 10) / k) : 0; };
       const blossom = (u, v, a, b, c) => (1 - u) * (1 - v) * a + ((1 - u) * v + u * (1 - v)) * b + u * v * c;
       links.forEach(link => {
         const [x0, y0, x1, y1, x2, y2] = link.ends, length = Math.max(1e-6, Math.hypot(x2 - x0, y2 - y0));
@@ -2150,11 +2203,10 @@
       hits.enter().append('path').attr('class', 'tau-link-hit').attr('vector-effect', 'non-scaling-stroke').attr('stroke-width', 14).attr('tabindex', 0).attr('role', 'button')
         .on('click', d => { d3.event.stopPropagation(); if (Date.now() < graph.suppressClicksUntil) return; graph.selectedLinkId = graph.selectedLinkId === d.id ? null : d.id; graph.scheduleHighlight(); })
         .on('keydown', d => { if (d3.event.key !== 'Enter' && d3.event.key !== ' ') return; d3.event.preventDefault(); graph.selectedLinkId = d.id; graph.scheduleHighlight(); })
-        // A link is picked out only away from the roadmap it was shown for: its wide edge starts under the pointer.
+        // A link is picked out wherever the pointer is on it: the dots it passes take the pointer over it.
         .on('mousemove', d => {
           if (graph.isCoarse || graph.pointerResting(d3.event)) return;
-          const next = graph.overHovered(d3.event) ? null : d.id;
-          if (next !== graph.hoveredLinkId) { graph.hoveredLinkId = next; graph.scheduleHighlight(); }
+          if (d.id !== graph.hoveredLinkId) { graph.hoveredLinkId = d.id; graph.scheduleHighlight(); }
         })
         .on('mouseleave', () => { if (!graph.isCoarse) { graph.hoveredLinkId = null; if (!graph.keepsHover(d3.event)) graph.hoveredId = null; graph.scheduleHighlight(); } })
         .merge(hits).attr('d', d => d.hit).attr('data-source', d => d.source).attr('data-target', d => d.target)
@@ -2199,8 +2251,8 @@
     }
 
     // Whether the pointer, leaving for event.relatedTarget, is still on the hovered object or on one of its links. A
-    // hovered roadmap's links are drawn above it, and their wide edges start at its centre: far out, where the roadmap is
-    // a point, they cover it at once, and without this the hover would end, the links go, and the hover begin again.
+    // hovered roadmap's links are drawn above it, and their wide edges start at its dot, or at an opened roadmap's
+    // centre: without this the hover would end there, the links go, and the hover begin again.
     keepsHover(event) {
       const to = event && event.relatedTarget, id = this.hoveredId;
       if (!id || !to || !to.closest) return false;
@@ -2209,22 +2261,22 @@
       return !!owner && owner.getAttribute('data-node-id') === id;
     }
 
-    // Whether the pointer is over the hovered object, at least ten pixels round its centre. The chart's place on the page
-    // is measured once for each object hovered and kept while that object stays hovered, unless a resize or a scroll
-    // (constructor) can have moved the chart sooner: this runs on every pointer move along a link, and measuring then
-    // makes the browser lay the page out each time.
-    overHovered(event) {
-      const node = this.hoveredId && this.universe ? this.universe.byId.get(this.hoveredId) : null;
-      if (!node || !event || !Number.isFinite(node.x)) return false;
-      if (this.chartBoxFor !== this.hoveredId) { this.chartBox = null; this.chartBoxFor = this.hoveredId; }
-      const box = this.chartBox || (this.chartBox = this.container.getBoundingClientRect()), t = this.transform;
-      return Math.hypot(event.clientX - (box.left + node.x * t.k + t.x), event.clientY - (box.top + node.y * t.k + t.y)) <= Math.max((node.r || 0) * t.k, 10) + 2;
-    }
 
     // True while the pointer has not moved since the camera last travelled.
     pointerResting(event) {
       const at = this.pointerAtTravel;
       return !!(at && event && Math.abs(event.clientX - at[0]) < 1.5 && Math.abs(event.clientY - at[1]) < 1.5);
+    }
+
+    // The hit shapes in the layers that only take the pointer (starArea, roadmapDot) act as their marks do; a press on
+    // one focuses its mark (found in markLayer), as a press on the mark itself does, and nothing else.
+    bindProxy(selection, markLayer) {
+      this.bindInteractions(selection);
+      selection.on('mousedown', d => {
+        const mark = markLayer.selectAll('g.tau-node').filter(m => m.id === d.id).node();
+        if (!mark) return;
+        d3.event.preventDefault(); mark.focus({ preventScroll: true });
+      });
     }
 
     bindInteractions(selection) {
@@ -2415,6 +2467,8 @@
       }); });
       clone.querySelector('.tau-viewport').appendChild(parts[1][1]); clone.appendChild(parts[2][1]); clone.removeAttribute('aria-owns');
       clone.querySelectorAll('style').forEach(style => style.remove());
+      // The layers that only take the pointer draw nothing.
+      clone.querySelectorAll('.tau-layer-star-area, .tau-layer-live-hit, .tau-layer-roadmap-dot').forEach(layer => layer.remove());
       clone.querySelectorAll('title').forEach(title => { title.textContent = title.textContent.replace(/\nClick to .*$/, ''); });
       const backdrop = document.createElementNS(SVG_NS, 'rect');
       backdrop.setAttribute('class', 'tau-export-background'); backdrop.setAttribute('x', box.x); backdrop.setAttribute('y', box.y); backdrop.setAttribute('width', box.w); backdrop.setAttribute('height', box.h); backdrop.setAttribute('fill', BACKGROUND);
@@ -2448,7 +2502,7 @@
       this.destroyed = true; clearTimeout(this.focusTimer); this.endWide(); this.slide = null; this.slid = false; this.highlightDeferred = false;
       if (this.observer) this.observer.disconnect(); else window.removeEventListener('resize', this.resize);
       if (this.overlayWatch) this.overlayWatch.disconnect();
-      window.removeEventListener('scroll', this.chartMoved, { capture: true }); window.removeEventListener('resize', this.chartMoved); window.removeEventListener('blur', this.letGo);
+      window.removeEventListener('blur', this.letGo);
       clearTimeout(this.starTimer); if (this.starFrame) cancelAnimationFrame(this.starFrame); this.starTimer = this.starFrame = 0; if (this.unlisten) this.unlisten();
       this.releaseStars(); this.liveContext = this.scratchContext = this.starScratch = null; Object.entries(this.boxListeners).forEach(([type, listener]) => this.container.removeEventListener(type, listener, true));
       ['pointerup', 'pointercancel'].forEach(type => window.removeEventListener(type, this.pressEnded, true));

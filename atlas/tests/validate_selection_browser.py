@@ -287,9 +287,12 @@ def check_dots(browser):
                 record(scope + 'a link of the busy roadmap ends at a roadmap that opens into its layers (the case is met)', False)
             else:
                 picks = [page.evaluate(PICK, p) for p in ins['points']]
+                # Other links of the busy roadmap may cross the same disc and take some of the points: any link counts
+                # there, as long as this one is picked too.
                 on_link = sum(1 for p in picks if p == 'link:' + ins['link'])
+                on_links = sum(1 for p in picks if p and p.startswith('link:'))
                 record(scope + "the link that ends at an opened roadmap is picked inside its disc, and the disc is not picked over it",
-                       on_link >= 2 and ins['y'] not in picks, {'y': ins['y'], 'link': ins['link'], 'picks': picks})
+                       on_link >= 1 and on_links >= 2 and ins['y'] not in picks, {'y': ins['y'], 'link': ins['link'], 'picks': picks})
                 p = next((q for q, got in zip(ins['points'], picks) if got == 'link:' + ins['link']), None)
                 if p:
                     page.mouse.move(p[0], p[1])

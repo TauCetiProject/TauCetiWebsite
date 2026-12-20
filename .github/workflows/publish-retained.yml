@@ -50,6 +50,15 @@ jobs:
           path: published/atlas
           run-id: ${{ inputs.source_run }}
           github-token: ${{ github.token }}
+      # The Atlas picture that run made for the homepage, if it made one. The `site` artifact has only the committed one.
+      - uses: actions/download-artifact@v4
+        id: hero
+        continue-on-error: true
+        with:
+          name: hero
+          path: ${{ runner.temp }}/hero
+          run-id: ${{ inputs.source_run }}
+          github-token: ${{ github.token }}
       - name: Verify the restored tree
         run: |
           test -s published/data/library-loc.json
@@ -76,10 +85,16 @@ jobs:
       - name: Build the updated pages and preserve generated charts and Atlas
         env:
           REVIEW_DATA_URL: ${{ vars.REVIEW_DATA_URL }}
+          # A failed download can leave part of a file behind; only a completed one is used.
+          HERO_FETCHED: ${{ steps.hero.outcome == 'success' }}
         run: |
           # The retained news section is rebuilt as it was published, and feeds the homepage.
           python3 scripts/build_site.py --out updated --data published/data --blog published
           cp -a updated/. published/
+          # The rebuild copied the committed Atlas picture over the published one; put the source run's picture back.
+          picture="$RUNNER_TEMP/hero/atlas-mathlib.webp"
+          if [ "$HERO_FETCHED" = true ] && [ -s "$picture" ]; then cp "$picture" published/static/img/atlas-mathlib.webp
+          else echo "::warning::The source run kept no Atlas picture; the site has the committed one."; fi
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

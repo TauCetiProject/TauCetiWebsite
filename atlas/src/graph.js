@@ -2276,10 +2276,11 @@
       return !!(at && event && Math.abs(event.clientX - at[0]) < 1.5 && Math.abs(event.clientY - at[1]) < 1.5);
     }
 
-    // The hit shapes in the layers that only take the pointer (starArea, roadmapDot) act as their marks do; a press on
-    // one focuses its mark (found in markLayer), as a press on the mark itself does, and nothing else.
+    // The hit shapes in the layers that only take the pointer (starArea, roadmapDot) act as their marks do for the
+    // pointer; a press on one focuses its mark (found in markLayer), as a press on the mark itself does, and nothing
+    // else. They get no focus or key handlers: an SVG shape with a focus listener is a Tab stop in Chromium.
     bindProxy(selection, markLayer) {
-      this.bindInteractions(selection);
+      this.bindPointer(selection);
       selection.on('mousedown', d => {
         const mark = markLayer.selectAll('g.tau-node').filter(m => m.id === d.id).node();
         if (!mark) return;
@@ -2287,11 +2288,16 @@
       });
     }
 
+    bindPointer(selection) {
+      const graph = this;
+      return selection.on('click', d => { d3.event.stopPropagation(); if (Date.now() < graph.suppressClicksUntil) return; graph.options.onSelect?.(d); })
+        .on('mouseenter', d => { if (!graph.isCoarse && !graph.pointerResting(d3.event)) { graph.hoveredId = d.id; graph.scheduleHighlight(); } })
+        .on('mouseleave', () => { if (!graph.isCoarse && !graph.keepsHover(d3.event)) { graph.hoveredId = null; graph.scheduleHighlight(); } });
+    }
+
     bindInteractions(selection) {
       const graph = this;
-      selection.on('click', d => { d3.event.stopPropagation(); if (Date.now() < graph.suppressClicksUntil) return; graph.options.onSelect?.(d); })
-        .on('mouseenter', d => { if (!graph.isCoarse && !graph.pointerResting(d3.event)) { graph.hoveredId = d.id; graph.scheduleHighlight(); } })
-        .on('mouseleave', () => { if (!graph.isCoarse && !graph.keepsHover(d3.event)) { graph.hoveredId = null; graph.scheduleHighlight(); } })
+      this.bindPointer(selection)
         .on('focus', d => { graph.hoveredId = d.id; graph.scheduleHighlight(); }).on('blur', () => { graph.hoveredId = null; graph.scheduleHighlight(); })
         .on('keydown', d => { if (d3.event.key !== 'Enter' && d3.event.key !== ' ') return; d3.event.preventDefault(); d3.event.stopPropagation(); graph.options.onSelect?.(d); });
     }

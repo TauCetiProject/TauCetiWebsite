@@ -3,7 +3,7 @@
 a roadmap drawn as a point, a layer's dot and a paper are picked before the links over them and before the open
 pull requests' stars; the stars before the links; an opened roadmap's disc only where no link is, so the link that
 ends at it is picked inside it. A press on a point focuses its mark, and the shapes that take the pointer for the
-marks have no keyboard stop.
+marks have no keyboard stop: Tab and Shift+Tab visit the chart's marks in order, never those shapes.
 Runs on the atlas (index.html) unless given another page. Prints each check, and exits 1 if any failed."""
 import json
 import sys
@@ -156,6 +156,102 @@ LIVE = """async ([rid, n]) => { const g = TauExplorer.graph, frame = () => new P
   const b = g.container.getBoundingClientRect(), t = g.transform;
   return Array.from(g.layers.live.node().children).map(s => ({ key: s.__data__.key, at: [b.left + s.__data__.x * t.k + t.x, b.top + s.__data__.y * t.k + t.y] })); }"""
 
+# The layers that only take the pointer, and their shapes.
+PROXIES = '.tau-layer-roadmap-dot, .tau-layer-star-area, .tau-layer-live-hit, .tau-proxy'
+# Each of those shapes, given the focus: how many there are, how many took it (a shape the browser can focus, e.g. one
+# with a focus listener in Chromium, is a Tab stop even with no tabindex), and how many have a tabindex at all.
+PROXY_FOCUS = """() => { const before = document.activeElement, shapes = Array.from(document.querySelectorAll('.tau-proxy'));
+  let focusable = 0; shapes.forEach(e => { e.focus({ preventScroll: true }); if (document.activeElement === e) focusable++; });
+  if (before && before.focus) before.focus({ preventScroll: true }); else document.activeElement.blur();
+  return { proxies: shapes.length, focusable, tabindex: shapes.filter(e => e.hasAttribute('tabindex')).length }; }"""
+# A focused element of the chart, as a name: its tag and class (less the highlight's is-...) and its object or link, or
+# null when the focus is outside the chart.
+STOP_NAME = """e => { if (!e || !TauExplorer.graph.container.contains(e)) return null;
+  const owner = e.closest('[data-node-id]'), d = e.__data__;
+  return e.localName + '.' + (e.getAttribute('class') || '').split(' ').filter(c => !c.startsWith('is-')).join(' ') + '[' + (owner ? owner.getAttribute('data-node-id') : d && d.id ? d.id : e.getAttribute('aria-label') || '') + ']'; }"""
+# The chart's keyboard stops, in the order Tab visits them: what the page gives a tabindex of 0 or more (or is a control),
+# shown, in document order (no positive tabindex is used).
+TAB_STOPS = """() => { const name = """ + STOP_NAME + """;
+  return Array.from(TauExplorer.graph.container.querySelectorAll('[tabindex], a[href], button, input, select, textarea'))
+    .filter(e => !e.disabled && e.tabIndex >= 0 && (!e.checkVisibility || e.checkVisibility({ visibilityProperty: true }))).map(name); }"""
+# Where the focus is now: its name, whether it is in a layer that only takes the pointer, and whether the page made it a
+# stop (a tabindex of 0 or more, or a control).
+FOCUSED = """() => { const a = document.activeElement; return [(""" + STOP_NAME + """)(a), !!(a && a.closest && a.closest('""" + PROXIES + """')),
+  !!(a && a.matches && a.matches('[tabindex], a[href], button, input, select, textarea') && a.tabIndex >= 0)]; }"""
+LINK = 'path.tau-link-hit['
+
+
+def tab_through(page, scope, case):
+    """Tab from the chart's first stop until the focus leaves the chart, then Shift+Tab back a few: the focus never
+    reaches a shape that only takes the pointer, only what the page made a stop, and the marks in the order the page
+    gives them. The links are left out of the order: a focused roadmap is hovered, and draws its own links."""
+    expected = page.evaluate(TAB_STOPS)
+    if not expected:
+        record(scope + case + ': the chart has keyboard stops', False)
+        return
+    page.evaluate("() => { const all = TauExplorer.graph.container.querySelectorAll('[tabindex], a[href], button, input, select, textarea');"
+                  " const first = Array.from(all).find(e => !e.disabled && e.tabIndex >= 0 && (!e.checkVisibility || e.checkVisibility({ visibilityProperty: true })));"
+                  " first.focus({ preventScroll: true }); }")
+    # On past the chart's last mark until the focus is outside the chart. A link that loses its roadmap's hover as the
+    # focus moves on is taken away, and the focus with it (to the body) for that one press; Tab then goes on from there.
+    last_mark = next(n for n in reversed(expected) if not n.startswith(LINK))
+    seen = [page.evaluate(FOCUSED)]
+    for _ in range(len(expected) + 60):
+        page.keyboard.press('Tab')
+        seen.append(page.evaluate(FOCUSED))
+        if seen[-1][0] is None and any(n == last_mark for n, _, _ in seen):
+            break
+    back = []
+    for _ in range(6):
+        page.keyboard.press('Shift+Tab')
+        back.append(page.evaluate(FOCUSED))
+    presses = len(seen) - 1 + len(back)
+    proxies = [n for n, proxy, _ in seen + back if proxy]
+    record(scope + case + f': Tab and Shift+Tab never focus a shape that only takes the pointer ({presses} presses)',
+           not proxies, {'proxies': proxies[:5], 'count': len(proxies)})
+    unmade = [n for n, _, stop in seen + back if n is not None and not stop]
+    record(scope + case + ': each element Tab focuses in the chart is one the page made a stop (a tabindex, or a control)',
+           not unmade, {'not stops': unmade[:5], 'count': len(unmade)})
+    inside = [n for n, _, _ in seen[:-1] if n is not None]
+    marks, want = [n for n in inside if not n.startswith(LINK)], [n for n in expected if not n.startswith(LINK)]
+    first_diff = next((i for i, (x, y) in enumerate(zip(marks, want)) if x != y), None if len(marks) == len(want) else min(len(marks), len(want)))
+    record(scope + case + f': Tab visits the chart\'s {len(want)} marks, each once and in order ({len(inside)} stops with the links, '
+           f'{len(expected)} before), then leaves the chart', seen[-1][0] is None and first_diff is None,
+           {'left': seen[-1][0] is None, 'first difference': first_diff, 'got': marks[first_diff:first_diff + 3] if first_diff is not None else None,
+            'expected': want[first_diff:first_diff + 3] if first_diff is not None else None})
+    got_back = [n for n, _, _ in back if n is not None]
+    want_back = list(reversed(inside))[:len(got_back)]
+    record(scope + case + ': Shift+Tab from beyond the chart goes back through its last stops in reverse order', got_back == want_back,
+           {'back': got_back, 'expected': want_back})
+
+
+def check_tab_order(browser):
+    """The chart's Tab order, at the overview with a busy roadmap selected (its point's shape over the links) and in a
+    roadmap's view (its layers' areas under the links)."""
+    scope = 'Desktop: '
+    context, page = open_page(browser)
+    busy = page.evaluate(BUSY)
+    if not busy:
+        record(scope + 'a busy roadmap is drawn as a point at the overview', False)
+        context.close()
+        return
+    x = busy[0]['id']
+    select_quietly(page, x)
+    dots = page.evaluate("() => document.querySelectorAll('.tau-layer-roadmap-dot .tau-proxy').length")
+    record(scope + f'the overview has roadmap points\' shapes over the links (the case is met: {dots})', dots > 0)
+    tab_through(page, scope, 'the overview')
+    page.mouse.move(2, 2)
+    rid = page.evaluate("() => { const g = TauExplorer.graph; const c = (g.visible.constellations || []).find(c => (c.starIds || []).length >= 3); return c ? c.id : null; }")
+    if rid:
+        page.evaluate('id => TauExplorer.navigate({ selected: id })', rid)
+        settle(page)
+        page.evaluate('id => TauExplorer.graph.zoomToView({ id }, false)', rid)
+        settle(page)
+    areas = page.evaluate("() => document.querySelectorAll('.tau-layer-star-area .tau-proxy').length")
+    record(scope + f'a roadmap\'s view has its layers\' areas under the links (the case is met: {areas})', areas > 0, {'roadmap': rid})
+    tab_through(page, scope, "a roadmap's view")
+    context.close()
+
 
 def check_dots(browser):
     for touch in (False, True):
@@ -229,14 +325,15 @@ def check_dots(browser):
             s = state(page)
             record(scope + "a " + ('tap' if touch else 'click') + " on the point selects the roadmap, and opens no pull request", (s['sel'] == x or s['view'][1] == x) and not popups, {'state': s, 'popups': popups})
             record(scope + "the press on the point focused the roadmap's mark", s['focus'] == x, s)
-        stops = page.evaluate("() => document.querySelectorAll('.tau-layer-roadmap-dot [tabindex], .tau-layer-star-area [tabindex], .tau-layer-live-hit [tabindex]').length")
-        record(scope + 'the shapes that only take the pointer have no keyboard stop', stops == 0, {'stops': stops})
+        stops = page.evaluate(PROXY_FOCUS)
+        record(scope + f"the shapes that only take the pointer ({stops['proxies']}) cannot take the focus, and have no tabindex",
+               stops['proxies'] > 0 and not stops['focusable'] and not stops['tabindex'], stops)
         context.close()
 
 
 with sync_playwright() as p:
     browser = p.chromium.launch()
-    for check in (check_dots,):
+    for check in (check_dots, check_tab_order):
         try:
             check(browser)
         except Exception as error:

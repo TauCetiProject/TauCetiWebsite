@@ -64,7 +64,7 @@ function churn(github, from, to, perMinute) {
 
 // live.js in a page of its own: fake clock and timers, the stand-in fetch, storage, visibility.
 function page(source, {github, snapshot = '', snapshotAt = () => T0, snapshotStatus = () => 200, storage = new Map(),
-                        skew = 0, dateHeader = false, body = null}) {
+                        skew = 0, dateHeader = false, body = null, roadmapIds = new Set(['R0', 'R1', 'R2'])}) {
   const clock = {now: T0};
   const timers = [];
   let seq = 0;
@@ -112,18 +112,17 @@ function page(source, {github, snapshot = '', snapshotAt = () => T0, snapshotSta
   const listeners = {};
   const document = {visibilityState: 'visible', addEventListener: (type, fn) => { listeners[type] = fn; }};
   const context = vm.createContext({
-    window: {}, document, fetch, Date: FakeDate, console, Response, URL, Map, Set, JSON, Math, Number, Object, Promise, Error, Array, encodeURIComponent,
+    window: {}, document, fetch, Date: FakeDate, console, Response, URL, Map, Set, JSON, Math, Number, Object, Promise, Error, Array, encodeURIComponent, TextEncoder,
     setTimeout: (fn, ms) => { const id = ++seq; timers.push({id, at: clock.now + Math.max(0, ms || 0), fn}); return id; },
     clearTimeout: id => { const i = timers.findIndex(t => t.id === id); if (i >= 0) timers.splice(i, 1); },
     localStorage: {getItem: k => storage.has(k) ? storage.get(k) : null, setItem: (k, v) => storage.set(k, v)},
   });
   vm.runInContext(source, context);
-  const roadmapIds = new Set(['R0', 'R1', 'R2']);
   const live = context.window.TauLive.create({repo: REPO, labelPrefix: 'roadmap/', idPrefix: '', roadmapIds,
     ...(snapshot ? {snapshot} : {}),
     onChange: (items, status) => changes.push({at: clock.now, items: JSON.parse(JSON.stringify(items)), status: JSON.parse(JSON.stringify(status))})});
   return {
-    clock, requests, changes, live, storage, document,
+    clock, requests, changes, live, storage, document, window: context.window,
     // Run every timer due within `ms`, in order, letting each one's requests finish.
     async advance(ms) {
       const end = clock.now + ms;
@@ -167,6 +166,19 @@ async function story(source, snapshot) {
   await p.advance(400e3);
   return p;
 }
+
+test('a roadmap whose name is too long for a GitHub label is found by its shortened label', async () => {
+  // TauCetiTools' tauceti_tools/roadmap_labels.py: over 42 characters, the first 33, "-" and a 32-bit FNV-1a hash.
+  const long = 'PadicHodgeParametersInLocallyAnalyticRepresentations';
+  const github = new GitHub(3, T0);
+  github.prs.get(1).labels = ['roadmap/PadicHodgeParametersInLocallyAnal-bfc80791'];
+  const p = page(SOURCE, {github, snapshot: SNAPSHOT, roadmapIds: new Set(['R1', 'R2', long])});
+  assert.equal(p.window.TauLive.labelKey(long), 'PadicHodgeParametersInLocallyAnal-bfc80791');
+  assert.equal(p.window.TauLive.labelKey('R1'), 'R1');
+  p.live.start();
+  await p.advance(0);
+  assert.deepEqual(p.last().items.filter(i => i.number === 1).map(i => i.roadmapId), [long]);
+});
 
 test('without a snapshot address, the requests and the stars are exactly those of main before snapshots', async () => {
   // The reference: live.js as it was before snapshots, kept beside the tests (fixtures/live/).

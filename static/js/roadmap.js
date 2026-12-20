@@ -212,7 +212,7 @@ document.addEventListener("DOMContentLoaded", function () {
     if (!r) { missing("There is no roadmap “" + ID + "”."); return; }
     var umbrella = r.parent_id ? rows.find(function (x) { return x.id === r.parent_id; }) : null;
     var kids = rows.filter(function (x) { return x.parent_id === r.id; }).sort(function (a, b) { return a.name.localeCompare(b.name); });
-    var label = "roadmap/" + (umbrella ? umbrella.name : r.parent || r.name);
+    var label = TC.roadmapLabel(umbrella ? umbrella.name : r.parent || r.name);
     var st = r.status || {}, n = r.states.length, isDue = due(r, data);
 
     document.title = r.name + " — Roadmap — Tau Ceti";

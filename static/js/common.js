@@ -26,6 +26,18 @@
     GH: "https://github.com/",
   });
 
+  /* ---------- roadmap labels ---------- */
+  // A roadmap's `roadmap/<Name>` label on Tau Ceti's pull requests. GitHub allows 50 characters, so a name
+  // over 42 is labelled by its first 33, "-" and 8 hex digits of the 32-bit FNV-1a hash of its UTF-8 bytes,
+  // as TauCetiTools' tauceti_tools/roadmap_labels.py writes it.
+  TC.roadmapLabel = function (name) {
+    var chars = Array.from(name);
+    if (chars.length <= 42) return "roadmap/" + name;
+    var hash = 0x811c9dc5, bytes = new TextEncoder().encode(name);
+    for (var i = 0; i < bytes.length; i++) hash = Math.imul(hash ^ bytes[i], 0x01000193) >>> 0;
+    return "roadmap/" + chars.slice(0, 33).join("") + "-" + ("0000000" + hash.toString(16)).slice(-8);
+  };
+
   /* ---------- formats ---------- */
   var nf = new Intl.NumberFormat("en-US");
   TC.fmt = function (n) { return n == null || isNaN(n) ? "—" : nf.format(Math.round(n)); };

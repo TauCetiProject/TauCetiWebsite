@@ -68,17 +68,41 @@ function fold(text){return String(text||'').toLowerCase().normalize('NFKD').repl
 const textParts=roadmapId=>{const part=lazy.textPart(roadmapId);return part?[part]:[];};
 const textRead=roadmapId=>{const part=lazy.textPart(roadmapId);return !part||lazy.isLoaded(part);};
 const mapBase=new Map(DATA.roadmaps.map(r=>[r.id,fold(shortTitle(r.title)+' '+r.title+' '+r.id+' '+r.summary+' '+Object.values(r.blueprint?.layers||{}).flat().map(x=>x[2]).join(' '))]));
-const mapEntry=r=>mapBase.get(r.id)+' '+Object.values(DATA.readmeWords?.[r.id]||{}).join(' ');
+const mapEntry=r=>({title:fold(r.title),text:mapBase.get(r.id)+' '+Object.values(DATA.readmeWords?.[r.id]||{}).join(' ')});
+// Advance past each match to preserve split(word)'s non-overlapping count.
+function occurrences(text,word){
+ if(word==='')return text.length-1; // split('') separates UTF-16 code units; query words are nonempty.
+ let count=0;
+ for(let at=text.indexOf(word);at!==-1;at=text.indexOf(word,at+word.length))count++;
+ return count;
+}
 // How often a query's words occur in a roadmap's text: in its titles and summary, and in its README by the counts.
-const occurrences=(text,w)=>text.split(w).length-1;
-const mapWeight=(id,words)=>words.reduce((n,w)=>n+occurrences(mapBase.get(id),w)+Object.entries(DATA.readmeWords?.[id]||{}).reduce((m,[count,text])=>m+count*occurrences(text,w),0),0);
-const stageEntry=s=>textRead(s.owner)?fold(stageTitle(s.id)+' '+stageSummary(s.id)+' '+s.key+' '+s.id+' '+s.description):fold(stageTitle(s.id)+' '+(DATA.stagePresentation?.[s.id]?.summary||'')+' '+s.key+' '+s.id);
-const mapSearch=new Map(DATA.roadmaps.map(r=>[r.id,mapEntry(r)]));
+function mapWeight(id,words){
+ const base=mapBase.get(id),groups=DATA.readmeWords?.[id]||{},counts=Object.keys(groups);
+ let score=0;
+ for(const word of words){
+  score+=occurrences(base,word);
+  let readme=0;
+  for(const count of counts)readme+=count*occurrences(groups[count],word);
+  score+=readme;
+ }
+ return score;
+}
+function stageEntry(s){
+ const title=stageTitle(s.id),loaded=textRead(s.owner);
+ const summary=loaded?stageSummary(s.id):(DATA.stagePresentation?.[s.id]?.summary||'');
+ return {title:fold(title),text:fold(title+' '+summary+' '+s.key+' '+s.id+(loaded?' '+s.description:''))};
+}
+const mapSearch=new Map(DATA.roadmaps.map(r=>[r,mapEntry(r)]));
 const stageSearch=new Map(DATA.stages.map(s=>[s.id,stageEntry(s)]));
 const stagesOf=new Map();for(const s of DATA.stages){if(!stagesOf.has(s.owner))stagesOf.set(s.owner,[]);stagesOf.get(s.owner).push(s);}
-let searchUnavailable=false;
+let searchUnavailable=false,previousSearch=null;
 const searchComplete=()=>!lazy.enabled||lazy.complete();
-lazy.onPart(name=>{if(name==='words')for(const r of DATA.roadmaps)mapSearch.set(r.id,mapEntry(r));for(const id of lazy.roadmapsOf(name))for(const s of stagesOf.get(id)||[])stageSearch.set(s.id,stageEntry(s));});
+lazy.onPart(name=>{
+ previousSearch=null;
+ if(name==='words')for(const r of DATA.roadmaps)mapSearch.set(r,mapEntry(r));
+ for(const id of lazy.roadmapsOf(name))for(const s of stagesOf.get(id)||[])stageSearch.set(s.id,stageEntry(s));
+});
 function readEverything(){if(searchComplete())return Promise.resolve();return lazy.all().then(()=>{searchUnavailable=false;if($('search').value)renderCatalogue();},()=>{searchUnavailable=true;if($('search').value)renderCatalogue();});}
 const labels={planned:'Not started',in_progress:'In progress',complete:'Complete',unknown:''};
 const plainExcerpt=TauPresentation.plainExcerpt;
@@ -282,7 +306,48 @@ function renderBreadcrumbs(){
   }else if(groups.has(state.id))box.append(btn(groups.get(state.id).label,()=>{},'current'));
  }else if(state.view==='all')box.append(el('span','','›'),el('span','current','All roadmaps'));
 }
-function renderCatalogue(){const box=clear($('catalogue'));const query=fold($('search').value);const words=query.split(' ').filter(Boolean),matches=text=>words.every(w=>text.includes(w));const rs=DATA.roadmaps.filter(permitted);if(query){const pattern=new RegExp('(^|[^\\p{L}\\p{N}])'+query.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),'u'),rank=title=>{const t=fold(title);return t.startsWith(query)?0:pattern.test(t)?1:matches(t)?2:words.some(w=>t.includes(w))?3:4;},weight=(index,id)=>{const text=index.get(id);return words.reduce((n,w)=>n+text.split(w).length-1,0);};const weighed=new Map(),mapWeighed=id=>{if(!weighed.has(id))weighed.set(id,mapWeight(id,words));return weighed.get(id);};const mapHits=rs.filter(r=>matches(mapSearch.get(r.id))).sort((a,b)=>rank(a.title)-rank(b.title)||mapWeighed(b.id)-mapWeighed(a.id)||a.title.length-b.title.length);const stageHits=DATA.stages.filter(s=>isMathematicalStage(s.id)&&permitted(maps.get(s.owner))&&matches(stageSearch.get(s.id))).sort((a,b)=>rank(stageTitle(a.id))-rank(stageTitle(b.id))||weight(stageSearch,b.id)-weight(stageSearch,a.id));box.append(el('div','catalogue-heading',`${mapHits.length} roadmaps · ${stageHits.length} stages`+(searchComplete()?'':searchUnavailable?' · titles and summaries only':' · reading the full text…')));for(const r of mapHits.slice(0,35)){const b=btn('',()=>openItem(r.id),'search-hit');b.append(el('strong','',shortTitle(r.title)),el('small','',groupOf(r).label));box.append(b);}for(const s of stageHits.slice(0,60)){const b=btn('',()=>openStage(s.id),'search-hit');b.append(el('strong','',stageTitle(s.id)),el('small','',s.key+' · '+shortTitle(maps.get(s.owner).title)));box.append(b);}const gapHits=visibleOpportunities().filter(a=>matches(fold(a.title+' '+a.summary)));for(const area of gapHits){const b=btn('',()=>navigate({view:'group',id:area.group,selected:area.id}),'search-hit');b.append(el('strong','',area.title),el('small','','No dedicated roadmap'));box.append(b);}if(!mapHits.length&&!stageHits.length&&!gapHits.length)box.append(el('p','search-empty','No matching roadmap or stage. Try a broader mathematical term.'));return;}
+// Rank takes precedence over every tie-breaker. Only buckets that reach the visible list need weights.
+// Native sort is stable, so equal weights (and equal roadmap title lengths) retain catalogue order.
+function topHits(hits,limit,rank,weight,tieBreak){
+ const buckets=[[],[],[],[],[]],top=[];
+ for(const item of hits)buckets[rank(item)].push(item);
+ for(const bucket of buckets){
+  if(bucket.length===1)top.push(bucket[0]);
+  else if(bucket.length){
+   const scored=bucket.map(item=>({item,weight:weight(item)}));
+   scored.sort((a,b)=>b.weight-a.weight||(tieBreak?tieBreak(a.item,b.item):0));
+   for(const hit of scored.slice(0,limit-top.length))top.push(hit.item);
+  }
+  if(top.length===limit)break;
+ }
+ return top;
+}
+function renderCatalogue(){
+ const box=clear($('catalogue')),query=fold($('search').value);
+ if(query){
+  const words=query.split(' '),matches=text=>words.every(w=>text.includes(w));
+  const pattern=new RegExp('(^|[^\\p{L}\\p{N}])'+query.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),'u');
+  const rank=title=>title.startsWith(query)?0:pattern.test(title)?1:matches(title)?2:words.some(w=>title.includes(w))?3:4;
+  // Extending the folded query can only extend its last word or add words. Keep all matches, including
+  // those below the display limits. A filtered result could omit a newly pinned or updated roadmap.
+  const unfiltered=state.origin==='all'&&state.activity==='all';
+  const previous=unfiltered&&previousSearch&&query.length>previousSearch.query.length
+   &&query.startsWith(previousSearch.query)?previousSearch:null;
+  const mapHits=(previous?.mapHits||DATA.roadmaps).filter(r=>permitted(r)&&matches(mapSearch.get(r).text));
+  const stageHits=(previous?.stageHits||DATA.stages).filter(s=>isMathematicalStage(s.id)&&permitted(maps.get(s.owner))&&matches(stageSearch.get(s.id).text));
+  previousSearch=unfiltered?{query,mapHits,stageHits}:null;
+  const roadmaps=topHits(mapHits,35,r=>rank(mapSearch.get(r).title),r=>mapWeight(r.id,words),(a,b)=>a.title.length-b.title.length);
+  const layers=topHits(stageHits,60,s=>rank(stageSearch.get(s.id).title),s=>words.reduce((n,w)=>n+occurrences(stageSearch.get(s.id).text,w),0));
+  box.append(el('div','catalogue-heading',`${mapHits.length} roadmaps · ${stageHits.length} stages`+(searchComplete()?'':searchUnavailable?' · titles and summaries only':' · reading the full text…')));
+  for(const r of roadmaps){const b=btn('',()=>openItem(r.id),'search-hit');b.append(el('strong','',shortTitle(r.title)),el('small','',groupOf(r).label));box.append(b);}
+  for(const s of layers){const b=btn('',()=>openStage(s.id),'search-hit');b.append(el('strong','',stageTitle(s.id)),el('small','',s.key+' · '+shortTitle(maps.get(s.owner).title)));box.append(b);}
+  const gapHits=visibleOpportunities().filter(a=>matches(fold(a.title+' '+a.summary)));
+  for(const area of gapHits){const b=btn('',()=>navigate({view:'group',id:area.group,selected:area.id}),'search-hit');b.append(el('strong','',area.title),el('small','','No dedicated roadmap'));box.append(b);}
+  if(!mapHits.length&&!stageHits.length&&!gapHits.length)box.append(el('p','search-empty','No matching roadmap or stage. Try a broader mathematical term.'));
+  return;
+ }
+ previousSearch=null;
+ const rs=DATA.roadmaps.filter(permitted);
  const gaps=visibleOpportunities();if(gaps.length){const d=el('details','unmapped-index'),head=el('summary','','Unmapped areas · '+gaps.length);d.append(head);for(const area of gaps)d.append(btn(area.title,()=>navigate({view:'group',id:area.group,selected:area.id}),'catalogue-item'));box.append(d);}box.append(el('div','catalogue-heading','Browse the collection'));const listed=[...(DATA.fields||[]).flatMap(f=>f.groupIds.map(id=>groups.get(id)).filter(Boolean)),...allGroups.filter(g=>!fieldOf.has(g.id))];let lastField=null;for(const g of listed){const members=rs.filter(r=>r.group===g.id);if(!members.length)continue;const field=fieldOf.get(g.id);if(field&&field!==lastField&&field.groupIds.filter(gid=>rs.some(r=>r.group===gid)).length>1){const head=el('div','catalogue-field',field.code?field.short:field.label);if(field.code)head.append(' ',el('span','catalogue-code',field.code));box.append(head);}lastField=field;const d=document.createElement('details');d.open=state.view==='group'&&state.id===g.id||!!state.selected&&maps.has(state.selected)&&maps.get(state.selected).group===g.id;const summary=document.createElement('summary'),dot=el('span','dot');dot.style.background=g.color;summary.append(dot,el('span','label',g.label),el('small','',members.length));d.append(summary);for(const r of members){const b=btn(shortTitle(r.title),()=>openItem(r.id),'catalogue-item'+(state.selected===r.id?' active':''));b.title=r.title;d.append(b);}box.append(d);}}
 function detailHeader(box,title,subtitle,accent){const strip=el('div','detail-color');strip.style.background=accent;box.append(strip,el('h2','detail-title',shortTitle(title)));if(subtitle)box.append(el('p','detail-subtitle',subtitle));}
 function stats(box,items){const row=el('div','detail-stats');for(const [value,label]of items){const cell=el('div');cell.append(el('strong','',String(value)),el('span','',label));row.append(cell);}box.append(row);}

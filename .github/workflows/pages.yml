@@ -337,6 +337,19 @@ jobs:
           picture="$RUNNER_TEMP/hero/atlas-mathlib.webp"
           if [ "$CHECKED" = true ] && [ -s "$picture" ]; then cp "$picture" _site/static/img/atlas-mathlib.webp && echo "The Atlas picture of today is in the site."
           else echo "::warning::No Atlas picture was made today; the site keeps the committed one."; fi
+      # "Publish with retained data" starts from this run's `site` artifact, uploaded before the picture was made,
+      # and builds the pages again; it takes the picture from here.
+      - name: Keep the Atlas picture for a retained-data publication
+        if: steps.hero-make.outcome == 'success' || steps.hero-cached.outputs.made == 'true'
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: actions/upload-artifact@v4
+        with:
+          if-no-files-found: warn
+          name: hero
+          path: ${{ runner.temp }}/hero/atlas-mathlib.webp
+          retention-days: 7
+          overwrite: true  # a re-run of this job replaces the first attempt's picture
       - run: du -sh _site _site/atlas _site/review
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3

@@ -424,8 +424,13 @@ def events(pr: dict, cfg: dict) -> tuple[list[dict], list[dict]]:
     (`self_answered`: "Fixed in abc1234") and carries no finding (`findings`: a [P2] tag, "I found
     one issue") is the author relaying a review together with the answer: it is the author's reply,
     and asks for nothing. One that also carries a finding is a re-review that acknowledges a fix and
-    asks for more: still a review. A review submitted with no summary is shown, and its provenance judged, by its
-    inline comments; it never reports no findings, since an inline comment speaks to one point
+    asks for more: still a review. Someone else's note that they maintained the branch
+    (`housekeeping`: "Housekeeping at abc1234: merged main") with no finding and nothing worded as a
+    question or request (`requests`: a question mark, "please", "could you", "is for the author", an
+    order such as "Rename the entry") asks for nothing and is left out; from the author's own account
+    it is the author's word. `findings` only knows how reviews word what they ask, so it alone does not
+    show that a note asks nothing, and without `requests` no note is left out. A review submitted
+    with no summary is shown, and its provenance judged, by its inline comments; it never reports no findings, since an inline comment speaks to one point
     ("the documentation issue is resolved"), not to the pull request, and settles nothing else."""
     pr["_clean"] = []
     mine = people(login(pr), cfg)
@@ -434,12 +439,17 @@ def events(pr: dict, cfg: dict) -> tuple[list[dict], list[dict]]:
     markers = cfg.get("review_markers", [])
     answered = re.compile(cfg["self_answered"], re.I | re.M) if cfg.get("self_answered") else None
     asks = re.compile(cfg["findings"], re.I | re.M) if cfg.get("findings") else None
+    upkeep = re.compile(cfg["housekeeping"], re.I) if cfg.get("housekeeping") and cfg.get("requests") else None
+    requests = re.compile(cfg["requests"], re.I | re.M) if cfg.get("requests") else None
     others, own, seen = [], [], set()
 
     def add(who, at, kind, body, url, commit=None, summary=None):
         """`summary` is what a review says of the whole pull request, when `body` is more (its inline
         comments, for a review with no summary): only that can report no findings."""
         if who in bots or who.endswith("[bot]") or any(n in (body or "") for n in notices) or (who, at, url) in seen:
+            return
+        if (who not in mine and kind == "comment" and upkeep and upkeep.search(body or "")
+                and not requests.search(body or "") and not (asks and asks.search(body or ""))):
             return
         seen.add((who, at, url))  # a thread's opening comment is also its latest until someone replies
         e = {"by": who, "at": at, "kind": kind, "excerpt": re.sub(r"\s+", " ", body or "").strip()[:240], "url": url}

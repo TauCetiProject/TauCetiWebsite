@@ -133,7 +133,7 @@ document.addEventListener("DOMContentLoaded", function () {
     ]);
     // A roadmap has a report only once one is written, and a sub-roadmap's is its umbrella's file.
     if (st.path) links.append(TC.el("a", { href: blob() + st.path, text: "latest report" }), document.createTextNode(" · "));
-    links.append(TC.el("a", { href: "https://github.com/TauCetiProject/TauCeti/pulls?q=" + encodeURIComponent("label:roadmap/" + (r.parent || r.name)), text: "pull requests" }));
+    links.append(TC.el("a", { href: "https://github.com/TauCetiProject/TauCeti/pulls?q=" + encodeURIComponent("label:" + TC.roadmapLabel(r.parent || r.name)), text: "pull requests" }));
     if (st.ts) links.append(TC.el("span", { class: "muted", text: " · report " + TC.ago(st.ts) }));
     (r.links || []).forEach(function (l) {
       if (l && l.url) { links.append(document.createTextNode(" · ")); links.append(TC.el("a", { href: l.url, text: l.label || "more" })); }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Browser checks for the map's query and state API (DESIGN-V2.md, step G0): pick, screenOf, chartBox, tabStops,
+"""Browser checks for the map's query and state API: pick, screenOf, chartBox, tabStops,
 tooltipOf, captureState/restoreState and debugState().labelBoxes agree with what the DOM of the SVG renderer does, at
 several cameras: the overview, a sector, a roadmap selected with its links, a layer hovered, the open disk, a phone held
 sideways with a roadmap open, and a touch screen. Runs on the atlas (index.html) unless given another page."""
@@ -40,7 +40,7 @@ READ = """const LEVEL = { constellation: 'roadmap', star: 'star', planet: 'plane
     if ((n = e.closest('.tau-node'))) return { id: n.getAttribute('data-node-id'), kind: n.getAttribute('data-level'), tier: LEVEL[n.getAttribute('data-level')] };
     return { id: '?', kind: '?', tier: e.localName + '.' + e.getAttribute('class') }; };
   // An open pull request's star that has faded to nothing (its group's or its circles' computed opacity 0) acts on
-  // nothing, as the guides do (inventory 7.10).
+  // nothing, as the guides do.
   const faded = e => { const star = e.closest('g.tau-live'); return !!star && (+getComputedStyle(star).opacity <= 0 || +getComputedStyle(star.querySelector('.tau-live-halo')).opacity <= 0); };
   const inert = e => e.matches('.tau-distance-ring, .tau-sector-rule, .tau-system-link') || faded(e);"""
 
@@ -135,7 +135,7 @@ TIPS = """n => { const g = TauExplorer.graph, v = g.visible, host = g.container,
     const element = g.universe.core && id === g.universe.core.id ? host.querySelector('.tau-core-hit')
       : [...host.querySelectorAll('.tau-layer-constellation > g, .tau-layer-star > g, .tau-layer-planet > g, .tau-layer-artefact > g')].find(e => e.getAttribute('data-node-id') === id)
         || [...g.layers.live.node().children].find(e => e.__data__.key === id);
-    // A star faded to nothing shows nothing to point at: no tooltip (inventory 7.10).
+    // A star faded to nothing shows nothing to point at: no tooltip.
     const faded = !!element && element.matches('g.tau-live') && (+getComputedStyle(element).opacity <= 0 || +getComputedStyle(element.querySelector('.tau-live-halo')).opacity <= 0);
     const title = element && !faded && element.querySelector(':scope > title'), dom = title ? title.textContent : null, got = g.tooltipOf(id);
     out.checked++;
@@ -199,7 +199,7 @@ def tab_walk(page, cap=40):
         current = got['id']
         settle(page, 120)
         if not page.evaluate("() => TauExplorer.graph.container.contains(document.activeElement)"):
-            # Today's behaviour (inventory 7.15): a focused link is removed when the hover it was drawn for ends.
+            # Today's behaviour: a focused link is removed when the hover it was drawn for ends.
             out['ended'] = 'focused mark removed by the next frame'
             break
     else:
@@ -311,7 +311,7 @@ ROUND_TRIP = """async () => { const g = TauExplorer.graph, wait = ms => new Prom
   host.parentNode.appendChild(box);
   const at = box.getBoundingClientRect(); box.style.left = (rect.left - at.left) + 'px'; box.style.top = (rect.top - at.top) + 'px';
   const placed = box.getBoundingClientRect(), samePlace = Math.abs(placed.left - rect.left) < .5 && Math.abs(placed.top - rect.top) < .5;
-  // The fresh graph starts from the source's measured widths: they are keyed by font size and text only (inventory 7.13),
+  // The fresh graph starts from the source's measured widths: they are keyed by font size and text only,
   // so a line the source first measured in another style differs by a fraction of a pixel from a fresh measurement, and
   // a name at the edge of its room can then be placed or not. The state is what is tested here, not the measuring.
   const g2 = new TauGraph(box, {}); g2.widthCache = new Map(g.widthCache);
@@ -339,7 +339,7 @@ def same_but_clocks(first, again):
 def round_trip(page, scope):
     result = page.evaluate(ROUND_TRIP)
     before, after, first, again = drawn_only(result['before'], result['drawn']), drawn_only(result['after'], result['drawn']), result['first'], result['again']
-    # debugState().live (G3) holds the stars' looks at the time read, which run on between the two reads (700 ms): the
+    # debugState().live holds the stars' looks at the time read, which run on between the two reads (700 ms): the
     # stars drawn are compared by key, state and place.
     for d in (before, after):
         d['live'] = [[s['key'], s['state'], round(s['x'], 3), round(s['y'], 3)] for s in d.get('live') or []]
@@ -358,7 +358,7 @@ def round_trip(page, scope):
     record(scope + ': a new, a merged and a closed star go on from their ages', all(on(c) for c in clocks) and young >= {'new', 'merged', 'closed'}, clocks)
     copy = result['copy']
     copied, source = drawn_only(copy['debug'], result['drawn']), drawn_only(copy['source'], result['drawn'])
-    for d in (copied, source):  # the stars' looks run on between the two reads (G3): by key, state and place
+    for d in (copied, source):  # the stars' looks run on between the two reads: by key, state and place
         d['live'] = [[s['key'], s['state'], round(s['x'], 3), round(s['y'], 3)] for s in d.get('live') or []]
     differs = sorted(key for key in set(copied) | set(source) if copied.get(key) != source.get(key))
     record(scope + ': a fresh TauGraph given the state draws the same (debugState, marks) and holds the same state', copy['samePlace'] and not differs
@@ -396,10 +396,10 @@ COVERED = """() => { const g = TauExplorer.graph, box = g.chartBox();
   return null; }"""
 
 
-# The G3 queries (DESIGN-V2-G3.md 9) against the DOM they read: debugState().links against the link paths, linkPoints
+# The link, card and live-star queries against the DOM they read: debugState().links against the link paths, linkPoints
 # against the hit paths' own points, debugState().card against the card's rects, debugState().live against the stars'
 # groups (and the canvas drawn).
-G3_QUERIES = """() => { const g = TauExplorer.graph, d = g.debugState(), box = g.chartBox(), out = { bad: [] };
+LINK_CARD_LIVE_QUERIES = """() => { const g = TauExplorer.graph, d = g.debugState(), box = g.chartBox(), out = { bad: [] };
   const paths = [...document.querySelectorAll('#graph path.tau-link')], hits = [...document.querySelectorAll('#graph path.tau-link-hit')];
   out.links = d.links.length; if (d.links.length !== paths.length) out.bad.push(['links count', d.links.length, paths.length]);
   d.links.forEach((l, i) => { const p = paths[i], h = hits[i];
@@ -423,10 +423,10 @@ G3_QUERIES = """() => { const g = TauExplorer.graph, d = g.debugState(), box = g
   d.live.forEach(s => { const sc = g.screenOf(s.key); if (!sc || Math.abs(sc.x - s.x) > .01 || Math.abs(sc.y - s.y) > .01) out.bad.push(['live place', s.key]); });
   const canvas = document.querySelector('canvas.tau-live-canvas'); if (d.live.length && (!canvas || canvas.style.display === 'none')) out.bad.push(['live canvas hidden']);
   return out; }"""
-# testClock (DESIGN-V2-G3.md 9, 10.3): with it set, the stars' looks do not move with real time, and a camera travel
+# testClock: with it set, the stars' looks do not move with real time, and a camera travel
 # started meanwhile reaches its end (the camera keeps the real clock).
 TEST_CLOCK = """async () => { const g = TauExplorer.graph, wait = ms => new Promise(done => setTimeout(done, ms));
-  // The CSS animations (nova, appear, fade) run on the document's timeline, which testClock does not move: paused (10.3).
+  // The CSS animations (nova, appear, fade) run on the document's timeline, which testClock does not move: paused.
   const anims = g.layers.live.node().getAnimations({ subtree: true }); anims.forEach(x => x.pause());
   // A pause takes hold at the animation's next ready (a frame later): until then its time still runs.
   await Promise.all(anims.map(x => x.ready));
@@ -485,16 +485,16 @@ with sync_playwright() as p:
     settle(page, 1200)
     record('Roadmap: it is selected with its links shown', page.evaluate("id => TauExplorer.graph.selectedId === id && !!document.querySelector('.tau-link-hit')", roadmap))
     check_camera(page, 'Roadmap selected, links shown')
-    q = page.evaluate(G3_QUERIES)
-    record('G3 queries: debugState().links, linkPoints agree with the link paths', not q['bad'] and q['links'] > 0, q)
+    q = page.evaluate(LINK_CARD_LIVE_QUERIES)
+    record('Queries: debugState().links, linkPoints agree with the link paths', not q['bad'] and q['links'] > 0, q)
     link = page.evaluate(LINK_POINT)
     record('Roadmap: a link is picked somewhere', link is not None, link)
     page.mouse.click(link['x'], link['y'])
     page.mouse.move(2, 2)
     settle(page, 400)
     card = page.evaluate(CARD)
-    q = page.evaluate(G3_QUERIES)
-    record('G3 queries: debugState().card agrees with the card\'s rects', not q['bad'] and q.get('card') is not None, q)
+    q = page.evaluate(LINK_CARD_LIVE_QUERIES)
+    record('Queries: debugState().card agrees with the card\'s rects', not q['bad'] and q.get('card') is not None, q)
     record('Link card: pick on an end gives its object and on the card nothing to act on, both tier card', card is not None and card['selected'] == link['id']
            and card['end']['hit'] == {'id': card['end']['node'], 'kind': 'card', 'tier': 'card'} and card['body'] == {'id': None, 'kind': 'card', 'tier': 'card'}, card)
     grid = page.evaluate(GRID, 24)
@@ -515,12 +515,12 @@ with sync_playwright() as p:
     page.evaluate("""() => { const g = TauExplorer.graph, s = [...g.layers.live.node().children].find(e => e.__data__ && e.__data__.number === 99900);
       if (!s) return; const t = g.transform; g.restoreCamera({ x: g.width / 2 - s.__data__.x * t.k, y: g.height / 2 - s.__data__.y * t.k, k: t.k }); }""")
     settle(page, 600)
-    q = page.evaluate(G3_QUERIES)
-    record('G3 queries: debugState().live agrees with screenOf, the canvas drawn', not q['bad'] and q['live'] > 0, q)
+    q = page.evaluate(LINK_CARD_LIVE_QUERIES)
+    record('Queries: debugState().live agrees with screenOf, the canvas drawn', not q['bad'] and q['live'] > 0, q)
     clock = page.evaluate(TEST_CLOCK)
     record('testClock: the stars\' looks stand still, a travel started meanwhile completes', clock['still'] and clock['stars'] > 0 and clock['moved'] and not clock['busy'], clock)
-    # The G3 checks above took over 2 s: young stars again, so that the round trip finds a new, a closed and a merged
-    # star within their animations (as before G3).
+    # The query checks above took over 2 s: young stars again, so that the round trip finds a new, a closed and a merged
+    # star within their animations (as before those checks).
     young_stars(page, roadmap, 99910)
     round_trip(page, 'Layer hovered')
     point_at(page, 'Layer', 'star', hover=False)

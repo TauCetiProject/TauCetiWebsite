@@ -2452,7 +2452,7 @@
     // pointer, mapped to its object as the click handlers map it (pickOf). A point under something not the chart's (the
     // page's controls over it) acts on nothing in the chart: null. Passed over: the 1-pixel guides that take the pointer
     // but act on nothing (distance rings, sector rules, a system's links), and an open pull request's star faded to
-    // nothing (a merged one after its flare, a closed one after its fade; inventory 7.10). A merged star's hit grows with
+    // nothing (a merged one after its flare, a closed one after its fade). A merged star's hit grows with
     // its flare's scale, as the DOM has it: SVG-only behaviour, which a comparison with another renderer tolerates. The
     // map's SVG or the box itself is the bare background: null. The point must lie inside the browser's viewport, where
     // elementsFromPoint finds anything (outside it, null). It settles nothing and forces no render: it reads the DOM as the
@@ -2468,7 +2468,8 @@
     }
     // The object an element of the chart stands for, { id, kind, tier }: null for the background, undefined for an
     // element that acts on nothing. kind is the node's level (or name kind, 'live', 'link', 'core', 'card'); tier is
-    // the group D10 of the design tests in turn. A link's id is its id in selectedLinkId, an open pull request's its key.
+    // its group (name, card, live, link, core, or the mark's level), which the checks count by. A link's id is its id
+    // in selectedLinkId, an open pull request's its key.
     pickOf(element) {
       if (element === this.container || element === this.svg.node()) return null;
       if (element.matches('.tau-distance-ring, .tau-sector-rule, .tau-system-link')) return undefined;
@@ -2484,7 +2485,7 @@
       return tier ? { id: d.id, kind: d.level, tier } : undefined;
     }
 
-    // The open pull requests' stars' clock: performance.now(), or graph.testClock (checks only, DESIGN-V2-G3.md 9) when
+    // The open pull requests' stars' clock: performance.now(), or graph.testClock (set only by checks) when
     // set, a time in ms that the stars' entry, state changes, looks, pick, export, captureState and restoreState read in
     // its place (and no timed frames are asked for). Nothing else reads it: d3's transitions and the camera keep the
     // real clock.
@@ -2614,14 +2615,14 @@
         labelBoxes: visible.labels.filter(l => l.shown && l.box).map(l => ({ id: l.id, nodeId: l.nodeId, kind: l.kind, lines: l.lines,
           x: fit.x + l.box.x * fit.fit, y: fit.y + l.box.y * fit.fit, w: l.box.w * fit.fit, h: l.box.h * fit.fit, fallback: !!l.fallback })),
         diskState: this.diskState || null,
-        // Read-only queries for the checks and a second renderer (DESIGN-V2-G3.md 9): the links drawn, the card, the
+        // Read-only queries for the checks and a second renderer: the links drawn, the card, the
         // open pull requests' stars drawn now. They read the DOM and the data and draw nothing.
         links: this.linksState(), card: this.cardState(fit), live: this.liveState(fit),
-        // Opt-in (DESIGN-V2-G4.md 5): the Mathlib disk as drawn.
+        // Only when asked for (options.disk): the Mathlib disk as drawn.
         ...(options && options.disk ? { disk: this.diskState_(fit) } : {})
       };
     }
-    // The Mathlib disk as the DOM has it now (DESIGN-V2-G4.md 5), read-only: null without one; else its state, whether it
+    // The Mathlib disk as the DOM has it now, read-only: null without one; else its state, whether it
     // moves, its group's scale, opacity and whether it shows (transform, opacity, display), the sector rules' inner end
     // (map units, from a rule's x1, y1; null without them), its rules ({ angle, major } in the DOM's order) and its items
     // drawn ({ id, tier, x, y (box px, at the group's scale), r (screenOf's: half the core's width), ring (the ring's

@@ -287,24 +287,44 @@ function syncGraph(animate){
  graph.select(state.selected);graph.setReferences(state.references);
  renderContext();
 }
+// The view's actions (back, the full roadmap, the links toggle) are made once and then only put in or taken out, and the
+// context's texts are written only when they change: a camera moved by hand (onFocus) changes them at every level it
+// crosses, and each change to the page is work for the browser and its extensions. They are never made again: a focused
+// action, which the old rebuild dropped, loses the focus instead.
+let contextNodes=null,legendShown=null;
+function makeContextNodes(){const nav=el('nav','cosmic-navigation');nav.setAttribute('aria-label','Zoom navigation');const back=btn('',ascend,'cosmic-back');nav.append(back);
+ const label=el('label','toggle links-toggle'),input=document.createElement('input');input.type='checkbox';input.addEventListener('change',()=>navigate({references:input.checked},true));label.append(input,document.createTextNode('Show related-plan links'));
+ return {nav,back,full:btn('Full roadmap',()=>openReader(state.id),'secondary'),label,input};}
+function setText(node,text){if(node.textContent!==text)node.textContent=text;}
+function viewName(){return state.layer?stageTitle(state.layer):state.view==='group'?groups.get(state.id)?.label:['roadmap','collection'].includes(state.view)&&maps.has(state.id)?shortTitle(maps.get(state.id).title):state.view==='subjects'?'Subjects':'All roadmaps';}
+function pageTitle(name=viewName()){return (name&&name!=='All roadmaps'?name+' · ':'')+'Tau Ceti Atlas';}
 function renderContext(){
- const actions=clear($('view-actions')),title=$('view-title');
- const name=state.layer?stageTitle(state.layer):state.view==='group'?groups.get(state.id)?.label:['roadmap','collection'].includes(state.view)&&maps.has(state.id)?shortTitle(maps.get(state.id).title):state.view==='subjects'?'Subjects':'All roadmaps';
- title.textContent=name||'Tau Ceti Atlas';document.title=(name&&name!=='All roadmaps'?name+' · ':'')+'Tau Ceti Atlas';
- if(!['all','subjects'].includes(state.view)){const nav=el('nav','cosmic-navigation');nav.setAttribute('aria-label','Zoom navigation');nav.append(btn(state.layer?'← Roadmap':state.view==='group'?'← Atlas':'← Area',ascend,'cosmic-back'));actions.append(nav);}
- if(['roadmap','collection'].includes(state.view)&&maps.has(state.id)&&!state.layer)actions.append(btn('Full roadmap',()=>openReader(state.id),'secondary'));
- const label=el('label','toggle links-toggle'),input=document.createElement('input');input.type='checkbox';input.checked=state.references;input.addEventListener('change',()=>navigate({references:input.checked},true));label.append(input,document.createTextNode('Show related-plan links'));actions.append(label);
- if(state.layer&&PLANETS){$('edge-legend').innerHTML='<span class="kind-legend"><span><svg class="kind-icon" viewBox="-7 -7 14 14" aria-hidden="true"><circle r="5" fill="#6f9fcf"/><path d="M-2.75,-1.75Q-1.5,-3.75 .25,-2.75Q1.5,-2 .5,-.75Q-.5,.25 -1.75,-.25Q-3.5,0 -2.75,-1.75ZM1,1.25Q2.75,.5 3.25,1.75Q3,3.25 1.5,3.5Q.25,3 1,1.25Z" fill="#9cc59a"/></svg>Definition or construction</span><span><svg class="kind-icon" viewBox="-9 -7 18 14" aria-hidden="true"><g transform="rotate(-18)"><path d="M-8.2,0A8.2,2 0 0,1 8.2,0" fill="none" stroke="#ece0bf" stroke-width="1.1"/></g><circle r="4.7" fill="#d9c391"/><g transform="rotate(-18)"><path d="M-8.2,0A8.2,2 0 0,0 8.2,0" fill="none" stroke="#ece0bf" stroke-width="1.1"/></g></svg>Theorem or result</span></span>';}else $('edge-legend').textContent=state.layer?(PLANETS?'':'The layer\'s definitions and results are listed in its panel'):state.view==='roadmap'?'Select a star to see its prerequisites and consumers, and a link to see what it joins':'Select an object to see its links, and a link to see what it joins';
- $('graph-hint').textContent=state.layer?(PLANETS?'Click a planet to read it · zoom out to return':'Zoom out to return'):'Scroll or pinch to zoom · drag to pan · click to open';
+ const actions=$('view-actions'),name=viewName();
+ setText($('view-title'),name||'Tau Ceti Atlas');const title=pageTitle(name);if(document.title!==title)document.title=title;
+ if(!contextNodes)contextNodes=makeContextNodes();else if(actions.contains(document.activeElement))document.activeElement.blur();const {nav,back,full,label,input}=contextNodes;
+ const showNav=!['all','subjects'].includes(state.view),showFull=['roadmap','collection'].includes(state.view)&&maps.has(state.id)&&!state.layer;
+ if(showNav)setText(back,state.layer?'← Roadmap':state.view==='group'?'← Atlas':'← Area');if(input.checked!==state.references)input.checked=state.references;
+ // The toggle stays in the page while the buttons before it come and go: a form control put in or taken out has
+ // password managers look through the whole page again.
+ if(label.parentNode!==actions)actions.replaceChildren(...[showNav&&nav,showFull&&full].filter(Boolean),label);
+ else{if(!showNav)nav.remove();else if(nav.parentNode!==actions)actions.prepend(nav);if(!showFull)full.remove();else if(full.parentNode!==actions)actions.insertBefore(full,label);}
+ const legendHTML=state.layer&&PLANETS,legend=legendHTML?'<span class="kind-legend"><span><svg class="kind-icon" viewBox="-7 -7 14 14" aria-hidden="true"><circle r="5" fill="#6f9fcf"/><path d="M-2.75,-1.75Q-1.5,-3.75 .25,-2.75Q1.5,-2 .5,-.75Q-.5,.25 -1.75,-.25Q-3.5,0 -2.75,-1.75ZM1,1.25Q2.75,.5 3.25,1.75Q3,3.25 1.5,3.5Q.25,3 1,1.25Z" fill="#9cc59a"/></svg>Definition or construction</span><span><svg class="kind-icon" viewBox="-9 -7 18 14" aria-hidden="true"><g transform="rotate(-18)"><path d="M-8.2,0A8.2,2 0 0,1 8.2,0" fill="none" stroke="#ece0bf" stroke-width="1.1"/></g><circle r="4.7" fill="#d9c391"/><g transform="rotate(-18)"><path d="M-8.2,0A8.2,2 0 0,0 8.2,0" fill="none" stroke="#ece0bf" stroke-width="1.1"/></g></svg>Theorem or result</span></span>':state.layer?(PLANETS?'':'The layer\'s definitions and results are listed in its panel'):state.view==='roadmap'?'Select a star to see its prerequisites and consumers, and a link to see what it joins':'Select an object to see its links, and a link to see what it joins';
+ if(legend!==legendShown){legendShown=legend;if(legendHTML)$('edge-legend').innerHTML=legend;else $('edge-legend').textContent=legend;}
+ setText($('graph-hint'),state.layer?(PLANETS?'Click a planet to read it · zoom out to return':'Zoom out to return'):'Scroll or pinch to zoom · drag to pan · click to open');
 }
 
+// The breadcrumbs, when the place changed, put in at once; the same place's are kept, and a focused crumb loses the focus
+// as the old rebuild dropped it. The key suffices: titles, maps and groups are fixed after load.
+let crumbsShown=null;
 function renderBreadcrumbs(){
- const box=clear($('breadcrumbs'));box.append(btn('Atlas',()=>navigate({view:'all',id:null,layer:null,selected:null})));
- if(state.id){box.append(el('span','','›'));
-  if(maps.has(state.id)){const r=maps.get(state.id),g=groupOf(r);box.append(btn(g.label,()=>navigate({view:'group',id:r.group,layer:null,selected:null})),el('span','','›'),btn(shortTitle(r.title),()=>openItem(r.id),state.layer?'':'current'));
-   if(state.layer)box.append(el('span','','›'),el('span','current',stageTitle(state.layer)));
-  }else if(groups.has(state.id))box.append(btn(groups.get(state.id).label,()=>{},'current'));
- }else if(state.view==='all')box.append(el('span','','›'),el('span','current','All roadmaps'));
+ const box=$('breadcrumbs'),key=JSON.stringify([state.view,state.id,state.layer]);if(key===crumbsShown){if(box.contains(document.activeElement))document.activeElement.blur();return;}crumbsShown=key;
+ const crumbs=[btn('Atlas',()=>navigate({view:'all',id:null,layer:null,selected:null}))];
+ if(state.id){crumbs.push(el('span','','›'));
+  if(maps.has(state.id)){const r=maps.get(state.id),g=groupOf(r);crumbs.push(btn(g.label,()=>navigate({view:'group',id:r.group,layer:null,selected:null})),el('span','','›'),btn(shortTitle(r.title),()=>openItem(r.id),state.layer?'':'current'));
+   if(state.layer)crumbs.push(el('span','','›'),el('span','current',stageTitle(state.layer)));
+  }else if(groups.has(state.id))crumbs.push(btn(groups.get(state.id).label,()=>{},'current'));
+ }else if(state.view==='all')crumbs.push(el('span','','›'),el('span','current','All roadmaps'));
+ box.replaceChildren(...crumbs);
 }
 // Rank takes precedence over every tie-breaker. Only buckets that reach the visible list need weights.
 // Native sort is stable, so equal weights (and equal roadmap title lengths) retain catalogue order.

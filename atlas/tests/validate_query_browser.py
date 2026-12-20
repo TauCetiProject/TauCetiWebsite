@@ -2,7 +2,9 @@
 """Browser checks for the map's query and state API: pick, screenOf, chartBox, tabStops,
 tooltipOf, captureState/restoreState and debugState().labelBoxes agree with what the DOM of the SVG renderer does, at
 several cameras: the overview, a sector, a roadmap selected with its links, a layer hovered, the open disk, a phone held
-sideways with a roadmap open, and a touch screen. Runs on the atlas (index.html) unless given another page."""
+sideways with a roadmap open, and a touch screen. Runs on the atlas (index.html) unless given another page.
+It needs a built site (the page's path or URL as its argument, else the built atlas/index.html beside these tests)
+and chooses its roadmap from the data it finds there."""
 import json
 import sys
 from pathlib import Path
@@ -226,8 +228,9 @@ def tally(kind, n):
     counts[kind] = counts.get(kind, 0) + n
 
 
-def check_camera(page, scope, sample=12):
-    """The query API against the DOM at the camera the page is at."""
+def check_camera(page, scope, need=(), sample=12):
+    """The query API against the DOM at the camera the page is at; need: the kinds of mark screenOf must have checked
+    here (those the data and the stars put beside the roadmaps always draw at this camera)."""
     settle(page, 300)
     grid = page.evaluate(GRID, 24)
     print(scope, 'pick', json.dumps({k: v for k, v in grid.items() if k != 'disagree'}), flush=True)
@@ -237,6 +240,7 @@ def check_camera(page, scope, sample=12):
     print(scope, 'screenOf', json.dumps(screen['checked']), flush=True)
     tally('screenOf marks', sum(screen['checked'].values()))
     record(scope + ': screenOf is the centre (and radius) of each mark within 1 px', not screen['bad'], screen)
+    record(scope + ': screenOf checked every kind drawn here (' + ', '.join(need) + ')', all(screen['checked'].get(kind, 0) > 0 for kind in need), screen['checked'])
     faded = page.evaluate(FADED)
     tally('faded stars', faded['checked'])
     record(scope + ': a faded star is not picked and has no tooltip', not faded['bad'], faded)
@@ -471,20 +475,20 @@ with sync_playwright() as p:
     page.mouse.move(2, 2)
     home(page)
     stars_beside(page, [roadmap])
-    check_camera(page, 'Overview')
+    check_camera(page, 'Overview', ('roadmap', 'core', 'live'))
     covered = page.evaluate(COVERED)
     record('Overview: pick under a page control over the map is null', covered is not None and covered['hit'] is None, covered)
     point_at(page, 'Overview', 'roadmap')
     home(page)
     page.evaluate("id => { const g = TauExplorer.graph; g.zoomTo(g.universe.byId.get(id).galaxyId, false); }", roadmap)
     page.mouse.move(2, 2)
-    check_camera(page, 'Sector')
+    check_camera(page, 'Sector', ('roadmap',))
     point_at(page, 'Sector', 'roadmap')
     page.evaluate("id => TauExplorer.openItem(id)", roadmap)
     page.mouse.move(2, 2)
     settle(page, 1200)
     record('Roadmap: it is selected with its links shown', page.evaluate("id => TauExplorer.graph.selectedId === id && !!document.querySelector('.tau-link-hit')", roadmap))
-    check_camera(page, 'Roadmap selected, links shown')
+    check_camera(page, 'Roadmap selected, links shown', ('roadmap', 'star'))
     q = page.evaluate(LINK_CARD_LIVE_QUERIES)
     record('Queries: debugState().links, linkPoints agree with the link paths', not q['bad'] and q['links'] > 0, q)
     link = page.evaluate(LINK_POINT)
@@ -506,7 +510,7 @@ with sync_playwright() as p:
     page.mouse.move(found[0]['x'], found[0]['y'], steps=4)
     settle(page, 400)
     record('Layer: the pointer at its screenOf hovers it', page.evaluate("() => TauExplorer.graph.hoveredId") == found[0]['id'])
-    check_camera(page, 'Layer hovered')
+    check_camera(page, 'Layer hovered', ('roadmap', 'star'))
     page.mouse.move(found[0]['x'] - 20, found[0]['y'] - 20)
     page.mouse.move(found[0]['x'], found[0]['y'], steps=4)
     young_stars(page, roadmap, 99900)
@@ -529,7 +533,7 @@ with sync_playwright() as p:
     page.mouse.move(2, 2)
     settle(page, 1200)
     record('Disk: open', page.evaluate("() => TauExplorer.graph.debugState().diskState") == 'open')
-    check_camera(page, 'Disk open')
+    check_camera(page, 'Disk open', ('disk', 'core'))
     point_at(page, 'Disk open', 'disk')
     page.mouse.move(2, 2)
     young_stars(page, roadmap, 99950)
@@ -545,7 +549,7 @@ with sync_playwright() as p:
     fit = page.evaluate("() => TauExplorer.graph.boxFit()")
     record('Phone landscape: the chart is under 160 px and the map is scaled into it (boxFit().fit < 1)', fit['fit'] < 1, [fit, size])
     stars_beside(page, [roadmap])
-    check_camera(page, 'Phone landscape, roadmap open')
+    check_camera(page, 'Phone landscape, roadmap open', ('roadmap',))
     point_at(page, 'Phone landscape', 'star' if page.evaluate("() => TauExplorer.graph.visible.stars.length") else 'roadmap', hover=False)
     ctx.close()
 
@@ -554,10 +558,10 @@ with sync_playwright() as p:
     record('Touch: the map takes the pointer as coarse', page.evaluate("() => TauExplorer.graph.isCoarse"))
     home(page)
     stars_beside(page, [roadmap])
-    check_camera(page, 'Touch overview')
+    check_camera(page, 'Touch overview', ('roadmap', 'core', 'live'))
     point_at(page, 'Touch overview', 'roadmap', touch=True)
     settle(page, 600)
-    check_camera(page, 'Touch, roadmap selected')
+    check_camera(page, 'Touch, roadmap selected', ('roadmap', 'star'))
     ctx.close()
     browser.close()
 record('Every kind of check ran', all(counts.get(kind, 0) > 0 for kind in ('pick points', 'screenOf marks', 'label boxes', 'tooltips', 'Tab presses', 'pointer checks', 'state round trips', 'faded stars', 'pick points under page controls')), counts)

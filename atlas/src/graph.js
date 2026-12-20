@@ -2595,7 +2595,8 @@
       return this;
     }
 
-    debugState(options) {
+    // For tests and benchmarks, not for use per frame: it settles a pan and reads computed styles.
+    debugState() {
       this.settlePan(true);
       const universe = this.universe || { galaxies: [], constellations: [], stars: [], planets: [], routes: [] }, visible = this.visible || { galaxies: [], constellations: [], stars: [], planets: [], labels: [] };
       const fit = this.boxFit();
@@ -2617,29 +2618,8 @@
         diskState: this.diskState || null,
         // Read-only queries for the checks and a second renderer: the links drawn, the card, the
         // open pull requests' stars drawn now. They read the DOM and the data and draw nothing.
-        links: this.linksState(), card: this.cardState(fit), live: this.liveState(fit),
-        // Only when asked for (options.disk): the Mathlib disk as drawn.
-        ...(options && options.disk ? { disk: this.diskState_(fit) } : {})
+        links: this.linksState(), card: this.cardState(fit), live: this.liveState(fit)
       };
-    }
-    // The Mathlib disk as the DOM has it now, read-only: null without one; else its state, whether it
-    // moves, its group's scale, opacity and whether it shows (transform, opacity, display), the sector rules' inner end
-    // (map units, from a rule's x1, y1; null without them), its rules ({ angle, major } in the DOM's order) and its items
-    // drawn ({ id, tier, x, y (box px, at the group's scale), r (screenOf's: half the core's width), ring (the ring's
-    // radius in box px, or 0) } in the order collectDisk listed them).
-    diskState_(fit) {
-      const disk = this.universe && this.universe.disk, g = this.diskGroup;
-      if (!disk || !g) return null;
-      const node = g.node(), written = /scale\(([-\d.e]+)/.exec(node.getAttribute('transform') || ''), scale = written ? +written[1] : 0, t = this.transform, k = t.k;
-      const rule = this.layers.field.node().querySelector('line.tau-sector-rule');
-      const items = (this.visible && this.visible.disk || []).map(d => {
-        const el = this.diskGroup.select('g.tau-disk-items').node().querySelector('g.tau-disk-item[data-node-id="' + CSS.escape(d.id) + '"]'), ring = el && el.querySelector('circle.tau-disk-ring');
-        return { id: d.id, tier: d.tier, x: fit.x + (d.x * scale * k + t.x) * fit.fit, y: fit.y + (d.y * scale * k + t.y) * fit.fit, r: diskCoreWidth(d, this.diskGrow(k), this.activeId()) / 2 * fit.fit,
-          ring: ring ? +ring.getAttribute('r') * scale * k * fit.fit : 0 };
-      });
-      return { state: this.diskState || 'closed', animating: !!this.diskAnimating, scale, opacity: +(node.getAttribute('opacity') || 1), shown: node.getAttribute('display') !== 'none',
-        ruleInner: rule ? Math.hypot(+rule.getAttribute('x1'), +rule.getAttribute('y1')) : null,
-        rules: Array.from(node.querySelectorAll('line.tau-disk-rule')).map(l => ({ angle: Math.atan2(+l.getAttribute('y2'), +l.getAttribute('x2')), major: +l.getAttribute('stroke-opacity') > .1 })), items };
     }
     // The links drawn, in drawn order: { id, source, target, level, reference, arrow, selected, hovered, width (px),
     // opacity, colour ('#rrggbb', the stroke as computed), dash (the dasharray, or null) }.

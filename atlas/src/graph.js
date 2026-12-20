@@ -548,7 +548,15 @@
     // their data (drawStars), never from these.
     positionLive(culled) {
       const k = this.transform.k, scale = this.liveGrow(k) / k, stars = this.layers.live.node().children;
-      const rect = culled ? this.cullRect() : null, x1 = rect && rect.x + rect.w, y1 = rect && rect.y + rect.h, reach = LIVE_HALO * 2.3;  // 2.3: a merged star's largest
+      let rect = culled ? this.cullRect() : null;
+      // A box under 160 pixels either way shows the view with margins beyond it (fitView), where the canvas draws stars too:
+      // the cull reaches them as well. A larger box has none, and its cull is cullRect's.
+      const view = rect && this.fitView();
+      if (view && view.fit > 0 && (view.x > 0 || view.y > 0)) {
+        const t = this.transform, mx = view.x / view.fit, my = view.y / view.fit, x0 = Math.min(rect.x, (-mx - t.x) / k), y0 = Math.min(rect.y, (-my - t.y) / k);
+        rect = { x: x0, y: y0, w: Math.max(rect.x + rect.w, (this.width + mx - t.x) / k) - x0, h: Math.max(rect.y + rect.h, (this.height + my - t.y) / k) - y0 };
+      }
+      const x1 = rect && rect.x + rect.w, y1 = rect && rect.y + rect.h, reach = LIVE_HALO * 2.3;  // 2.3: a merged star's largest
       for (let i = 0; i < stars.length; i++) {
         const star = stars[i], d = star.__data__;
         if (!d) continue;
@@ -559,6 +567,13 @@
         }
         star.setAttribute('transform', `translate(${d.x},${d.y}) scale(${scale})`); star.__liveScale = scale;
       }
+    }
+
+    // How the SVGs fit their view (this.width by this.height, at least 160 a side) into the box, centred: the scale, and the
+    // margins it leaves left and right (x) and above and below (y), in the box's pixels. A box at least 160 a side: 1, 0, 0.
+    fitView() {
+      const [boxWidth, boxHeight] = this.box, fit = Math.min(boxWidth / this.width, boxHeight / this.height);
+      return { fit, x: (boxWidth - this.width * fit) / 2, y: (boxHeight - this.height * fit) / 2 };
     }
 
     // What a star looks like now, written into `look`: its circles' opacity and scale, the opacity of its group as a whole,
@@ -599,8 +614,8 @@
       if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; }
       if (canvas.style.display) canvas.style.display = '';
       context.setTransform(1, 0, 0, 1, 0, 0); context.globalAlpha = 1; context.clearRect(0, 0, width, height); context.fillStyle = LIVE_CORE_FILL;
-      // The SVGs fit their view (this.width by this.height, at least 160 a side) into the box, centred: so do the stars.
-      const fit = Math.min(boxWidth / this.width, boxHeight / this.height), fitX = (boxWidth - this.width * fit) / 2, fitY = (boxHeight - this.height * fit) / 2;
+      // The SVGs fit their view into the box, centred (fitView): so do the stars.
+      const { fit, x: fitX, y: fitY } = this.fitView();
       const t = this.transform, k = t.k, grow = this.liveGrow(k), now = performance.now(), still = !!(this.reducedMotion && this.reducedMotion.matches), look = this.liveLook;
       const reach = (LIVE_HALO * grow * 2.3 * fit + 2) * scale;  // 2.3: a merged star's largest
       let change = 0;

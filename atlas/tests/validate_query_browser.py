@@ -291,6 +291,37 @@ def point_at(page, scope, tier, touch=False, hover=True):
     tally('pointer checks', 2 if hover and not touch else 1)
 
 
+# A mark's centre (screenOf) in the box and what pick finds there, for the marks drawn in the chart: candidates for a
+# click whose outcome pick foretells, whatever lies on top there (a mark, or a link drawn over it).
+PICKED_AT = """(n) => { const g = TauExplorer.graph, v = g.visible, box = g.chartBox(), out = [];
+  for (const d of [...v.stars, ...v.constellations]) { const s = g.screenOf(d.id); if (!s || s.x < 8 || s.y < 8 || s.x > box.width - 8 || s.y > box.height - 8) continue;
+    const hit = g.pick(s.x, s.y); if (hit && hit.id != null && ['star', 'roadmap', 'link'].includes(hit.tier)) out.push({ hit, x: box.left + s.x, y: box.top + s.y });
+    if (out.length >= n) break; }
+  return out; }"""
+
+
+def phone_click(page, scope):
+    """Under 160 px the map is scaled into the box (boxFit), and a click at a mark's screenOf must act where pick says.
+    A star (else a roadmap) whose centre picks as itself is clicked and must be selected (point_at). Where none does
+    (the selected roadmap's links can cover every star of so small a chart: then the grid check has already proved
+    that pick agrees with the topmost element), a click at a mark's centre must do what pick foretold there: select
+    the star or roadmap, or select the link."""
+    for tier in ('star', 'roadmap'):
+        if page.evaluate(CANDIDATES, [tier, 1]):
+            point_at(page, scope, tier, hover=False)
+            return
+    found = page.evaluate(PICKED_AT, 1)
+    record(scope + ': no star or roadmap centre picks as itself; a mark\'s centre to click is in the chart', len(found) >= 1, found)
+    target = found[0]
+    page.mouse.click(target['x'], target['y'])
+    settle(page, 900)
+    got = page.evaluate("() => { const g = TauExplorer.graph; return { selected: g.selectedId, link: g.selectedLinkId }; }")
+    hit = target['hit']
+    ok = got['link'] == hit['id'] if hit['tier'] == 'link' else got['selected'] == hit['id']
+    record(scope + ': a click at a mark\'s screenOf does what pick foretold there (' + hit['tier'] + ')', ok, {'target': target, 'got': got})
+    tally('pointer checks', 1)
+
+
 # captureState as JSON; the camera moved, the selection and the disk changed, the references toggled, the open pull
 # requests and the landed counts emptied; then restoreState: the picture's debugState (for the objects drawn) and the
 # marks are the captured ones, and captureState again is the first but for the stars' clocks. A new star's appearance,
@@ -550,7 +581,7 @@ with sync_playwright() as p:
     record('Phone landscape: the chart is under 160 px and the map is scaled into it (boxFit().fit < 1)', fit['fit'] < 1, [fit, size])
     stars_beside(page, [roadmap])
     check_camera(page, 'Phone landscape, roadmap open', ('roadmap',))
-    point_at(page, 'Phone landscape', 'star' if page.evaluate("() => TauExplorer.graph.visible.stars.length") else 'roadmap', hover=False)
+    phone_click(page, 'Phone landscape')
     ctx.close()
 
     # A touch screen: coarse pointer, no hover, the selection highlighted.

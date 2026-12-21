@@ -179,6 +179,11 @@ TAB_STOPS = """() => { const name = """ + STOP_NAME + """;
 FOCUSED = """() => { const a = document.activeElement; return [(""" + STOP_NAME + """)(a), !!(a && a.closest && a.closest('""" + PROXIES + """')),
   !!(a && a.matches && a.matches('[tabindex], a[href], button, input, select, textarea') && a.tabIndex >= 0)]; }"""
 LINK = 'path.tau-link-hit['
+# The focus put on the page's first stop after the chart (in document order): its tag, or null if there is none.
+FOCUS_AFTER_CHART = """() => { const c = TauExplorer.graph.container;
+  const next = Array.from(document.querySelectorAll('[tabindex], a[href], button, input, select, textarea')).find(e => !c.contains(e) && !e.disabled
+    && e.tabIndex >= 0 && (c.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING) && (!e.checkVisibility || e.checkVisibility({ visibilityProperty: true })));
+  if (!next) return null; next.focus({ preventScroll: true }); return document.activeElement === next ? next.outerHTML.slice(0, 60) : null; }"""
 
 
 def tab_through(page, scope, case):
@@ -201,9 +206,20 @@ def tab_through(page, scope, case):
         seen.append(page.evaluate(FOCUSED))
         if seen[-1][0] is None and any(n == last_mark for n, _, _ in seen):
             break
-    back = []
-    for _ in range(6):
+    # Back from beyond the chart. The walk above leaves the chart either by Tab past its last stop or, when the last
+    # mark's hover ends while the focus is on one of its links, by the focus dropping to the body with that link; which
+    # one depends on whether a frame came between two presses, and so does where Shift+Tab would start. The walk back
+    # starts from a fixed place, the first stop after the chart, once the page is at rest; each press is compared with
+    # the stop before the focused one among the chart's stops as drawn just before it.
+    settle(page)
+    after = page.evaluate(FOCUS_AFTER_CHART)
+    settle(page)
+    back, want_back = [], []
+    for _ in range(6 if after else 0):
+        stops, here = page.evaluate(TAB_STOPS), page.evaluate(FOCUSED)[0]
+        want_back.append(stops[-1] if here is None else stops[stops.index(here) - 1] if here in stops and stops.index(here) > 0 else None)
         page.keyboard.press('Shift+Tab')
+        settle(page)
         back.append(page.evaluate(FOCUSED))
     presses = len(seen) - 1 + len(back)
     proxies = [n for n, proxy, _ in seen + back if proxy]
@@ -219,10 +235,9 @@ def tab_through(page, scope, case):
            f'{len(expected)} before), then leaves the chart', seen[-1][0] is None and first_diff is None,
            {'left': seen[-1][0] is None, 'first difference': first_diff, 'got': marks[first_diff:first_diff + 3] if first_diff is not None else None,
             'expected': want[first_diff:first_diff + 3] if first_diff is not None else None})
-    got_back = [n for n, _, _ in back if n is not None]
-    want_back = list(reversed(inside))[:len(got_back)]
-    record(scope + case + ': Shift+Tab from beyond the chart goes back through its last stops in reverse order', got_back == want_back,
-           {'back': got_back, 'expected': want_back})
+    got_back = [n for n, _, _ in back]
+    record(scope + case + ': Shift+Tab from beyond the chart goes back through its last stops in reverse order', bool(after) and got_back == want_back,
+           {'from': after, 'back': got_back, 'expected': want_back})
 
 
 def check_tab_order(browser):

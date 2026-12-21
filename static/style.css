@@ -16,7 +16,7 @@
   --footer-bg: rgba(4, 7, 18, 0.5);
   --baseline: rgba(255, 255, 255, 0.22); --crosshair: rgba(255, 255, 255, 0.45);
   --seg-untouched: rgba(255, 255, 255, 0.14); --seg-hatch: rgba(255, 255, 255, 0.22);
-  --done-bg: rgba(12, 163, 12, 0.22); --done-text: #7ee07e; --partial-bg: rgba(250, 178, 25, 0.18); --partial-text: #ffd36b;
+  --done-bg: rgba(57, 135, 229, 0.22); --done-text: #9cc8ff; --partial-bg: rgba(250, 178, 25, 0.18); --partial-text: #ffd36b;
   --good-text: #6fdc6f; --warning-text: #fab219; --error: #ff9a9a;
   --kw: #c4b5fd; --cm: #9aa3c2; --ty: #7dd3fc; --sy: #fcd9a8;
   --display: "Chakra Petch", system-ui, sans-serif;
@@ -29,6 +29,10 @@
   --s-other: #6b7394;
   /* Status, never reused for series; always shown with a label. */
   --good: #0ca30c; --warning: #fab219; --serious: #ec835a; --critical: #d03b3b;
+  /* Layer states on the roadmap boards: blue and orange, apart in hue and lightness for every
+     colour-vision type; partial also carries stripes, so it reads without colour. */
+  --seg-done: #3987e5; --seg-partial: #fab219; --seg-stripe: rgba(0, 0, 0, 0.25);
+  --seg-partial-fill: repeating-linear-gradient(45deg, transparent 0 4px, var(--seg-stripe) 4px 6px), var(--seg-partial);
 }
 :root[data-theme="light"] {
   color-scheme: light;
@@ -44,13 +48,14 @@
   --footer-bg: #eef1f8;
   --baseline: rgba(15, 23, 42, 0.3); --crosshair: rgba(15, 23, 42, 0.45);
   --seg-untouched: rgba(15, 23, 42, 0.13); --seg-hatch: rgba(15, 23, 42, 0.28);
-  --done-bg: rgba(12, 163, 12, 0.14); --done-text: #136b13; --partial-bg: rgba(250, 178, 25, 0.22); --partial-text: #7a4f00;
+  --done-bg: rgba(42, 120, 214, 0.14); --done-text: #1b5aa8; --partial-bg: rgba(250, 178, 25, 0.22); --partial-text: #7a4f00;
   --good-text: #136b13; --warning-text: #7a4f00; --error: #b42318;
   --kw: #6d28d9; --cm: #5b6478; --ty: #0369a1; --sy: #9a3412;
   /* The same eight hues, light steps (validated against a light surface). */
   --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a; --s4: #eda100;
   --s5: #e87ba4; --s6: #008300; --s7: #6250d6; --s8: #e34948;
   --s-other: #8a91a8;
+  --seg-done: #2a78d6; --seg-partial: #e69f00;
 }
 
 * { box-sizing: border-box; }
@@ -287,8 +292,8 @@ ol.steps > li > h3 { margin: 0.15rem 0 0.3rem; }
 .rm .rm-meta .due { color: var(--warning-text); font-weight: 600; }
 .segs { display: flex; gap: 2px; height: 14px; }
 .seg { flex: 1 1 0; border-radius: 3px; min-width: 3px; }
-.seg.done { background: var(--good); }
-.seg.partial { background: var(--warning); }
+.seg.done { background: var(--seg-done); }
+.seg.partial { background: var(--seg-partial-fill); }
 .seg.untouched { background: var(--seg-untouched); }
 .seg.unassessed { background: repeating-linear-gradient(135deg, var(--seg-hatch) 0 3px, transparent 3px 6px); border: 1px solid var(--seg-hatch); }
 .seg.complete { background: var(--link); }

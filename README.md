@@ -73,6 +73,14 @@ the review app's tests pass against the data repository (`REVIEW_DATA_REPO`).
   - `examples.json`: the showcase theorems from TauCeti's `web/examples/Examples.lean`.
   - `ci-current.json`: running and queued CI jobs, and the CI service's current chart URLs. The CI
     manifest's CORS policy admits only taucetiproject.org, so it is copied at build time.
+- `scripts/ecosystem.py` generates `data/ecosystem.json` for `ecosystem.html`, the map of libraries built on
+  Mathlib and Tau Ceti. `ecosystem/libraries.json` is the drawing, made by hand: each library's repository and
+  its box, where a library rests on what it depends on. A `panels` entry lays its libraries out by itself, so adding one there is
+  a line; one with an `org` draws that GitHub organization's dependency graph (`scripts/ecosystem_graph.py`). Toolchains,
+  dependencies and tags are read from GitHub at each build, and private repositories are left out whatever the token can read.
+  Overlap reports are open issues of this repository with the label `overlap-report` (there is a form), by members of
+  the project or labelled `accepted`; `src/agent/library-overlaps.md`, served at `/library-overlaps.md`, tells agents how to make
+  one. `zulip_channel` in the drawing, once set to a Markdown link, is where the prompts ask for reports to be posted.
 - The API documentation stays with TauCeti, whose `api-docs.yml` builds it alongside the library; the
   site links to it at `taucetiproject.github.io/TauCeti/docs/`. Each publication mirrors its
   `facts.json.gz` and matching `SOURCE_SHA` under `/docs/` for existing progress reporters.

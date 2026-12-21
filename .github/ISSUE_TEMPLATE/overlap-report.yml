@@ -1,0 +1,37 @@
+name: Register an overlap report
+description: Tell the Library Ecosystem page about a report comparing a library with the libraries it builds on.
+title: "Overlap report: "
+labels: [overlap-report]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The report is listed at https://taucetiproject.org/ecosystem.html after the next build of the site (about every three hours), while this issue is open. If you are not a member of the project, a maintainer first adds the `accepted` label. [How to make a report](https://taucetiproject.org/library-overlaps.md).
+  - type: input
+    id: library
+    attributes:
+      label: Library
+      description: The library the report is about, as its GitHub repository.
+      placeholder: org/repo
+    validations:
+      required: true
+  - type: input
+    id: report
+    attributes:
+      label: Report
+      description: A public https link to the report.
+      placeholder: https://…
+    validations:
+      required: true
+  - type: input
+    id: date
+    attributes:
+      label: Date of the comparison
+      placeholder: YYYY-MM-DD
+    validations:
+      required: true
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: The commits compared, and the main findings, in a few lines.

@@ -1,0 +1,23 @@
+<!-- {"title": "Library Ecosystem", "description": "A map of the Lean libraries built on Mathlib and Tau Ceti: what rests on what, what is out of date, and what to do about it.", "scripts": ["ecosystem.js"], "styles": ["ecosystem.css"], "data": ["data/ecosystem.json"]} -->
+<p class="eyebrow">Project</p>
+<h1>Library Ecosystem</h1>
+<p class="lede">Lean’s mathematical libraries, each resting on what it depends on. An outline means there is something to do: select a library to see what, with a prompt to hand to your coding agent.</p>
+
+<div class="eco-scroll" tabindex="0" role="region" aria-label="Map of libraries">
+  <div id="ecosystem" class="eco"><p class="muted">Loading…</p></div>
+</div>
+<p class="small muted" id="eco-asof"></p>
+
+<h2>What needs doing</h2>
+<p class="prose">Everything outlined on the map, as a list.</p>
+<div class="panel"><div id="eco-list"><p class="muted">Loading…</p></div></div>
+
+<h2>How the map works</h2>
+<div class="prose">
+  <ul>
+    <li><strong>Which libraries are here.</strong> Public, openly licensed Lean 4 packages with work in the last three months that develop an area others can build on. A formalization of a single theorem is left out until other repositories import it.</li>
+    <li><strong>Out of date</strong> means a toolchain older than the last two stable series of Lean. For the yearly formal-papers repositories, where each paper is its own package, it is the oldest toolchain of any paper.</li>
+    <li><strong>Overlap reports</strong> compare a library with the libraries under it and list what it could take from them. Anyone can make one with the <a href="library-overlaps.md">library overlaps skill</a>, then <a href="https://github.com/TauCetiProject/TauCetiWebsite/issues/new?template=overlap-report.yml">register it</a> to have it listed here.</li>
+    <li><strong>Missing or misplaced?</strong> The drawing is <a href="https://github.com/TauCetiProject/TauCetiWebsite/blob/main/ecosystem/libraries.json">one file</a>; pull requests are welcome. Box sizes carry no meaning.</li>
+  </ul>
+</div>

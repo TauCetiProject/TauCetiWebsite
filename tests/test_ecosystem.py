@@ -1,0 +1,125 @@
+import importlib.util
+import json
+from pathlib import Path
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location("ecosystem", ROOT / "scripts/ecosystem.py")
+eco = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(eco)
+import ecosystem_graph as graph  # noqa: E402  (on the path once ecosystem is loaded)
+
+CTX = {"target": "v4.37.0", "oldest": "v4.36.0", "oldest_date": "2026-11-16", "zulip": None, "max_age": 30, "reports_since": "2026-11-21", "reports": {}}
+
+
+def issue(**over):
+    return {"url": "https://github.com/o/r/issues/1", "createdAt": "2026-12-20T00:00:00Z", "authorAssociation": "MEMBER", "author": {"login": "alice"},
+            "labels": {"nodes": [{"name": "overlap-report"}]},
+            "body": "### Library\n\norg/Repo\n\n### Report\n\nhttps://example.org/r.md\n\n### Date of the comparison\n\n2026-12-19\n"} | over
+
+
+def lib(**over):
+    return {"id": "x", "repo": "org/x", "toolchain": "v4.37.0", "outdated": False, "tauceti": True, "reports": []} | over
+
+
+class Versions(unittest.TestCase):
+    TAGS = ["v4.35.0", "v4.36.0", "v4.37.0", "v4.37.1", "v4.38.0-rc2"]
+
+    def test_the_last_two_stable_series(self):
+        self.assertEqual(eco.oldest_supported(self.TAGS), "v4.36.0")
+
+    def test_outdated(self):
+        for chain, want in [("leanprover/lean4:v4.36.0", False), ("v4.36.0-rc2", True), ("v4.34.1", True), ("v4.38.0-rc1", False),
+                            ("leanprover/lean4:nightly-2026-01-01", True), ("leanprover/lean4:nightly-2026-12-01", False), ("mine", None), (None, None)]:
+            self.assertEqual(eco.is_outdated(chain, "v4.36.0", "2026-11-16"), want, chain)
+
+    def test_target_is_tagged_by_every_foundation(self):
+        self.assertEqual(eco.upgrade_target(self.TAGS + ["v4.38.0"], self.TAGS), "v4.37.0")
+
+
+class Needs(unittest.TestCase):
+    kinds = staticmethod(lambda l: [n["kind"] for n in eco.needs(l, CTX)])
+
+    def test_each_state(self):
+        self.assertEqual(self.kinds(lib()), ["unreported"])
+        self.assertEqual(self.kinds(lib(tauceti=False, outdated=True)), ["outdated", "adopt"])
+        self.assertEqual(self.kinds(lib(tauceti=False, exempt=True)), [])
+        self.assertEqual(self.kinds(lib(reports=[{"date": "2026-12-01"}])), ["reported"])
+        self.assertEqual(self.kinds(lib(reports=[{"date": "2026-10-01"}])), ["unreported"])
+
+    def test_zulip_is_named_only_once_there_is_a_channel(self):
+        prompt = lambda ctx: eco.needs(lib(), ctx)[0]["prompt"]
+        self.assertNotIn("Zulip", prompt(CTX))
+        self.assertIn("post it in #x on Zulip, and register it", prompt(CTX | {"zulip": "#x"}))
+
+
+class Repositories(unittest.TestCase):
+    def node(self, **files):
+        return {k: {"text": v} for k, v in files.items()}
+
+    def test_packages(self):
+        self.assertEqual(eco.packages(self.node(manifest='{"packages": [{"name": "mathlib"}, {"name": "«TauCeti»"}]}')), {"mathlib", "tauceti"})
+        self.assertEqual(eco.packages(self.node(toml='git = "https://github.com/TauCetiProject/TauCetiRoadmap"')), set())
+        self.assertEqual(eco.packages(self.node(toml='git = "https://github.com/TauCetiProject/TauCeti.git"')), {"tauceti"})
+
+    def test_private_repositories_are_dropped(self):
+        real, eco.graphql = eco.graphql, lambda q, t: {"r0": {"isPrivate": True}, "r1": {"isPrivate": False}, "r2": None}
+        self.addCleanup(setattr, eco, "graphql", real)
+        self.assertEqual(list(eco.fetch_repos([("o/a", ""), ("o/b", ""), ("o/c", "")], "")), ["o/b"])
+
+    def test_requirements_carry_their_commits(self):
+        rev = "a" * 40
+        toml = f'[[require]]\nname = "b"\ngit = "https://github.com/Org/b.git"\nrev = "{rev}"\n# git = "https://github.com/Org/old"\n[[require]]\ngit = "https://github.com/Else/c"\n'
+        self.assertEqual(eco.requirements(self.node(toml=toml), "Org"), {"b": rev})
+
+
+class Reports(unittest.TestCase):
+    def test_form_is_read(self):
+        name, report = eco.parse_report(issue())
+        self.assertEqual((name, report["url"], report["date"], report["by"]), ("org/repo", "https://example.org/r.md", "2026-12-19", "alice"))
+
+    def test_outsiders_wait_for_a_maintainer(self):
+        self.assertIsNone(eco.parse_report(issue(authorAssociation="NONE")))
+        self.assertIsNotNone(eco.parse_report(issue(authorAssociation="NONE", labels={"nodes": [{"name": "accepted"}]})))
+
+    def test_only_https_and_no_future_dates(self):
+        self.assertIsNone(eco.parse_report(issue(body=issue()["body"].replace("https://example.org/r.md", "javascript:alert(1)"))))
+        self.assertEqual(eco.parse_report(issue(body=issue()["body"].replace("2026-12-19", "2099-01-01")))[1]["date"], "2026-12-20")
+
+
+class Graph(unittest.TestCase):
+    BOX = [0, 0, 600, 300]
+
+    def test_a_library_is_above_what_it_requires_and_nothing_overlaps(self):
+        deps = {"a": set(), "b": {"a"}, "c": {"a", "b"}, "d": {"a"}, "e": set()}
+        g = graph.layout(deps, {}, self.BOX)
+        for n, ds in deps.items():
+            for d in ds:
+                self.assertLess(g["at"][n][1], g["at"][d][1])
+        boxes = list(g["at"].values())
+        for i, (x, y, w, h) in enumerate(boxes):
+            self.assertTrue(0 <= x and x + w <= 600 and 0 <= y and y + h <= 300)
+            self.assertFalse(any(x < X + W and X < x + w and y < Y + H and Y < y + h for X, Y, W, H in boxes[:i]))
+        self.assertNotIn(("c", "a"), [(e["from"], e["to"]) for e in g["edges"]], "c requires a through b")
+
+    def test_the_older_of_two_opposite_pins_is_the_superseded_one(self):
+        deps, pins = {"a": {"b"}, "b": {"c"}, "c": {"a"}}, {("a", "b"): "2026-10-04", ("b", "c"): "2026-11-01", ("c", "a"): "2026-11-02"}
+        g = graph.layout(deps, pins, self.BOX)
+        self.assertEqual([(e["from"], e["to"]) for e in g["edges"] if e["kind"] == "old"], [("a", "b")])
+        self.assertLess(g["at"]["b"][1], g["at"]["a"][1])
+
+
+class Drawing(unittest.TestCase):
+    def test_boxes_are_inside_the_drawing_and_apart(self):
+        c = json.loads((ROOT / "ecosystem/libraries.json").read_text())
+        boxes = [(e["id"], *e["box"]) for e in c["libraries"] + c["panels"] + [c["years"]]]
+        for i, (a, x, y, w, h) in enumerate(boxes):
+            self.assertTrue(0 <= x and 0 <= y and x + w <= c["size"][0] and y + h <= c["size"][1], a)
+            for b, X, Y, W, H in boxes[:i]:
+                self.assertFalse(x < X + W and X < x + w and y < Y + H and Y < y + h, f"{a} overlaps {b}")
+        ids = [e["id"] for e in c["libraries"]] + [l["id"] for p in c["panels"] for l in p.get("libraries", [])]
+        self.assertEqual(len(ids), len(set(ids)))
+
+
+if __name__ == "__main__":
+    unittest.main()

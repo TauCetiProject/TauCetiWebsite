@@ -134,7 +134,8 @@
   /* opts: dates (ISO days), series [{name, values, color, dash, note}], stacked, area,
      yFormat, tipFormat, height, legend (default: when ≥ 2 series), markers [{date, label}],
      log (a log(1 + y) axis, so a count of 0 stays on it), endLabels (name and last value at the
-     right end of every line, in place of a legend), tipLimit (rows in the tooltip, largest first) */
+     right end of every line, or beside the middle of every band when stacked, in place of a
+     legend), tipLimit (rows in the tooltip, largest first) */
   /* A time chart with a range control (30 days, 90 days, all, when the series is long enough for them
      to differ) and a footnote saying how fresh it is and how to read it by keyboard. opts as plot()'s,
      plus updated (an ISO time; else the last date is given) and ranges: false. */
@@ -267,7 +268,11 @@
       // End labels in value order, pushed apart to LABEL_GAP and back inside the plot, each joined to
       // its line by a short leader.
       if (ends.length) {
-        ends.forEach(function (e) { e.y0 = y(tops[e.k][n - 1] || 0); e.y = e.y0; });
+        ends.forEach(function (e) {
+          var v = tops[e.k][n - 1] || 0;
+          if (opts.stacked) v = (v + (e.k > 0 ? tops[e.k - 1][n - 1] || 0 : 0)) / 2;
+          e.y0 = y(v); e.y = e.y0;
+        });
         ends.sort(function (a, b) { return a.y0 - b.y0; });
         for (var e1 = 1; e1 < ends.length; e1++) ends[e1].y = Math.max(ends[e1].y, ends[e1 - 1].y + LABEL_GAP);
         ends[ends.length - 1].y = Math.min(ends[ends.length - 1].y, m.t + h);
@@ -275,7 +280,8 @@
         ends.forEach(function (e) {
           var col = series[e.k].color, x0 = x(n - 1);
           svg.append(s("path", { d: "M" + (x0 + 2) + "," + e.y0.toFixed(1) + "L" + (x0 + 10) + "," + e.y.toFixed(1), fill: "none", stroke: col, "stroke-width": 1, opacity: 0.6 }));
-          var et = s("text", { class: "label", x: x0 + 13, y: (e.y + 3.5).toFixed(1), fill: col });
+          // a band's colour is already beside its label, so its name is in the text colour
+          var et = s("text", { class: "label", x: x0 + 13, y: (e.y + 3.5).toFixed(1), fill: opts.stacked ? "var(--text-2)" : col });
           et.textContent = e.text;
           svg.append(et);
         });

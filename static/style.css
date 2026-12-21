@@ -15,7 +15,7 @@
   --tooltip-bg: rgba(6, 9, 20, 0.96); --tooltip-line: rgba(255, 255, 255, 0.16); --shadow: rgba(0, 0, 0, 0.45);
   --footer-bg: rgba(4, 7, 18, 0.5);
   --baseline: rgba(255, 255, 255, 0.22); --crosshair: rgba(255, 255, 255, 0.45);
-  --seg-untouched: rgba(255, 255, 255, 0.14); --seg-hatch: rgba(255, 255, 255, 0.22);
+  --seg-untouched: rgba(255, 255, 255, 0.14); --seg-edge: rgba(255, 255, 255, 0.24); --seg-hatch: rgba(255, 255, 255, 0.22);
   --done-bg: rgba(57, 135, 229, 0.22); --done-text: #9cc8ff; --partial-bg: rgba(250, 178, 25, 0.18); --partial-text: #ffd36b;
   --good-text: #6fdc6f; --warning-text: #fab219; --error: #ff9a9a;
   --kw: #c4b5fd; --cm: #9aa3c2; --ty: #7dd3fc; --sy: #fcd9a8;
@@ -47,7 +47,7 @@
   --tooltip-bg: rgba(255, 255, 255, 0.98); --tooltip-line: rgba(15, 23, 42, 0.16); --shadow: rgba(15, 23, 42, 0.18);
   --footer-bg: #eef1f8;
   --baseline: rgba(15, 23, 42, 0.3); --crosshair: rgba(15, 23, 42, 0.45);
-  --seg-untouched: rgba(15, 23, 42, 0.13); --seg-hatch: rgba(15, 23, 42, 0.28);
+  --seg-untouched: rgba(15, 23, 42, 0.13); --seg-edge: rgba(15, 23, 42, 0.4); --seg-hatch: rgba(15, 23, 42, 0.28);
   --done-bg: rgba(42, 120, 214, 0.14); --done-text: #1b5aa8; --partial-bg: rgba(250, 178, 25, 0.22); --partial-text: #7a4f00;
   --good-text: #136b13; --warning-text: #7a4f00; --error: #b42318;
   --kw: #6d28d9; --cm: #5b6478; --ty: #0369a1; --sy: #9a3412;
@@ -294,7 +294,7 @@ ol.steps > li > h3 { margin: 0.15rem 0 0.3rem; }
 .seg { flex: 1 1 0; border-radius: 3px; min-width: 3px; }
 .seg.done { background: var(--seg-done); }
 .seg.partial { background: var(--seg-partial-fill); }
-.seg.untouched { background: var(--seg-untouched); }
+.seg.untouched { background: var(--seg-untouched); border: 1px solid var(--seg-edge); }
 .seg.unassessed { background: repeating-linear-gradient(135deg, var(--seg-hatch) 0 3px, transparent 3px 6px); border: 1px solid var(--seg-hatch); }
 .seg.complete { background: var(--link); }
 .rm-body { padding: 0.2rem 0.4rem 1rem 0.4rem; font-size: 0.9rem; color: var(--text-2); }

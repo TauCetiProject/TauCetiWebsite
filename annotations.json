@@ -16,6 +16,11 @@
       "scope": "Setting up and running worker hosts: where their data lives, what doctor checks, and macOS as a host."
     },
     {
+      "id": "agent-logins",
+      "title": "Isolated agent homes get no login or the wrong one",
+      "scope": "Worker and reviewer clean-room homes that are seeded with no agent login, or keep following one that is no longer selected."
+    },
+    {
       "id": "bubble-incus",
       "title": "Bubble on Linux Incus hosts: containers cannot start or reach GitHub",
       "scope": "Rounds run in Bubble that fail on a Linux host with native or restricted Incus."
@@ -96,25 +101,13 @@
       "group": "docs",
       "rank": 5
     },
-    "TauCeti#50273": {
-      "group": "merge-gate",
-      "rank": 5
-    },
-    "TauCeti#52558": {
-      "group": "docs",
-      "rank": 1
-    },
-    "TauCeti#55156": {
-      "group": "unlabelled",
-      "note": "Labeller was down about 21 h on 2-3 Dec; 505 of 948 PRs opened then closed with no roadmap/ label",
-      "rank": 1
-    },
     "TauCeti#56383": {
       "hidden": true,
       "why": "Mathematics (PositivePart API); its toolchain, lakefile and manifest changes only align it with main"
     },
-    "TauCeti#58005": {
-      "group": "docs"
+    "TauCeti#63565": {
+      "group": "docs",
+      "note": "Stock Lake now restores the cache; the bulk-unpack workaround is gone"
     },
     "TauCetiFleet#166": {
       "group": "fleet-config",
@@ -166,9 +159,26 @@
       "note": "Each sync's checkout refreshed about 255k files per worker clone on tauchonki",
       "rank": 7
     },
-    "TauCetiReview#289": {
-      "group": "speed",
-      "note": "Both turns were queued at once; sessions ended after the acknowledgement and reran at 100-150 s instead of 25-30 (1.25 per review on chungus5)"
+    "TauCetiReview#292": {
+      "group": "review-quality",
+      "note": "kiro-cli ignores stdin when given a positional prompt, so the Kiro reviewer never saw the rubric or the diff"
+    },
+    "TauCetiReview#293": {
+      "group": "review-quality",
+      "note": "A line in the common rubric read as a cap of three findings; asks for one-pass coverage weighed against a round trip's cost"
+    },
+    "TauCetiReview#294": {
+      "group": "review-quality",
+      "note": "Follow-up reviews drifted to minor polish once the larger defects were fixed"
+    },
+    "TauCetiReview#295": {
+      "group": "review-quality",
+      "note": "Reuse rubric asked for changes to shorten brief, clear proofs that re-derive no machinery"
+    },
+    "TauCetiReview#296": {
+      "group": "agent-logins",
+      "note": "Review-runner side of TauCetiWorker#1369: the agy reviewer's clean room failed closed for keyring logins",
+      "rank": 2
     },
     "TauCetiReviewSite#1246": {
       "group": "reviewsite-bulk",
@@ -200,6 +210,10 @@
       "hidden": true,
       "why": "Fourteen roadmaps in enumerative combinatorics with their fingerprint-change records"
     },
+    "TauCetiRoadmap#6683": {
+      "hidden": true,
+      "why": "A roadmap (MarkovProcesses) and neighbour revisions, with their fingerprint-change record"
+    },
     "TauCetiRoadmap#6785": {
       "hidden": true,
       "why": "A roadmap (AccessibleTensorTowersAndCompactReconstruction) with its fingerprint-change record"
@@ -212,9 +226,17 @@
       "hidden": true,
       "why": "A roadmap (FiniteGroupDoubleSubcategories) with its fingerprint-change record"
     },
+    "TauCetiRoadmap#6873": {
+      "hidden": true,
+      "why": "A roadmap revision (TensorGroupActionsAndEquivariantization) with its fingerprint-change record"
+    },
     "TauCetiRoadmap#6879": {
       "hidden": true,
       "why": "A roadmap revision (HopfologicalAlgebra) with its fingerprint-change record"
+    },
+    "TauCetiRoadmap#6890": {
+      "hidden": true,
+      "why": "A roadmap revision (TannakianCategories) with its fingerprint-change record"
     },
     "TauCetiRoadmap#6892": {
       "hidden": true,
@@ -228,9 +250,25 @@
       "hidden": true,
       "why": "A roadmap revision (ModularDataClassificationCertificates) with its fingerprint-change records"
     },
-    "TauCetiRoadmap#6976": {
+    "TauCetiRoadmap#7134": {
       "hidden": true,
-      "why": "A roadmap (WeaklyGroupTheoreticalCompositionSeries); its only other files are stray .pyc caches"
+      "why": "Revisions of ten roadmaps' neighbour remarks with their fingerprint-change record"
+    },
+    "TauCetiRoadmap#7144": {
+      "hidden": true,
+      "why": "A roadmap revision (ArithmeticLocallySymmetricSpaces) with its fingerprint-change record"
+    },
+    "TauCetiRoadmap#7172": {
+      "hidden": true,
+      "why": "A roadmap (SoergelBimodules) with its fingerprint-change record"
+    },
+    "TauCetiRoadmap#7178": {
+      "hidden": true,
+      "why": "A roadmap revision (SchurWeyl) with its fingerprint-change record"
+    },
+    "TauCetiRoadmap#7211": {
+      "hidden": true,
+      "why": "Norm residue isomorphism roadmaps and their consumers, with their fingerprint-change record"
     },
     "TauCetiRoadmap#7217": {
       "hidden": true,
@@ -248,6 +286,14 @@
       "hidden": true,
       "why": "A correction to the LocalAnabelianGeometry roadmap, with its fingerprint-change record"
     },
+    "TauCetiRoadmap#7229": {
+      "hidden": true,
+      "why": "A roadmap (LinkDiagrams) and revisions of its neighbours, with their fingerprint-change record"
+    },
+    "TauCetiRoadmap#7243": {
+      "hidden": true,
+      "why": "A roadmap revision (KacMoodyPartII) with its fingerprint-change record"
+    },
     "TauCetiRoadmap#7245": {
       "hidden": true,
       "why": "A roadmap (GaloisCharacterizationOfPadicallyClosedFields) with its fingerprint-change record"
@@ -256,20 +302,63 @@
       "hidden": true,
       "why": "A roadmap (StableSetsOfPrimes) with its fingerprint-change record"
     },
-    "TauCetiRoadmap#7492": {
-      "group": "goals",
-      "note": "Installs Progress's assess-merge gate so the audit rounds' assessment PRs are validated and landed",
-      "rank": 27
+    "TauCetiRoadmap#7280": {
+      "hidden": true,
+      "why": "Corrections to fifteen roadmaps with their fingerprint-change record"
+    },
+    "TauCetiRoadmap#7284": {
+      "hidden": true,
+      "why": "Roadmap citation revisions (automorphic forms, 34 roadmaps) with their fingerprint-change record"
+    },
+    "TauCetiRoadmap#7285": {
+      "hidden": true,
+      "why": "Roadmap citation revisions (LocallyAnalyticDistributions and consumers) with their fingerprint-change record"
+    },
+    "TauCetiRoadmap#7286": {
+      "hidden": true,
+      "why": "A roadmap revision (PadicHodgeRegulators) with its fingerprint-change record"
+    },
+    "TauCetiRoadmap#7287": {
+      "hidden": true,
+      "why": "A roadmap revision (Polylogarithms) with its fingerprint-change record"
+    },
+    "TauCetiRoadmap#7288": {
+      "hidden": true,
+      "why": "A roadmap revision (AutomorphicGaloisRepresentations) with its fingerprint-change record"
+    },
+    "TauCetiRoadmap#7290": {
+      "hidden": true,
+      "why": "Roadmap revisions (ShortGRH and p-adic Hodge theory) with their fingerprint-change record"
+    },
+    "TauCetiRoadmap#7292": {
+      "hidden": true,
+      "why": "A roadmap revision (ShortGRH) with its fingerprint-change record"
+    },
+    "TauCetiRoadmap#7294": {
+      "hidden": true,
+      "why": "A roadmap revision (ShortGRH) with its fingerprint-change record"
+    },
+    "TauCetiRoadmap#7295": {
+      "hidden": true,
+      "why": "A roadmap revision (QuantumGroupsAtRootsOfUnity) with its fingerprint-change record"
     },
     "TauCetiRoadmap#7540": {
       "group": "roadmap-process",
       "note": "A citation of a roadmap still in an open supplier PR was UNRESOLVED, so repairs reworded or dropped it",
       "rank": 9
     },
-    "TauCetiRoadmap#7544": {
+    "TauCetiRoadmap#7608": {
+      "hidden": true,
+      "why": "A roadmap (PolymerModelsAndClusterExpansion); its other files are stray copies of the roadmap's files"
+    },
+    "TauCetiRoadmap#7618": {
       "group": "roadmap-process",
-      "note": "23 of 35 fingerprint tests error since gen_goals.assess returns five values; fails every PR changing a script",
-      "rank": 8
+      "note": "Extends TauCetiRoadmap#7540's PENDING pass to supplier PRs that revise a roadmap already on main",
+      "rank": 9.5
+    },
+    "TauCetiRoadmap#7633": {
+      "hidden": true,
+      "why": "A roadmap revision (GeometricTopology) with its fingerprint-change record"
     },
     "TauCetiRoadmapWorker#143": {
       "group": "roadmap-process",
@@ -312,6 +401,10 @@
       "note": "GitHub labels stop at 50 characters, so 67 roadmaps with long names can never get roadmap/<Area>",
       "rank": 2
     },
+    "TauCetiTools#505": {
+      "group": "speed",
+      "note": "Five API-docs runs stopped at 255 min inside the 37-minute page render; docs fell 36 h behind main"
+    },
     "TauCetiWebsite#63": {
       "group": "carried-up-to",
       "note": "This site's copy of the review app, mirrored from TauCetiReviewSite#1342: up-to carries read as \"carried up to\" or \"not counted\"",
@@ -331,6 +424,22 @@
     },
     "TauCetiWebsite#7": {
       "group": "docs"
+    },
+    "TauCetiWebsite#70": {
+      "group": "docs",
+      "note": "Test hooks for the SVG map, the first step toward a WebGL renderer; visitors see no change"
+    },
+    "TauCetiWebsite#71": {
+      "group": "docs",
+      "note": "Done and partial layers were green and amber, hard to tell apart with red-green colour blindness"
+    },
+    "TauCetiWebsite#72": {
+      "group": "docs",
+      "note": "Colour-vision follow-up to TauCetiWebsite#71: callout links and two runner borders were too close"
+    },
+    "TauCetiWebsite#73": {
+      "group": "docs",
+      "note": "Colour-vision follow-up: eight area bands told apart only by colour in a legend"
     },
     "TauCetiWorker#1071": {
       "group": "hosts",
@@ -403,6 +512,11 @@
       "note": "A round whose candidates all became unavailable was counted as a failed fix-ci round though no agent launched",
       "rank": 1
     },
+    "TauCetiWorker#1319": {
+      "group": "agent-logins",
+      "note": "A reused worker id or a removed Codex login kept the isolated copy of the old auth.json in use",
+      "rank": 3
+    },
     "TauCetiWorker#1329": {
       "group": "quota",
       "note": "Documents how the worker decides when a round may start under usage windows, and proposes a surplus model"
@@ -420,6 +534,11 @@
       "group": "review-quality",
       "note": "Worker's vendored price table for the Grok Build reviewer of TauCetiReview#213",
       "rank": 4.5
+    },
+    "TauCetiWorker#1369": {
+      "group": "agent-logins",
+      "note": "agy 1.6's Google sign-in stores its token under keyring username antigravity-unified, which seeding never read",
+      "rank": 1
     },
     "TauCetiWorker#670": {
       "group": "fleet-config",
@@ -444,36 +563,6 @@
     "TauCetiWorker#877": {
       "group": "repair",
       "rank": 4
-    },
-    "kim-em/bubble#340": {
-      "group": "bubble-incus",
-      "note": "The base image failed to build with FileNotFoundError: 'unzip' on an Ubuntu host with native Incus when elan's apt-get update failed",
-      "rank": 6
-    },
-    "kim-em/bubble#341": {
-      "group": "bubble-incus",
-      "note": "Mounts and credential files arrive owned by another uid: PermissionError and dubious-ownership failures",
-      "rank": 1
-    },
-    "kim-em/bubble#342": {
-      "group": "bubble-incus",
-      "note": "Each connection leaks a semaphore slot on Linux; the daemon stops answering while status says running",
-      "rank": 5
-    },
-    "kim-em/bubble#344": {
-      "group": "bubble-incus",
-      "note": "An incusd restart left the proxy dead but reported healthy; every round failed at git clone for six hours",
-      "rank": 4
-    },
-    "kim-em/bubble#345": {
-      "group": "bubble-incus",
-      "note": "For a user in the restricted incus group, containers cannot reach the auth proxy or artifact cache",
-      "rank": 2
-    },
-    "kim-em/bubble#348": {
-      "group": "bubble-incus",
-      "note": "Every bubble open exits for a restricted user: 'Certificate is restricted'",
-      "rank": 3
     }
   },
   "chores": {

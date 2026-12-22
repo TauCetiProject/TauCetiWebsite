@@ -2,7 +2,7 @@
 """Find declarations of a Lean library that may already exist in the libraries under it.
 
 usage: library_overlaps.py LIBRARY UPSTREAM [UPSTREAM ...] --out candidates.md
-                           [--cache vectors.sqlite] [--module PREFIX] [--threshold 0.85] [--limit 400]
+                           [--cache vectors.sqlite] [--module PREFIX] [--threshold 0.85] [--limit N]
 
 Each UPSTREAM is a downloaded data/<corpus>/<version> directory of the Hugging Face dataset
 TauCetiProject/embeddings. LIBRARY is another one, or the .jsonl that scripts/extract_source.py of
@@ -86,7 +86,7 @@ def main():
     ap.add_argument("--cache")
     ap.add_argument("--module", default="", help="only the library's modules with this prefix")
     ap.add_argument("--threshold", type=float, default=0.85, help="lowest cosine listed (default 0.85)")
-    ap.add_argument("--limit", type=int, default=400, help="most candidates listed (default 400)")
+    ap.add_argument("--limit", type=int, help="list only the closest N candidates (default: all of them)")
     args = ap.parse_args()
 
     pairs = [(r, v) for r, v in library(args.library, args.cache) if r["module"].startswith(args.module)]
@@ -114,7 +114,7 @@ def main():
         f.write(f"# Overlap candidates: {args.library}\n\n{len(rows)} declarations compared with "
                 + ", ".join(f"{n} of {c}" for c, n in searched.items())
                 + f". {len(order)} have a nearest upstream declaration at cosine {args.threshold} or more"
-                + (f"; the closest {args.limit} are listed" if len(order) > args.limit else "")
+                + (f"; the closest {args.limit} are listed" if args.limit is not None and len(order) > args.limit else "")
                 + ".\n\nThese are candidates, not findings. Read both statements, with their variables, before reporting one.\n")
         by_module = collections.defaultdict(list)
         for i in order[:args.limit]:

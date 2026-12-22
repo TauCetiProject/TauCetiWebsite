@@ -76,8 +76,8 @@ the review app's tests pass against the data repository (`REVIEW_DATA_REPO`).
 - `scripts/ecosystem.py` generates `data/ecosystem.json` for `ecosystem.html`, the map of libraries built on
   Mathlib and Tau Ceti. `ecosystem/libraries.json` names the libraries; adding one is a line, and nothing there says
   where it goes or how it looks. Everything else is read from GitHub at each build:
-  - its place, from what it depends on (`scripts/ecosystem_layout.py`): over CSLib, Tau Ceti or PhysLib, across two of
-    them, or straight on Mathlib in the second view. An entry under `orgs` is drawn as that GitHub organization's
+  - its place, from what it depends on (`scripts/ecosystem_layout.py`): over Tau Ceti, CSLib or PhysLib, with
+    a strip in the colours of each when it is more than one, or straight on Mathlib in the second view. An entry under `orgs` is drawn as that GitHub organization's
     dependency graph (`scripts/ecosystem_graph.py`);
   - its look, from its `size` (`large` in its entry, for a larger box) and its state. `static/ecosystem.css` styles these
     and never a library by itself:
@@ -87,7 +87,7 @@ the review app's tests pass against the data repository (`REVIEW_DATA_REPO`).
     | `foundation` | Mathlib, CSLib, Tau Ceti, PhysLib | a colour of its own |
     | `home` | depends on Tau Ceti | plain box |
     | `moving` | does not yet; an open pull request without conflicts, updated in the last `move_max_age_days`, adds it | plain box, green outline |
-    | `away` | neither | drab, ragged and tilted |
+    | `away` | neither | drab and tilted |
 
     An outdated toolchain adds a red outline to any of them, and overlap reports a mark;
   - its lines of code: the bytes of Lean GitHub reports, over the bytes per line of a sample of its files, taken again

@@ -2,12 +2,12 @@
    A box has a size (base, large, cell, tiny, node, org) and a state (foundation, home, moving, away), both from the
    data, and looks the way they say; only the foundations have colours of their own. Nothing else is styled one by one. */
 :root {
-  --eco-gold-1: #f6d37a; --eco-gold-2: #c8922a; --eco-green-1: #2f9e6b; --eco-green-2: #14613f; --eco-blue-1: #3f6fb5; --eco-blue-2: #274a80;
+  --eco-gold-1: #f6d37a; --eco-gold-2: #c8922a; --eco-green-1: #2f9e6b; --eco-green-2: #14613f; --eco-blue-1: #3f6fb5; --eco-blue-2: #274a80; --eco-plum-1: #a2568f; --eco-plum-2: #6b3260;
   --eco-box: #1a244a; --eco-cell: #202c58;
   --eco-outdated: #ff4d4d; --eco-moving: #35c07f; --eco-wild: #3a3733; --eco-wild-2: #47433d; --eco-wild-line: #8b8171; --eco-wild-text: #cfc6b6; --eco-waste: #1f1c19; --eco-unreported: #b9a5ff; --eco-reported: #5eead4;
 }
 :root[data-theme="light"] {
-  --eco-gold-1: #f9dc8f; --eco-gold-2: #dba63c; --eco-green-1: #23865a; --eco-green-2: #125a3a; --eco-blue-1: #3a69ad; --eco-blue-2: #274a80;
+  --eco-gold-1: #f9dc8f; --eco-gold-2: #dba63c; --eco-green-1: #23865a; --eco-green-2: #125a3a; --eco-blue-1: #3a69ad; --eco-blue-2: #274a80; --eco-plum-1: #9a4d87; --eco-plum-2: #6b3260;
   --eco-box: #ffffff; --eco-cell: #ffffff;
   --eco-outdated: #d21f1f; --eco-moving: #17915a; --eco-wild: #d6cfc2; --eco-wild-2: #e2dccf; --eco-wild-line: #8d826e; --eco-wild-text: #4a4336; --eco-waste: #c5bdae; --eco-unreported: #6d4fd8; --eco-reported: #0b8478;
 }
@@ -32,7 +32,7 @@ body[data-page="ecosystem"] .lede { font-size: 0.95rem; line-height: 1.4; margin
 .eco { position: relative; min-width: 1040px; }
 .eco-window { overflow: hidden; border-radius: 10px; }
 .eco svg { display: block; width: 100%; height: auto; font-family: var(--display); }
-/* will-change keeps the drawing as one picture while it slides; redrawing its rough edges for each frame would stutter. */
+/* will-change keeps the drawing as one picture while it slides; redrawing it for each frame would stutter. */
 .eco-slide { transition: transform 0.9s cubic-bezier(0.6, 0, 0.2, 1); will-change: transform; }
 .eco-slide.still { transition: none; }
 .eco .lib { cursor: pointer; outline: none; }
@@ -40,28 +40,31 @@ body[data-page="ecosystem"] .lede { font-size: 0.95rem; line-height: 1.4; margin
 .eco :is(.cell, .tiny, .node) > .box { fill: var(--eco-cell); }
 .eco .mathlib > .box { fill: url(#eco-gold); stroke: none; }
 .eco .tauceti > .box { fill: url(#eco-green); stroke: none; }
-.eco :is(.cslib, .physlib) > .box { fill: url(#eco-blue); stroke: none; }
+.eco .cslib > .box { fill: url(#eco-blue); stroke: none; }
+.eco .physlib > .box { fill: url(#eco-plum); stroke: none; }
+.eco .foot { pointer-events: none; }
+.eco .foot.on-tauceti { fill: var(--eco-green-1); }
+.eco .foot.on-cslib { fill: var(--eco-blue-1); }
+.eco .foot.on-physlib { fill: var(--eco-plum-1); }
+.eco .lit > .box { stroke: var(--text); stroke-width: 3; }
 .eco .edge { fill: none; pointer-events: none; }
 .eco .edge.outdated { stroke: var(--eco-outdated); }
 .eco .edge.moving { stroke: var(--eco-moving); }
 .eco .link { fill: none; stroke: var(--muted); stroke-opacity: 0.55; stroke-width: 1.2; pointer-events: none; }
-/* Off Tau Ceti: drab, ragged and out of true. */
+/* Off Tau Ceti: drab and out of true. */
 .eco .wasteland { fill: var(--eco-waste); }
 .eco .weeds { fill: url(#eco-weeds); }
 .eco .weed { stroke: var(--eco-wild-line); stroke-opacity: 0.28; stroke-width: 1; }
-.eco .away > .box { fill: var(--eco-wild); stroke: var(--eco-wild-line); stroke-width: 1.5; stroke-dasharray: 9 3 4 3; filter: url(#eco-rough); }
-.eco .away.cell > .box { fill: var(--eco-wild-2); }
-.eco .away.node > .box { fill: var(--eco-wild-2); filter: none; stroke-dasharray: none; stroke-width: 1; }
-.eco .away > .edge { filter: url(#eco-rough); }
+.eco .away > .box { fill: var(--eco-wild); stroke: var(--eco-wild-line); }
+.eco :is(.away.cell, .away.node) > .box { fill: var(--eco-wild-2); }
 .eco .away text { fill: var(--eco-wild-text); }
 .eco .post { fill: var(--eco-wild-line); }
 .eco .board { cursor: pointer; }
-.eco .board path { fill: var(--eco-wild-2); stroke: var(--eco-wild-line); stroke-width: 1.5; filter: url(#eco-rough); }
+.eco .board path { fill: var(--eco-wild-2); stroke: var(--eco-wild-line); }
 .eco .board text { fill: var(--eco-wild-text); }
-.eco .board.on path { fill: var(--eco-green-2); stroke: none; filter: none; }
+.eco .board.on path { fill: var(--eco-green-2); stroke: none; }
 .eco .board.on text { fill: #fff; }
 .eco .board:hover path { filter: brightness(1.15); }
-.eco .lib.away:not(.node):is(:hover, :focus-visible, .open) > .box { filter: url(#eco-rough) brightness(1.15); }
 .eco .mark { stroke-width: 2; }
 .eco .mark.unreported { fill: none; stroke: var(--eco-unreported); }
 .eco .mark.reported { fill: var(--eco-reported); stroke: var(--eco-reported); }

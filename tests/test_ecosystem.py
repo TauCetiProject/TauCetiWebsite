@@ -215,9 +215,18 @@ class Drawing(unittest.TestCase):
     def test_a_library_is_over_what_it_uses(self):
         at, d = self.check(self.libraries())
         over = lambda i, f: at[i][0] < at[f][0] + at[f][2] and at[f][0] < at[i][0] + at[i][2]
-        for i, want in [("cs", {"cslib"}), ("both", {"cslib", "tauceti"}), ("c0", {"tauceti"}), ("2026", {"tauceti"}), ("physics", {"tauceti", "physlib"}), ("p", set())]:
+        for i, want in [("cs", {"cslib"}), ("both", {"cslib", "tauceti"}), ("c0", {"tauceti"}), ("2026", {"tauceti"}), ("physics", {"physlib"}), ("p", set())]:
             self.assertEqual({f for f in ("cslib", "tauceti", "physlib") if over(i, f)}, want, i)
         self.assertGreater(at["p"][0], d["frontier_x"])
+        self.assertTrue(at["tauceti"][0] < at["cslib"][0] < at["physlib"][0] and at["cslib"][2] > at["physlib"][2])
+
+    def test_a_library_on_several_foundations_has_their_colours(self):
+        libs = self.libraries() + [{"id": "all", "size": "cell", "uses": ["cslib", "physlib", "tauceti", "mathlib"]}]
+        self.check(libs)
+        feet = {l["id"]: l["feet"] for l in libs if "feet" in l}
+        self.assertEqual({i: [f for f, _ in fs] for i, fs in feet.items()}, {"both": ["tauceti", "cslib"], "physics": ["tauceti", "physlib"], "all": ["tauceti", "cslib", "physlib"]})
+        for fs in feet.values():
+            self.assertAlmostEqual(sum(p for _, p in fs), 1, 2)
 
     def test_the_file_names_each_library_once_and_places_none(self):
         c = json.loads((ROOT / "ecosystem/libraries.json").read_text())

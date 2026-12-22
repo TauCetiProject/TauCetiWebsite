@@ -20,7 +20,7 @@ fs.writeFileSync(path.join(data, 'ecosystem.json'), JSON.stringify({
   signpost: [1200, 26], views: [{ id: 'on', label: 'On', x: 0 }, { id: 'off', label: 'Off', x: 1000 }],
   libraries: [lib('base', [0, 800, 2400, 90], [], { size: 'base', state: 'foundation' }), lib('late', [20, 650, 280, 100], ['outdated', 'adopt'], { size: 'large' }), lib('far', [2000, 650, 300, 100], ['adopt'], { size: 'large' }),
     lib('told', [320, 650, 300, 100], ['reported'], { size: 'large', reports: [{ url: 'https://example.org/report', date: '2026-12-10', by: 'alice' }] }),
-    lib('going', [700, 650, 200, 100], ['outdated', 'moving'], { needs: ['outdated', 'moving'].map(kind => ({ kind, text: kind, prompt: '/goal ' + kind, pulls: kind === 'moving' ? [{ url: 'https://github.com/org/going/pull/7', title: 'move to Tau Ceti', updated: '2026-12-20', conflicts: false }] : undefined })) }), lib('cell', [640, 530, 140, 66], ['unreported']),
+    lib('going', [700, 650, 200, 100], ['outdated', 'moving'], { needs: ['outdated', 'moving'].map(kind => ({ kind, text: kind, prompt: '/goal ' + kind, pulls: kind === 'moving' ? [{ url: 'https://github.com/org/going/pull/7', title: 'move to Tau Ceti', updated: '2026-12-20', conflicts: false }] : undefined })) }), lib('cell', [640, 530, 140, 66], ['unreported'], { uses: ['base', 'other'], feet: [['base', 0.25], ['other', 0.75]] }),
     lib('n1', [55, 200, 90, 27], ['outdated'], { size: 'node', group: 'o' }), lib('n2', [55, 90, 90, 27], ['outdated'], { size: 'node', group: 'o' }),
     lib('2024', [700, 40, 60, 40], [], { size: 'tiny', papers: 4084 }), lib('pre1500', [770, 40, 60, 40], [], { size: 'tiny', papers: 1 })],
   orgs: [{ id: 'o', name: 'Org', org: 'Org', count: 2, state: 'away', all_outdated: true, box: [0, 40, 600, 300], needs: [{ kind: 'outdated', text: 'All', prompt: '/goal all' }],
@@ -67,6 +67,14 @@ try {
   assert.ok(await card.isVisible(), 'the card stays while the pointer is on it, to copy from');
   await page.mouse.move(1390, 5);
   await card.waitFor({ state: 'hidden' });
+
+  assert.deepEqual(await at('cell').locator('.foot').evaluateAll(es => es.map(e => [e.getAttribute('class'), +e.getAttribute('width')])), [['foot on-base', 35], ['foot on-other', 105]]);
+  await at('cell').hover();
+  await card.waitFor({ state: 'visible' });
+  assert.equal(await page.locator('.lit').getAttribute('data-id'), 'base', 'what a library stands on is lit');
+  await page.mouse.move(1390, 5);
+  await card.waitFor({ state: 'hidden' });
+  assert.equal(await page.locator('.lit').count(), 0);
 
   await at('going').hover();
   await card.waitFor({ state: 'visible' });

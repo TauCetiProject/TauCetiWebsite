@@ -1,9 +1,11 @@
 """Place every library of ecosystem.html, from what each depends on. Nothing is positioned by hand.
 
-Mathlib lies along the bottom, and on it CSLib, Tau Ceti and PhysLib. A library goes above the ones of
-those three it uses: over one, or across the joint of two. One that uses none of them goes to the right,
-straight on Mathlib, where the second view of the map is. When a library's dependencies change, so does
-its place, at the next build.
+Mathlib lies along the bottom, and on it Tau Ceti, CSLib and PhysLib. A library goes above the one of
+those three it uses, and one that uses both Tau Ceti and CSLib across their joint. One that uses PhysLib and
+another goes over PhysLib. Any that uses more than one has "feet": a strip along its bottom edge in their
+colours, so that the picture is whole whatever is next to what. One that uses none goes to the right, straight
+on Mathlib, where the second view of the map is. When a library's dependencies change, so does its place, at
+the next build.
 
 A library has a size: "base" (the foundations), "large", "cell" (the usual), "tiny" (the yearly paper
 repositories) or "node" (in an organization's graph). It says how the box is drawn as well as its place.
@@ -15,20 +17,22 @@ from math import ceil
 VIEW, HEIGHT = 1400, 660     # one view of the map
 TOP, GAP, TIGHT = 10, 10, 6  # above everything; between groups; between boxes of a group
 GROUND, BASE = 68, 132       # heights of Mathlib and of what stands on it
-SHELF = HEIGHT - GROUND - GAP - BASE - GAP  # where the libraries on CSLib, Tau Ceti and PhysLib stand
+SHELF = HEIGHT - GROUND - GAP - BASE - GAP  # where the libraries on Tau Ceti, CSLib and PhysLib stand
 FLOOR = HEIGHT - GROUND - 8                 # where those straight on Mathlib stand
 LARGE, CELL, ACROSS, OVERHANG = 126, 100, 176, 44  # widths; OVERHANG is how far a box across a joint reaches over Tau Ceti
-EDGE = 5                     # the boxes off Tau Ceti lean, and need this much at the end of the map
-SIGN = 220                   # kept clear at the top of the last column of the first view, for the signpost
+EDGE = 5                     # the boxes off Tau Ceti lean, and need this much
+ON = ("tauceti", "cslib", "physlib")  # from left to right
+NARROW = 210                 # the least width of PhysLib, which the signpost over it needs
+SIGN = 220                   # kept clear above CSLib and PhysLib, for the signpost
 PAPERS, OFF = 404, 424       # widths of the yearly papers, and of the libraries straight on Mathlib
 
 
 def group(lib: dict) -> str:
     """Where a library belongs, from what it uses."""
     uses = set(lib.get("uses", ()))
-    if "tauceti" in uses:
-        return "cslib+tauceti" if "cslib" in uses else "tauceti+physlib" if "physlib" in uses else "tauceti"
-    return "cslib" if "cslib" in uses else "physlib" if "physlib" in uses else "mathlib"
+    if "physlib" in uses:
+        return "physlib"
+    return "tauceti+cslib" if {"tauceti", "cslib"} <= uses else next((f for f in ON if f in uses), "mathlib")
 
 
 def split(libs: list[dict]) -> tuple[list[dict], list[dict]]:
@@ -46,16 +50,16 @@ def grid(libs: list[dict], x: float, bottom: float, width: float, columns: int, 
 
 
 def over(libs: list[dict], x: float, room: float) -> float:
-    """The libraries on one foundation only, from x: small ones in columns, then large ones. Gives their width."""
+    """The libraries on one foundation only, from x: large ones, then small ones in columns. Gives their width."""
     large, cells = split(libs)
     start = x
-    for i in range(0, len(cells), 4):
-        grid(cells[i:i + 4], x, SHELF, CELL, 1, 66, room)
-        x += CELL + TIGHT
     for l in large:
         h = min(214, room)
         l["box"] = [x, SHELF - h, LARGE, h]
         x += LARGE + TIGHT
+    for i in range(0, len(cells), 3):
+        grid(cells[i:i + 3], x, SHELF, CELL, 1, 66, room)
+        x += CELL + TIGHT
     return max(0, x - TIGHT - start)
 
 
@@ -92,34 +96,36 @@ def arrange(libs: list[dict], orgs: list[dict]) -> dict:
     """Give each library and organization its box; returns the drawing's measures. A library has id, size and
     uses, those of size "tiny" also a year; one with papers above it has "papers": true."""
     base = {l["id"]: l for l in libs if l["size"] == "base"}
-    groups: dict[str, list[dict]] = {g: [] for g in ("cslib", "cslib+tauceti", "tauceti", "tauceti+physlib", "physlib", "mathlib")}
+    groups: dict[str, list[dict]] = {g: [] for g in (*ON, "tauceti+cslib", "mathlib")}
     for l in libs:
         if l["size"] in ("large", "cell"):
             groups[group(l)].append(l)
+            feet = [f for f in ON if f in l.get("uses", ())]
+            if len(feet) > 1:
+                # Across a joint, the colours change over it.
+                parts = [(OVERHANG + GAP / 2) / ACROSS, 1 - (OVERHANG + GAP / 2) / ACROSS] if group(l) == "tauceti+cslib" else [1 / len(feet)] * len(feet)
+                l["feet"] = [[f, round(p, 3)] for f, p in zip(feet, parts)]
     tiny, hub = [l for l in libs if l["size"] == "tiny"], next((l for l in libs if l.get("papers_above")), None)
     if hub:
         groups[group(hub)].remove(hub)
     full = SHELF - TOP
 
-    # The first view: CSLib, Tau Ceti, PhysLib, each as wide as what is on it needs; Tau Ceti has the rest.
-    x = over(groups["cslib"], EDGE, full) + (EDGE if groups["cslib"] else 0)
-    if groups["cslib+tauceti"]:
-        x += TIGHT if x else 0
-        across(groups["cslib+tauceti"], x, full)
-        x += ACROSS - OVERHANG - GAP
-    cslib = max(x, 200)
-    inner = 200 - (ACROSS - OVERHANG - GAP if groups["tauceti+physlib"] else 0)
+    # The first view: Tau Ceti, CSLib, PhysLib. The last two are as wide as what is on them needs; Tau Ceti has the rest.
     alone = over(groups["physlib"], 0, full - SIGN)
-    physlib = max(alone + TIGHT, inner) + 200 - inner
-    left, right = cslib + GAP, VIEW - physlib - GAP
+    physlib = max(alone + 2 * EDGE, NARROW)
     for l in groups["physlib"]:
-        l["box"][0] += VIEW - alone
-    across(groups["tauceti+physlib"], right - OVERHANG, full - SIGN)
-    for i, b, w in (("cslib", 0, cslib), ("tauceti", left, right - left), ("physlib", VIEW - physlib, physlib)):
+        l["box"][0] += VIEW - physlib / 2 - alone / 2
+    joint = ACROSS - OVERHANG - GAP + TIGHT if groups["tauceti+cslib"] else EDGE
+    own = over(groups["cslib"], 0, full - SIGN)
+    cslib = max(joint + own + EDGE, 260)
+    right = VIEW - physlib - GAP - cslib - GAP  # the end of Tau Ceti
+    for l in groups["cslib"]:
+        l["box"][0] += right + GAP + joint
+    across(groups["tauceti+cslib"], right - OVERHANG, full)
+    for i, b, w in (("tauceti", 0, right), ("cslib", right + GAP, cslib), ("physlib", VIEW - physlib, physlib)):
         base[i]["box"] = [b, SHELF + GAP, w, BASE]
 
-    lo = left + (OVERHANG + GAP if groups["cslib+tauceti"] else 0)
-    hi = right - (OVERHANG + GAP if groups["tauceti+physlib"] else 0)
+    lo, hi = 0, right - (OVERHANG + GAP if groups["tauceti+cslib"] else 0)
     if hub:
         hub["box"] = [hi - PAPERS, SHELF - 86, PAPERS, 86]
         papers(tiny, hi - PAPERS, TOP, SHELF - 86 - 6)
@@ -131,8 +137,8 @@ def arrange(libs: list[dict], orgs: list[dict]) -> dict:
         floor = min(l["box"][1] for l in large) - TIGHT
     grid(cells, lo, floor, hi - lo, max(1, ceil(len(cells) / 6)), 66, floor - TOP)
 
-    # The second view starts where PhysLib and what is on it can be seen whole.
-    start = right - OVERHANG - 4 if groups["tauceti+physlib"] else VIEW - physlib
+    # The second view starts at PhysLib.
+    start = VIEW - physlib
     size, x = [start + VIEW, HEIGHT], VIEW + 24
     large, cells = split(groups["mathlib"])
     floor = FLOOR

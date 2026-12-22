@@ -1,6 +1,6 @@
 <!-- {"title": "Library Ecosystem", "description": "A map of the Lean libraries built on Mathlib and Tau Ceti: what rests on what, what is out of date, and what to do about it.", "scripts": ["ecosystem.js"], "styles": ["ecosystem.css"], "data": ["data/ecosystem.json"]} -->
 <h1>Library Ecosystem</h1>
-<p class="lede">Lean’s mathematical libraries, each resting on what it depends on. Hovering over a library will tell you more about its current status, and suggest an agentic prompt for updating the library. If your library doesn’t appear here, you can tell us about it on Zulip at <a href="https://leanprover.zulipchat.com/#narrow/channel/668614-Formal-Commons/topic/library.20ecosystem/with/653713302">#Formal Commons/library ecosystem</a>.</p>
+<p class="lede">Hover over a library for current status, and an agent prompt for updating. If your library doesn’t appear here, you can tell us about it on Zulip at <a href="https://leanprover.zulipchat.com/#narrow/channel/668614-Formal-Commons/topic/library.20ecosystem/with/653713302">#Formal Commons/library ecosystem</a>.</p>
 
 <div class="eco-stage">
   <div class="eco-bar">
@@ -26,6 +26,7 @@
 <div class="prose">
   <ul>
     <li><strong>Which libraries are here.</strong> Public, openly licensed Lean 4 packages with work in the last three months, which develop an area others can build on and have been on at least three Lean releases or release candidates. A few younger ones that matter to the whole ecosystem are here too.</li>
+    <li><strong>What rests on what.</strong> A library stands on what it depends on. One that depends on more than one of Tau Ceti, CSLib and PhysLib has a strip along its bottom edge in their colours.</li>
     <li><strong>Out of date</strong> means a toolchain older than the last two stable series of Lean. For the yearly formal-papers repositories, where each paper is its own package, it is the oldest toolchain of any paper.</li>
     <li><strong>Lines of code</strong> are estimated from the size of a library’s Lean files, to within a few percent.</li>
     <li><strong>Moving to Tau Ceti</strong> means an open pull request, updated in the last 14 days and free of conflicts, adds Tau Ceti to the library’s dependencies. One that has stalled is linked when you hover over the library, with a prompt for reviving it.</li>

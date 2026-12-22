@@ -40,7 +40,7 @@ document.addEventListener("DOMContentLoaded", function () {
   function draw(lib) {
     var x = lib.box[0], y = lib.box[1], w = lib.box[2], h = lib.box[3], mid = x + w / 2, look = SIZE[lib.size];
     var g = s("g", { "class": ["lib", lib.size, lib.state, lib.id].join(" "), tabindex: 0, role: "button", "aria-haspopup": "dialog", "data-id": lib.id,
-      "aria-label": [lib.name, lib.area, lib.count && lib.count + " libraries", lib.papers && count(lib), lib.toolchain].concat(lib.needs.map(function (n) { return KIND[n.kind]; })).filter(Boolean).join(", ") });
+      "aria-label": [lib.name, lib.area, lib.count && lib.count + " libraries", lib.papers && count(lib), lib.toolchain, lib.feet && "on " + lib.feet.map(function (f) { return named(f[0]); }).join(" and ")].concat(lib.needs.map(function (n) { return KIND[n.kind]; })).filter(Boolean).join(", ") });
     g.append(s("rect", { "class": "box", x: x, y: y, width: w, height: h, rx: look.round }));
     var inset = 0, org = lib.group && data.orgs.filter(function (o) { return o.id === lib.group; })[0];
     OUTLINES.forEach(function (kind) {
@@ -48,6 +48,13 @@ document.addEventListener("DOMContentLoaded", function () {
       g.append(s("rect", { "class": "edge " + kind, x: x + inset + look.edge / 2, y: y + inset + look.edge / 2, width: w - 2 * inset - look.edge, height: h - 2 * inset - look.edge, rx: Math.max(1, look.round - inset - look.edge / 2), "stroke-width": look.edge }));
       inset += look.edge;
     });
+    if (lib.feet) { // the foundations it stands on, when there is more than one
+      var from = x + inset, wide = w - 2 * inset, tall = lib.size === "large" ? 10 : 7;
+      lib.feet.forEach(function (f) {
+        g.append(s("rect", { "class": "foot on-" + f[0], x: from, y: y + h - inset - tall, width: wide * f[1], height: tall }));
+        from += wide * f[1];
+      });
+    }
     var room = w - 2 * inset - 6;
     var put = function (cls, text, size, cx, cy, width) {
       g.append(s("text", { "class": cls, x: cx, y: cy, "text-anchor": "middle", "font-size": fit(text, size, width, cls === "name" ? 600 : 400), text: text }));
@@ -79,6 +86,11 @@ document.addEventListener("DOMContentLoaded", function () {
     }
     listen(g, lib);
     svg.append(g);
+  }
+  function named(id) { return (data.libraries.filter(function (l) { return l.id === id; })[0] || { name: id }).name; }
+  // While a library's card is open, what it stands on is lit.
+  function light(lib) {
+    TC.$$(".base", svg).forEach(function (b) { b.classList.toggle("lit", !!lib && lib.size !== "base" && (lib.uses || []).indexOf(b.dataset.id) >= 0); });
   }
   function count(lib) { return TC.fmt(lib.papers) + (lib.papers === 1 ? " paper" : " papers"); }
   // 412LOC, 575kLOC, 1.7MLOC
@@ -172,6 +184,7 @@ document.addEventListener("DOMContentLoaded", function () {
       if (open) open.classList.remove("open");
       open = g;
       g.classList.add("open");
+      light(lib);
       fill(lib);
     }
     card.hidden = false;
@@ -189,6 +202,7 @@ document.addEventListener("DOMContentLoaded", function () {
   function hide() {
     clearTimeout(timer);
     if (open) open.classList.remove("open");
+    light(null);
     open = null; pinned = false; card.hidden = true;
   }
   function later() { clearTimeout(timer); if (!pinned) timer = setTimeout(hide, 300); }
@@ -239,11 +253,8 @@ document.addEventListener("DOMContentLoaded", function () {
   Promise.all([TC.local("ecosystem.json"), document.fonts ? document.fonts.load('600 18px "Chakra Petch"').catch(function () {}) : null]).then(function (got) {
     var d = data = got[0];
     svg = s("svg", { viewBox: "0 0 " + d.size.join(" "), role: "group", "aria-label": "Libraries, each above what it depends on" },
-      [s("defs", null, [gradient("gold"), gradient("green"), gradient("blue"),
-        s("pattern", { id: "eco-weeds", width: 13, height: 13, patternUnits: "userSpaceOnUse", patternTransform: "rotate(38)" }, [s("path", { d: "M0 4H7M9 10H13", "class": "weed" })]),
-        s("filter", { id: "eco-rough", x: "-3%", y: "-6%", width: "106%", height: "112%" }, [
-          s("feTurbulence", { type: "fractalNoise", baseFrequency: 0.045, numOctaves: 2, seed: 4, result: "n" }),
-          s("feDisplacementMap", { "in": "SourceGraphic", in2: "n", scale: 6 })])])]);
+      [s("defs", null, [gradient("gold"), gradient("green"), gradient("blue"), gradient("plum"),
+        s("pattern", { id: "eco-weeds", width: 13, height: 13, patternUnits: "userSpaceOnUse", patternTransform: "rotate(38)" }, [s("path", { d: "M0 4H7M9 10H13", "class": "weed" })])])]);
     slide = TC.el("div", { class: "eco-slide" }, [svg]);
     frontier(d);
     d.orgs.forEach(function (o) { draw(Object.assign(o, { size: "org" })); links(o); });

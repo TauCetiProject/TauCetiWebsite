@@ -276,6 +276,8 @@ def fetch_announced(zulip: dict) -> list[tuple[str, dict]]:
     if email and key:
         login = base64.b64encode(f"{email}:{key}".encode()).decode()
         messages = read("api/v1/messages", narrow, agent | {"Authorization": f"Basic {login}"})
+        if not messages:  # what Zulip answers, without an error, to a bot that is not in a private channel
+            print("::warning::the Zulip topic looks empty; is the bot subscribed to its channel?", file=sys.stderr)
     else:
         try:
             messages = read("json/messages", [{"operator": "channels", "operand": "web-public"}] + narrow, agent)

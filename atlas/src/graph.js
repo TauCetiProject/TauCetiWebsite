@@ -404,7 +404,8 @@
         else { container.createSVGPoint = () => map.createSVGPoint(); container.getScreenCTM = () => map.getScreenCTM(); }
         this.zoom.extent([[0, 0], [this.width, this.height]]);
         // Drawn at once: this runs after layout and before the frame is painted, which then shows the stars at the new size.
-        this.paintStars();
+        // Their circles too, where a larger box now reaches (the render that culls with it comes a frame later).
+        this.paintStars(); this.positionLive(true);
         if (this.awaitingFit && box.width > 0 && box.height > 0) { this.awaitingFit = false; this.fitAll(false); return; }
         const aspectBefore = previousWidth / previousHeight, aspectAfter = this.width / this.height;
         if (this.universe && Math.abs(aspectAfter / aspectBefore - 1) > .25 && this.options.onAspectChange) this.options.onAspectChange({ width: previousWidth, height: previousHeight });
@@ -419,8 +420,8 @@
       const listen = (query, handler, on) => query && (query.addEventListener ? query[on ? 'addEventListener' : 'removeEventListener']('change', handler) : query[on ? 'addListener' : 'removeListener'](handler));
       this.reducedMotion = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
       this.plainStars = window.matchMedia ? window.matchMedia('(forced-colors: active), print') : null;
-      this.plainChanged = () => { this.settlePan(true); this.alignTwinkles(); this.starsChanged(); };
-      this.beforePrint = () => this.settlePan(true); window.addEventListener('beforeprint', this.beforePrint);
+      this.plainChanged = () => { this.settlePan(true); this.positionLive(); this.alignTwinkles(); this.starsChanged(); };
+      this.beforePrint = () => { this.settlePan(true); this.positionLive(); }; window.addEventListener('beforeprint', this.beforePrint);
       listen(this.reducedMotion, this.starsChanged, true); listen(this.plainStars, this.plainChanged, true); document.addEventListener('visibilitychange', this.starsChanged);
       // A tab hidden or a window left in the middle of a drag may never see its release: the slide ends there (settlePan),
       // and the names held for the drag are let go and placed afresh, as at a release (letGo; a blur calls it too).
@@ -540,10 +541,39 @@
     // An open pull request grows a little closer in, as the landed ones round it do (render).
     liveGrow(k) { return Math.max(1, Math.min(3, Math.sqrt(k / .5))); }
 
-    positionLive() {
-      const k = this.transform.k, grow = this.liveGrow(k);
-      (this.drawn || (this.drawn = {})).live = k;
-      this.layers.live.selectAll('g.tau-live').attr('transform', d => `translate(${d.x},${d.y}) scale(${grow / k})`);
+    // The stars' unseen circles (they take the pointer; forced colours, print and the export show them) at the scale's size.
+    // All of them (drawLive, print, exportSVG), or in a render (culled) only those whose circle, at the size it was written
+    // for or at the new one, reaches the part of the map the marks are culled with (cullRect): the rest keep the size of
+    // an earlier scale, out of sight, and are written when a render's cull reaches them. The canvas draws the stars from
+    // their data (drawStars), never from these.
+    positionLive(culled) {
+      const k = this.transform.k, scale = this.liveGrow(k) / k, stars = this.layers.live.node().children;
+      let rect = culled ? this.cullRect() : null;
+      // A box under 160 pixels either way shows the view with margins beyond it (fitView), where the canvas draws stars too:
+      // the cull reaches them as well. A larger box has none, and its cull is cullRect's.
+      const view = rect && this.fitView();
+      if (view && view.fit > 0 && (view.x > 0 || view.y > 0)) {
+        const t = this.transform, mx = view.x / view.fit, my = view.y / view.fit, x0 = Math.min(rect.x, (-mx - t.x) / k), y0 = Math.min(rect.y, (-my - t.y) / k);
+        rect = { x: x0, y: y0, w: Math.max(rect.x + rect.w, (this.width + mx - t.x) / k) - x0, h: Math.max(rect.y + rect.h, (this.height + my - t.y) / k) - y0 };
+      }
+      const x1 = rect && rect.x + rect.w, y1 = rect && rect.y + rect.h, reach = LIVE_HALO * 2.3;  // 2.3: a merged star's largest
+      for (let i = 0; i < stars.length; i++) {
+        const star = stars[i], d = star.__data__;
+        if (!d) continue;
+        if (rect) {
+          if (star.__liveScale === scale) continue;
+          const r = reach * Math.max(scale, star.__liveScale || 0);
+          if (d.x + r < rect.x || d.x - r > x1 || d.y + r < rect.y || d.y - r > y1) continue;
+        }
+        star.setAttribute('transform', `translate(${d.x},${d.y}) scale(${scale})`); star.__liveScale = scale;
+      }
+    }
+
+    // How the SVGs fit their view (this.width by this.height, at least 160 a side) into the box, centred: the scale, and the
+    // margins it leaves left and right (x) and above and below (y), in the box's pixels. A box at least 160 a side: 1, 0, 0.
+    fitView() {
+      const [boxWidth, boxHeight] = this.box, fit = Math.min(boxWidth / this.width, boxHeight / this.height);
+      return { fit, x: (boxWidth - this.width * fit) / 2, y: (boxHeight - this.height * fit) / 2 };
     }
 
     // What a star looks like now, written into `look`: its circles' opacity and scale, the opacity of its group as a whole,
@@ -584,8 +614,8 @@
       if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; }
       if (canvas.style.display) canvas.style.display = '';
       context.setTransform(1, 0, 0, 1, 0, 0); context.globalAlpha = 1; context.clearRect(0, 0, width, height); context.fillStyle = LIVE_CORE_FILL;
-      // The SVGs fit their view (this.width by this.height, at least 160 a side) into the box, centred: so do the stars.
-      const fit = Math.min(boxWidth / this.width, boxHeight / this.height), fitX = (boxWidth - this.width * fit) / 2, fitY = (boxHeight - this.height * fit) / 2;
+      // The SVGs fit their view into the box, centred (fitView): so do the stars.
+      const { fit, x: fitX, y: fitY } = this.fitView();
       const t = this.transform, k = t.k, grow = this.liveGrow(k), now = performance.now(), still = !!(this.reducedMotion && this.reducedMotion.matches), look = this.liveLook;
       const reach = (LIVE_HALO * grow * 2.3 * fit + 2) * scale;  // 2.3: a merged star's largest
       let change = 0;
@@ -1344,8 +1374,9 @@
         this.landedGrow = grow;
         this.layers.landed.selectAll('path').attr('stroke-width', function () { return Number(this.getAttribute('data-width')) * grow; });
       }
-      // The open pull requests' stars follow the scale only (drawLive places them again when they change).
-      if (drawn.live !== k) this.positionLive();
+      // The open pull requests' stars follow the scale only (drawLive places them again when they change): those the cull
+      // reaches that were written for another scale.
+      this.positionLive(true);
       this.painted = this.paintedState(active);
     }
 
@@ -2385,7 +2416,7 @@
 
     // ----- export and diagnostics ------------------------------------------------
     exportSVG() {
-      this.settlePan(true);
+      this.settlePan(true); this.positionLive();  // every star's circle, as the file holds them all
       const source = this.svg.node(), clone = source.cloneNode(true), names = this.layers.label.node(), card = this.overlay.node();
       // The file is one drawing: the names go back to the top of the map, and the link card after it (the constructor draws
       // them above it). Each is copied on its own, its elements paired with their copies, and laid into the map's copy after.

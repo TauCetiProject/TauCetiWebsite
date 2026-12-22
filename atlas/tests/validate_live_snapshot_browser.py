@@ -73,6 +73,30 @@ TIMING = """(() => {
   }).observe(document, {subtree: true, childList: true, characterData: true, attributes: true});
 })();""" % SNAPSHOT
 
+# The chart sized to 600 by 90 px (the view is then 600 by 160, fitted into it 131.25 px from either side); the camera
+# far in (k=100) on a star, then out (k=1) with that star at (-200, 80) in the view, in its left margin. Returns the
+# stars whose centre is in the box, those of them in the margins, and those whose circle is not at the scale's size.
+FIT_ZOOM = """async () => {
+  const g = TauExplorer.graph, c = g.container, frame = () => new Promise(r => requestAnimationFrame(r));
+  const settle = async () => { for (let i = 0; i < 120; i++) { await frame(); if (!g.renderScheduled) { await frame(); if (!g.renderScheduled) return; } } };
+  for (const [name, value] of [['width', '600px'], ['height', '90px'], ['min-height', '0'], ['flex', 'none']]) c.style.setProperty(name, value, 'important');
+  await settle();
+  const stars = [...g.layers.live.node().children].filter(s => s.__data__), d0 = stars[0].__data__;
+  g.restoreCamera({ k: 100, x: g.width / 2 - d0.x * 100, y: g.height / 2 - d0.y * 100 }); await settle();
+  g.restoreCamera({ k: 1, x: -200 - d0.x, y: 80 - d0.y }); await settle(); await settle();
+  const box = c.getBoundingClientRect(), t = g.transform, want = g.liveGrow(t.k) / t.k;
+  const fit = Math.min(box.width / g.width, box.height / g.height), fitX = (box.width - g.width * fit) / 2;
+  let seen = 0, inMargins = 0; const stale = [];
+  for (const s of stars) {
+    const r = s.firstChild.getBoundingClientRect(), x = r.left + r.width / 2 - box.left, y = r.top + r.height / 2 - box.top;
+    if (x < 0 || y < 0 || x > box.width || y > box.height) continue;
+    seen++; if (x < fitX || x > box.width - fitX) inMargins++;
+    const m = /scale\\(([-\\d.e]+)\\)/.exec(s.getAttribute('transform') || ''), scale = m ? +m[1] : NaN;
+    if (!(Math.abs(scale / want - 1) < 1e-9)) stale.push({ x: Math.round(x), y: Math.round(y), scale, want, hitRadiusPx: +(r.width / 2).toFixed(3) });
+  }
+  return { box: [box.width, box.height], k: t.k, fitX, seen, inMargins, staleCount: stale.length, stale: stale.slice(0, 5) };
+}"""
+
 with sync_playwright() as p:
     browser = p.chromium.launch()
     try:
@@ -137,6 +161,14 @@ with sync_playwright() as p:
                    len(asked['search']) == 5 and all('updated%3A%3E%3D' in u and 'is%3Aopen' not in u for u in asked['search']),
                    asked['search'])
             timings[mode].update(snapshotReads=asked['snapshot'], searches=len(asked['search']))
+            # A chart box under 160 px one way shows the map fitted into it, centred, with margins beyond the view: a zoom
+            # from far in to far out writes the circle (the pointer's target) of every star seen there at the new scale,
+            # as an unculled write would, also beyond the view's cull (15% of it).
+            fitted = page.evaluate(FIT_ZOOM)
+            record(f'{mode}: a box under 160 px one way fits the view with margins, and stars show in them',
+                   fitted['box'][1] < 160 and fitted['fitX'] > 50 and fitted['inMargins'] > 0, fitted)
+            record(f'{mode}: after a zoom out, every star seen in the fitted box has its circle at the new scale',
+                   fitted['seen'] > 0 and not fitted['stale'], fitted)
             record(f'{mode}: no page errors', not errors, errors)
             page.close()
     finally:

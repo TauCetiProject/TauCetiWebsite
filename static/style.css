@@ -294,8 +294,8 @@ ol.steps > li > h3 { margin: 0.15rem 0 0.3rem; }
 .seg { flex: 1 1 0; border-radius: 3px; min-width: 3px; }
 .seg.done { background: var(--seg-done); }
 .seg.partial { background: var(--seg-partial-fill); }
-.seg.untouched { background: var(--seg-untouched); border: 1px solid var(--seg-edge); }
-.seg.unassessed { background: repeating-linear-gradient(135deg, var(--seg-hatch) 0 3px, transparent 3px 6px); border: 1px solid var(--seg-hatch); }
+.seg.untouched { background: var(--seg-untouched); box-shadow: inset 0 0 0 1px var(--seg-edge); }
+.seg.unassessed { background: repeating-linear-gradient(135deg, var(--seg-hatch) 0 3px, transparent 3px 6px); box-shadow: inset 0 0 0 1px var(--seg-hatch); }
 .seg.complete { background: var(--link); }
 .rm-body { padding: 0.2rem 0.4rem 1rem 0.4rem; font-size: 0.9rem; color: var(--text-2); }
 .rm-body ul { margin: 0.3rem 0; padding-left: 1.2rem; }

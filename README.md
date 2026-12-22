@@ -118,8 +118,13 @@ the review app's tests pass against the data repository (`REVIEW_DATA_REPO`).
   snapshot ages are reported separately. The migrated scripts and browser fixture come from
   [TauCeti #29477](https://github.com/TauCetiProject/TauCeti/pull/29477) and
   [#30562](https://github.com/TauCetiProject/TauCeti/pull/30562).
-- `.github/workflows/pages.yml` regenerates `data/` and deploys every three hours. Both walks are
-  cached between runs, with `data/`.
+- `.github/workflows/pages.yml` ("Pages") publishes each merge in a few minutes, with the newest data and Atlas
+  made already. It builds the Atlas itself, in about a quarter of an hour, only when the Atlas's code has changed.
+  Start it by hand on another branch to try everything but the deploy.
+- `.github/workflows/site-data.yml` ("Site data") regenerates `data/` and the Atlas every three hours, or when a
+  script that makes the data changes, and then starts "Pages". Both workflows pass them on through the Actions
+  cache, under `site-data-*` and `atlas-build-*`. A page that needs a new data file shows it after the next run
+  (`gh workflow run site-data.yml`).
 - The home page's Atlas picture, `static/img/atlas-mathlib.webp`, is made again once a day from the
   Atlas just built: `scripts/atlas_hero.py` opens it in headless Chromium with the Mathlib disk open,
   hides everything but the map and writes a transparent WebP. The first Pages run of a UTC day makes it
@@ -129,11 +134,6 @@ the review app's tests pass against the data repository (`REVIEW_DATA_REPO`).
   the script fails rather than make a picture without them, and the next run tries again;
   `--allow-no-live` takes the picture without them, for local use. The framing (where the sun goes,
   the disk's size) is set at the top of the script.
-- `Publish with retained data` can publish page changes using the `site` and `atlas` artifacts from
-  an explicitly selected successful main-branch Pages run. It preserves the data timestamps,
-  generated charts and Atlas, refreshes the small CI snapshot and fixed Mathlib comparison,
-  and rebuilds the pages and Review shell. Both selected artifacts must still be available;
-  they are retained for seven days, independently of the shorter-lived Pages deployment artifact.
 
 Charts are plain SVG drawn by `static/js/common.js`; there are no dependencies.
 

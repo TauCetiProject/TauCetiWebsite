@@ -1,32 +1,29 @@
 name: Pages
 
-# Build and deploy the whole site: the main pages at /, the Atlas at /atlas/ and Tau Ceti Review at
-# /review/. A repository has one Pages site, so the parts are assembled into one artifact, and the deploy
-# waits for all of them: a failure leaves the last deployment up rather than a site with a part missing.
+# Publish the whole site: the main pages at /, the Atlas at /atlas/ and Tau Ceti Review at /review/, in a few
+# minutes, with the data and the Atlas that "Site data" (site-data.yml) made last. That workflow regenerates
+# them every few hours and starts this one when it is done, so a merged change to a page never waits for them.
+# This one always builds the newest main, whichever commit started it: runs wait for each other, and GitHub
+# keeps only the newest waiting one.
+#
+# A repository has one Pages site, so the parts are assembled into one artifact, and the deploy waits for all
+# of them: a failure leaves the last deployment up rather than a site with a part missing.
 #
 # Tau Ceti Review's app is served from review/web/, reading the data/ that the review data repository
 # (vars.REVIEW_DATA_REPO) builds and publishes on its own Pages (vars.REVIEW_DATA_URL); its data grows
 # with Tau Ceti, and this site's Pages could not hold it. The review job here tests the app against that
 # repository's forms and scripts.
 #
-# Runs every three hours. Each run regenerates the data under /static/ (scripts/build_static.sh) that
-# workers and other tools poll, as TauCeti's own Pages build used to.
+# Started by hand on another branch, it does everything but the deploy.
 on:
   push:
     branches: [main]
-  schedule:
-    - cron: "53 */3 * * *"
   workflow_dispatch:
     inputs:
       refresh_hero:
         description: 'Make the home page''s Atlas picture again, even if one was made today'
         type: boolean
         default: false
-  workflow_call:
-    inputs:
-      deploy:
-        type: boolean
-        default: true
 
 permissions:
   contents: read
@@ -34,113 +31,44 @@ permissions:
   id-token: write
 
 concurrency:
-  group: pages
+  group: ${{ github.ref == 'refs/heads/main' && 'pages' || format('pages-{0}', github.ref) }}
   cancel-in-progress: false
 
 jobs:
   site:
     runs-on: ubuntu-latest
-    # A warm run takes minutes. With no pull-request snapshot in the cache (the first run, or after
-    # eviction) the walk fetches every pull request's timeline and waits out the rate limit.
-    timeout-minutes: 330
-    env:
-      SIGNERS_APP: ${{ secrets.APP_ID != '' && secrets.APP_PRIVATE_KEY != '' }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.ref }}
 
-      # The previous run's data/, including the pull-request snapshot in data/cache/. A failed
-      # source then keeps last run's file, and the walk only fetches what changed since.
-      - name: Restore the previous data
+      - name: Restore the newest data
         uses: actions/cache/restore@v4
         with:
           path: data
-          key: site-data-${{ github.run_id }}
+          key: site-data-none  # never saved, so the newest site-data-* is taken
           restore-keys: site-data-
+      - name: Check that it is all there
+        run: |
+          for f in data/library-loc.json data/library-counts.json data/static/progress.json data/static/pr-stats.json; do
+            [ -s "$f" ] || { echo "::error::$f is missing; run the workflow \"Site data\" first"; exit 1; }
+          done
 
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
 
-      # Full history of both: the line-count series sums every first-parent commit's numstat, and the
-      # roadmap completion series walks the roadmap repository's.
-      - name: Clone TauCeti and TauCetiRoadmap
+      # What takes seconds to read is read again here, so it is as new as the page. Each keeps its last file if it fails.
+      - name: Refresh the CI snapshot
         run: |
-          git clone --quiet https://github.com/TauCetiProject/TauCeti.git "$RUNNER_TEMP/TauCeti"
-          git clone --quiet https://github.com/TauCetiProject/TauCetiRoadmap.git "$RUNNER_TEMP/TauCetiRoadmap"
-
-      # The charts and the pull-request walk. A cold walk waits out the rate limit for hours, so
-      # nothing that expires is made before it.
-      - name: Generate the data under /static/
-        env:
-          GH_TOKEN: ${{ github.token }}
-          STATIC_STAGE: collect
-        run: |
-          scripts/build_static.sh "$RUNNER_TEMP/TauCeti" "$RUNNER_TEMP/TauCetiRoadmap" data/static data/cache \
-            || echo "::warning::some generators failed; their previous files are kept"
-
-      # pipeline-health.json's readiness audit runs TauCeti's merge gate, which counts only the
-      # scoreboards of the signers team, and the workflow token cannot list an organization team.
-      # This token can do nothing else, and only that listing uses it: every other read stays on the
-      # workflow token's own budget. It lasts an hour and the audit lists the team once, at its
-      # start, so it is made here and not before the walk. Without the two secrets the step is skipped.
-      - uses: actions/create-github-app-token@29824e69f54612133e76f7eaac726eef6c875baf # v2.2.1; v1 ignores permission-* inputs
-        if: env.SIGNERS_APP == 'true'
-        id: signers-token
-        continue-on-error: true
-        with:
-          app-id: ${{ secrets.APP_ID }}
-          private-key: ${{ secrets.APP_PRIVATE_KEY }}
-          owner: TauCetiProject
-          repositories: TauCeti
-          permission-members: read
-
-      - name: Audit merge readiness and generate pipeline health and roadmap progress
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAUCETI_SIGNERS_TOKEN: ${{ steps.signers-token.outputs.token }}
-          STATIC_STAGE: audit
-        run: |
-          scripts/build_static.sh "$RUNNER_TEMP/TauCeti" "$RUNNER_TEMP/TauCetiRoadmap" data/static data/cache \
-            || echo "::warning::some generators failed; their previous files are kept"
-
-      - name: Generate data
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          python3 scripts/build_data.py --tauceti-repo "$RUNNER_TEMP/TauCeti" \
-            || echo "::warning::some data sources failed; their previous files are kept"
-
-      # infra.html: every repository's open infrastructure pull requests and whose turn each is.
-      # This is the copy the page falls back to; the "Tracker live data" workflow publishes a fresher
-      # one on the branch tracker-live between builds.
-      - name: List the open infrastructure pull requests
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          # The topic groups are data on the branch tracker-data (the "Tracker annotations" workflow
-          # writes them). The copy read last time is kept in data/cache, so a failed read keeps it;
-          # the seed on main is used only when the branch is known not to exist.
-          if scripts/tracker_fetch_annotations.sh data/cache/annotations.json; then
-            python3 scripts/pr_tracker.py --annotations data/cache/annotations.json \
-              || echo "::warning::some repositories could not be read; their previous pull requests are kept"
-          else
-            echo "::warning::the annotations could not be read and there is no earlier copy; the page keeps its previous snapshot"
-          fi
-
-      # goals.html: the lists are on the roadmap repository's branch `lists`, which the clone above has.
-      - name: Read the goals
-        run: |
-          python3 scripts/goals.py --roadmap-repo "$RUNNER_TEMP/TauCetiRoadmap" \
-            || echo "::warning::the goals could not be read; the previous files are kept"
-
-      - name: Count theorems and definitions
-        run: |
-          python3 scripts/library_counts.py --tauceti-repo "$RUNNER_TEMP/TauCeti" \
-            || echo "::warning::declaration counts failed; the previous file is kept"
-
+          python3 - <<'PY' || echo "::warning::the CI snapshot could not be read; the previous file is kept"
+          from pathlib import Path
+          from scripts.build_data import ci_current, write
+          write(Path("data"), "ci-current.json", ci_current())
+          PY
       # ecosystem.html: each library's toolchain and dependencies, and the overlap reports registered.
+      # Also in site-data.yml, which keeps the line counts it samples.
       - name: Read the state of the library ecosystem
         env:
           GH_TOKEN: ${{ github.token }}
@@ -151,14 +79,9 @@ jobs:
             || echo "::warning::the library ecosystem could not be read; the previous file is kept"
 
       - name: Mirror the API documentation facts for existing reporters
-        run: python3 scripts/sync_docs.py --out data/docs
-
-      - name: Save the data for the next run
-        if: always()
-        uses: actions/cache/save@v4
-        with:
-          path: data
-          key: site-data-${{ github.run_id }}
+        run: |
+          python3 scripts/sync_docs.py --out data/docs \
+            || echo "::warning::the documentation facts could not be read; the previous ones are kept"
 
       - name: Install elan
         run: |
@@ -187,9 +110,9 @@ jobs:
           include-hidden-files: true
           retention-days: 7
 
+  # The Atlas as "Site data" last built it, unless its code has changed since: then it is built here, which takes
+  # about a quarter of an hour, and kept for the next runs.
   atlas:
-    # After the site, so the Atlas shows the roadmap progress this run generated.
-    needs: site
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -199,19 +122,28 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      # The Atlas's data stays in cbirkbeck/tauceti-explorer; scripts/build_atlas.sh checks out the
-      # part the build reads and lays atlas/'s code over it.
-      - uses: actions/download-artifact@v4
+      - name: Restore the newest Atlas built from this code
+        id: cached
+        uses: actions/cache/restore@v4
         with:
-          name: site
-          path: ${{ runner.temp }}/site
+          path: _atlas
+          key: atlas-build-v1-${{ hashFiles('atlas/src/**', 'atlas/scripts/**', 'atlas/vendor/**', 'scripts/build_atlas.sh') }}-none  # never saved, so the newest is taken
+          restore-keys: atlas-build-v1-${{ hashFiles('atlas/src/**', 'atlas/scripts/**', 'atlas/vendor/**', 'scripts/build_atlas.sh') }}-
+      - name: Restore the newest data, for the roadmap progress
+        if: steps.cached.outputs.cache-matched-key == ''
+        uses: actions/cache/restore@v4
+        with:
+          path: data
+          key: site-data-none
+          restore-keys: site-data-
       - name: Build the Atlas
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          progress="$RUNNER_TEMP/site/static/progress.json"
-          if [ -s "$progress" ]; then export TAUCETI_PROGRESS="$progress"; fi
-          scripts/build_atlas.sh "$RUNNER_TEMP/atlas-data" _atlas
+        if: steps.cached.outputs.cache-matched-key == ''
+        uses: ./.github/actions/build-atlas
+        with:
+          token: ${{ github.token }}
+      # A kept Atlas has the site's top bar of when it was built.
+      - name: Put the current top bar on it
+        run: python3 scripts/atlas_nav.py _atlas
       - uses: actions/upload-artifact@v4
         with:
           if-no-files-found: error
@@ -353,19 +285,6 @@ jobs:
           picture="$RUNNER_TEMP/hero/atlas-mathlib.webp"
           if [ "$CHECKED" = true ] && [ -s "$picture" ]; then cp "$picture" _site/static/img/atlas-mathlib.webp && echo "The Atlas picture of today is in the site."
           else echo "::warning::No Atlas picture was made today; the site keeps the committed one."; fi
-      # "Publish with retained data" starts from this run's `site` artifact, uploaded before the picture was made,
-      # and builds the pages again; it takes the picture from here.
-      - name: Keep the Atlas picture for a retained-data publication
-        if: steps.hero-make.outcome == 'success' || steps.hero-cached.outputs.made == 'true'
-        continue-on-error: true
-        timeout-minutes: 5
-        uses: actions/upload-artifact@v4
-        with:
-          if-no-files-found: warn
-          name: hero
-          path: ${{ runner.temp }}/hero/atlas-mathlib.webp
-          retention-days: 7
-          overwrite: true  # a re-run of this job replaces the first attempt's picture
       - run: du -sh _site _site/atlas _site/review
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
@@ -374,7 +293,7 @@ jobs:
 
   deploy:
     needs: assemble
-    if: github.ref == 'refs/heads/main' && format('{0}', inputs.deploy) != 'false'
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment:
       name: github-pages

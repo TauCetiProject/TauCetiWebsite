@@ -67,11 +67,13 @@ if [ -n "$review_ref" ] && [ ! -d "$tauceti/.tauceti-review" ]; then
 fi
 cd "$tauceti"
 
-# Participation scans GitHub apart from the pull-request walk, so it runs alongside it.
+# Participation scans GitHub apart from the pull-request walk, so it runs alongside it. It keeps what it has found
+# in the cache: a first scan that runs out of time goes on in the next run, and then only what is new is read.
 skip=${SKIP_PRS:-}
 participation=
 if stage collect && [ -z "$skip" ]; then
-  (timeout 40m python3 scripts/participant_graph.py --out "$out/participation.svg" > "$work/participation.log" 2>&1 \
+  (timeout 20m python3 scripts/participant_graph.py --state "$cache/participation.json" \
+    --out "$out/participation.svg" > "$work/participation.log" 2>&1 \
     || touch "$work/participation.failed") &
   participation=$!
 fi
@@ -112,9 +114,7 @@ fi
 if [ -n "$participation" ]; then
   wait "$participation"
   cat "$work/participation.log"
-fi
-if [ -e "$work/participation.failed" ]; then
-  timeout 40m python3 scripts/participant_graph.py --out "$out/participation.svg" || fail "participation"
+  [ ! -e "$work/participation.failed" ] || fail "participation"
 fi
 
 if stage audit; then

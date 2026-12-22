@@ -1,0 +1,22 @@
+name: Build the Atlas
+description: >-
+  Build the Atlas into _atlas and keep it in the Actions cache, where the Pages workflow finds the newest one built
+  from the same code. Needs a checkout with Python 3.12, and uses the roadmap progress in data/ if it is there.
+inputs:
+  token:
+    description: A token that can list Tau Ceti's open pull requests
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+      run: |
+        progress="$GITHUB_WORKSPACE/data/static/progress.json"
+        if [ -s "$progress" ]; then export TAUCETI_PROGRESS="$progress"; fi
+        scripts/build_atlas.sh "$RUNNER_TEMP/atlas-data" _atlas
+    - uses: actions/cache/save@v4
+      with:
+        path: _atlas
+        key: atlas-build-v1-${{ hashFiles('atlas/src/**', 'atlas/scripts/**', 'atlas/vendor/**', 'scripts/build_atlas.sh') }}-${{ github.run_id }}-${{ github.run_attempt }}

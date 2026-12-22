@@ -1,0 +1,168 @@
+name: Site data
+
+# Regenerate what the site shows, and publish it: the data under /static/ (scripts/build_static.sh) that workers and
+# other tools poll, the rest of data/, and the Atlas. It keeps them in the Actions cache (site-data-*, atlas-build-*),
+# where the Pages workflow takes the newest, and starts that workflow when it is done. It can take hours; nothing
+# waits for it. Runs every three hours, and when a script that makes the data changes.
+on:
+  schedule:
+    - cron: "53 */3 * * *"
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/site-data.yml
+      - scripts/build_static.sh
+      - scripts/build_data.py
+      - scripts/goals.py
+      - scripts/library_counts.py
+      - scripts/pr_tracker.py
+      - tracker/config.json
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: site-data-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  data:
+    runs-on: ubuntu-latest
+    # A warm run takes minutes. With no pull-request snapshot in the cache (the first run, or after
+    # eviction) the walk fetches every pull request's timeline and waits out the rate limit.
+    timeout-minutes: 330
+    env:
+      SIGNERS_APP: ${{ secrets.APP_ID != '' && secrets.APP_PRIVATE_KEY != '' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+
+      # The previous run's data/, including the pull-request snapshot in data/cache/. A failed
+      # source then keeps last run's file, and the walk only fetches what changed since.
+      - name: Restore the previous data
+        uses: actions/cache/restore@v4
+        with:
+          path: data
+          key: site-data-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: site-data-
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # Full history of both: the line-count series sums every first-parent commit's numstat, and the
+      # roadmap completion series walks the roadmap repository's.
+      - name: Clone TauCeti and TauCetiRoadmap
+        run: |
+          git clone --quiet https://github.com/TauCetiProject/TauCeti.git "$RUNNER_TEMP/TauCeti"
+          git clone --quiet https://github.com/TauCetiProject/TauCetiRoadmap.git "$RUNNER_TEMP/TauCetiRoadmap"
+
+      # The charts and the pull-request walk. A cold walk waits out the rate limit for hours, so
+      # nothing that expires is made before it.
+      - name: Generate the data under /static/
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STATIC_STAGE: collect
+        run: |
+          scripts/build_static.sh "$RUNNER_TEMP/TauCeti" "$RUNNER_TEMP/TauCetiRoadmap" data/static data/cache \
+            || echo "::warning::some generators failed; their previous files are kept"
+
+      # pipeline-health.json's readiness audit runs TauCeti's merge gate, which counts only the
+      # scoreboards of the signers team, and the workflow token cannot list an organization team.
+      # This token can do nothing else, and only that listing uses it: every other read stays on the
+      # workflow token's own budget. It lasts an hour and the audit lists the team once, at its
+      # start, so it is made here and not before the walk. Without the two secrets the step is skipped.
+      - uses: actions/create-github-app-token@29824e69f54612133e76f7eaac726eef6c875baf # v2.2.1; v1 ignores permission-* inputs
+        if: env.SIGNERS_APP == 'true'
+        id: signers-token
+        continue-on-error: true
+        with:
+          app-id: ${{ secrets.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          owner: TauCetiProject
+          repositories: TauCeti
+          permission-members: read
+
+      - name: Audit merge readiness and generate pipeline health and roadmap progress
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAUCETI_SIGNERS_TOKEN: ${{ steps.signers-token.outputs.token }}
+          STATIC_STAGE: audit
+        run: |
+          scripts/build_static.sh "$RUNNER_TEMP/TauCeti" "$RUNNER_TEMP/TauCetiRoadmap" data/static data/cache \
+            || echo "::warning::some generators failed; their previous files are kept"
+
+      - name: Generate data
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/build_data.py --tauceti-repo "$RUNNER_TEMP/TauCeti" \
+            || echo "::warning::some data sources failed; their previous files are kept"
+
+      # infra.html: every repository's open infrastructure pull requests and whose turn each is.
+      # This is the copy the page falls back to; the "Tracker live data" workflow publishes a fresher
+      # one on the branch tracker-live between builds.
+      - name: List the open infrastructure pull requests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The topic groups are data on the branch tracker-data (the "Tracker annotations" workflow
+          # writes them). The copy read last time is kept in data/cache, so a failed read keeps it;
+          # the seed on main is used only when the branch is known not to exist.
+          if scripts/tracker_fetch_annotations.sh data/cache/annotations.json; then
+            python3 scripts/pr_tracker.py --annotations data/cache/annotations.json \
+              || echo "::warning::some repositories could not be read; their previous pull requests are kept"
+          else
+            echo "::warning::the annotations could not be read and there is no earlier copy; the page keeps its previous snapshot"
+          fi
+
+      # goals.html: the lists are on the roadmap repository's branch `lists`, which the clone above has.
+      - name: Read the goals
+        run: |
+          python3 scripts/goals.py --roadmap-repo "$RUNNER_TEMP/TauCetiRoadmap" \
+            || echo "::warning::the goals could not be read; the previous files are kept"
+
+      - name: Count theorems and definitions
+        run: |
+          python3 scripts/library_counts.py --tauceti-repo "$RUNNER_TEMP/TauCeti" \
+            || echo "::warning::declaration counts failed; the previous file is kept"
+
+      # ecosystem.html: each library's toolchain and dependencies, and the overlap reports registered.
+      - name: Read the state of the library ecosystem
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ZULIP_EMAIL: ${{ secrets.ZULIP_EMAIL }}
+          ZULIP_API_KEY: ${{ secrets.ZULIP_API_KEY }}
+        run: |
+          python3 scripts/ecosystem.py \
+            || echo "::warning::the library ecosystem could not be read; the previous file is kept"
+
+      - name: Mirror the API documentation facts for existing reporters
+        run: python3 scripts/sync_docs.py --out data/docs
+
+      - name: Save the data for the site and the next run
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: data
+          key: site-data-${{ github.run_id }}-${{ github.run_attempt }}
+
+      # Last, so the Atlas shows the roadmap progress this run generated.
+      - name: Build the Atlas
+        uses: ./.github/actions/build-atlas
+        with:
+          token: ${{ github.token }}
+
+  publish:
+    needs: data
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Publish the site with it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run pages.yml --repo "$GITHUB_REPOSITORY" --ref main

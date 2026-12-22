@@ -1,5 +1,5 @@
 {
- "_comment": "The hand-made part of ecosystem.html. box = [x, y, width, height] in the drawing (size); libraries rest on what they depend on. A panel lays its libraries out by itself, so a library is added by naming it there. A panel with an org draws the dependency graph of that GitHub organization's public Lean libraries. tauceti: \"exempt\" is never asked to depend on Tau Ceti. See README.md.",
+ "_comment": "The hand-made part of ecosystem.html. box = [x, y, width, height] in the drawing (size); libraries rest on what they depend on. A panel lays its libraries out by itself, so a library is added by naming it there. A panel with an org draws the dependency graph of that GitHub organization's public Lean libraries. tauceti: \"exempt\" is never asked to depend on Tau Ceti. young: true keeps a library that has not yet been on min_toolchains Lean releases or release candidates. See README.md.",
  "size": [1400, 1230],
  "zulip": {
   "site": "https://leanprover.zulipchat.com",
@@ -52,15 +52,23 @@
    "style": "blue",
    "tauceti": "exempt"
   },
-  {"id": "epsilon-eridani", "repo": "eic/EpsilonEridani", "name": "Epsilon Eridani", "area": "Physics, on PhysLib and Tau Ceti", "box": [0, 828, 330, 100]},
   {
    "id": "formal-papers",
    "repo": "google-deepmind/formal-papers",
    "name": "formal-papers",
    "area": "PaperLib: shared theory for formalized papers",
-   "box": [342, 828, 348, 100]
+   "box": [342, 828, 348, 100],
+   "young": true
   },
-  {"id": "openai-math", "repo": "openai/math", "name": "openai/math", "area": "Research results and their shared theory", "box": [980, 778, 190, 150], "path": "lean/"},
+  {
+   "id": "openai-math",
+   "repo": "openai/math",
+   "name": "openai/math",
+   "area": "Research results and their shared theory",
+   "box": [980, 778, 190, 150],
+   "path": "lean/",
+   "young": true
+  },
   {"id": "cslib-frontier", "repo": "cslib-community/cslib-frontier", "name": "cslib-frontier", "area": "Theoretical CS", "box": [1182, 778, 110, 150]},
   {"id": "pnt", "repo": "AlexKontorovich/PrimeNumberTheoremAnd", "name": "PNT+", "area": "Analytic number theory", "box": [812, 40, 288, 120]},
   {"id": "stacks", "repo": "AxiomMath/Stacks", "name": "Stacks", "area": "The Stacks Project", "box": [1112, 40, 288, 120]}
@@ -80,13 +88,6 @@
     {"id": "realrooted", "repo": "PerAlexandersson/RealRooted", "name": "RealRooted", "area": "Real-rooted polynomials"},
     {"id": "lmlexplore", "repo": "LeanMachineLearning/LMLExplore", "name": "LMLExplore", "area": "Machine learning"},
     {"id": "symplectic-geometry", "repo": "FormalCommons/symplectic-geometry", "name": "symplectic-geometry", "area": "Symplectic geometry"},
-    {
-     "id": "lean-low-dimensional-topology",
-     "repo": "shuxuezhuyi/lean-low-dimensional-topology",
-     "name": "low-dim-topology",
-     "area": "Hyperbolic geometry, Teichmüller spaces"
-    },
-    {"id": "reactiondiffusionlib", "repo": "kylamadrian-hub/ReactionDiffusionLib", "name": "ReactionDiffusion", "area": "Reaction-diffusion equations"},
     {"id": "lean-dlmf", "repo": "bjbraams/lean-DLMF", "name": "lean-DLMF", "area": "Special functions"},
     {"id": "lean-scv", "repo": "bjbraams/lean-SCV", "name": "lean-SCV", "area": "Several complex variables"},
     {"id": "plasmalean", "repo": "siddhartha-gadgil/PlasmaLean", "name": "PlasmaLean", "area": "Plasma physics"},
@@ -110,8 +111,11 @@
    "box": [812, 172, 588, 468],
    "columns": 4,
    "libraries": [
-    {"id": "pdereslib", "repo": "ai-pde/PDEResLib", "name": "PDEResLib", "area": "Partial differential equations"},
-    {"id": "pdeatlas", "repo": "lean-dojo/PDEAtlas", "name": "PDEAtlas", "area": "PDEs and functional analysis"},
+    {"id": "pdereslib", "repo": "ai-pde/PDEResLib", "name": "PDEResLib", "area": "Partial differential equations", "young": true},
+    {"id": "pdeatlas", "repo": "lean-dojo/PDEAtlas", "name": "PDEAtlas", "area": "PDEs and functional analysis", "young": true},
+    {"id": "flt", "repo": "ImperialCollegeLondon/FLT", "name": "FLT", "area": "Fermat's Last Theorem"},
+    {"id": "pfr", "repo": "teorth/pfr", "name": "pfr", "area": "Additive combinatorics"},
+    {"id": "sphere-packing", "repo": "thefundamentaltheor3m/Sphere-Packing-Lean", "name": "Sphere-Packing-Lean", "area": "Sphere packing, modular forms"},
     {"id": "foundation", "repo": "FormalizedFormalLogic/Foundation", "name": "Foundation", "area": "Mathematical logic"},
     {"id": "combinatorial-games", "repo": "vihdzp/combinatorial-games", "name": "combinatorial-games", "area": "Combinatorial games"},
     {"id": "matroid", "repo": "apnelson1/Matroid", "name": "Matroid", "area": "Matroid theory"},
@@ -131,5 +135,6 @@
   },
   {"id": "formal-frontier", "title": "Formal Frontier", "box": [0, 40, 800, 600], "org": "FormalFrontier", "exclude": ["Sutherland-"]}
  ],
- "years": {"id": "formal-papers-years", "org": "google-deepmind", "prefix": "formal-papers-", "parent": "formal-papers", "box": [342, 658, 348, 160]}
+ "years": {"id": "formal-papers-years", "org": "google-deepmind", "prefix": "formal-papers-", "parent": "formal-papers", "box": [342, 658, 348, 160]},
+ "min_toolchains": 3
 }

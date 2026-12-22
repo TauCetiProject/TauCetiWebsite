@@ -67,6 +67,12 @@ class Repositories(unittest.TestCase):
         self.addCleanup(setattr, eco, "graphql", real)
         self.assertEqual(list(eco.fetch_repos([("o/a", ""), ("o/b", ""), ("o/c", "")], "")), ["o/b"])
 
+    def test_toolchains_used(self):
+        past = lambda *t: {"past": {"target": {"history": {"nodes": [{"file": {"object": {"text": x}}} for x in t] + [{"file": None}]}}}}
+        self.assertEqual(eco.toolchains_used(past("leanprover/lean4:v4.36.0\n", "leanprover/lean4:v4.36.0", "leanprover/lean4:v4.36.0-rc1", "leanprover/lean4:nightly-2026-01-01")),
+                         {"v4.36.0", "v4.36.0-rc1"})
+        self.assertEqual(eco.toolchains_used({}), set())
+
     def test_requirements_carry_their_commits(self):
         rev = "a" * 40
         toml = f'[[require]]\nname = "b"\ngit = "https://github.com/Org/b.git"\nrev = "{rev}"\n# git = "https://github.com/Org/old"\n[[require]]\ngit = "https://github.com/Else/c"\n'

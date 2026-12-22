@@ -96,11 +96,14 @@ def is_outdated(toolchain: str | None, oldest: str, oldest_date: str) -> bool | 
 
 def repo_query(repo: str, path: str = "") -> str:
     owner, name = repo.split("/")
+    chain = json.dumps(path + "lean-toolchain")
     files = " ".join(f'{k}: object(expression: {json.dumps(f"HEAD:{path}{f}")}) {{ ... on Blob {{ text }} }}' for k, f in
                      (("toolchain", "lean-toolchain"), ("toml", "lakefile.toml"), ("lean", "lakefile.lean"), ("manifest", "lake-manifest.json")))
     return (f"repository(owner: {json.dumps(owner)}, name: {json.dumps(name)}) {{ nameWithOwner description isPrivate isArchived "
             f"stargazerCount pushedAt tags: refs(refPrefix: \"refs/tags/\", query: \"v4.\", first: 100, "
-            f"orderBy: {{field: TAG_COMMIT_DATE, direction: DESC}}) {{ nodes {{ name }} }} {files} }}")
+            f"orderBy: {{field: TAG_COMMIT_DATE, direction: DESC}}) {{ nodes {{ name }} }} {files} "
+            f"past: defaultBranchRef {{ target {{ ... on Commit {{ history(path: {chain}, first: 40) {{ nodes {{ file(path: {chain}) {{ object "
+            f"{{ ... on Blob {{ text }} }} }} }} }} }} }} }} }}")
 
 
 def packages(node: dict) -> set[str]:
@@ -114,6 +117,13 @@ def packages(node: dict) -> set[str]:
     if re.search(r"(?i)github\.com/TauCetiProject/TauCeti\b(?!\w)", text("toml") + text("lean")):
         found.add("tauceti")
     return found
+
+
+def toolchains_used(node: dict) -> set[str]:
+    """The Lean releases and release candidates a repository's default branch has been on."""
+    commits = (((node.get("past") or {}).get("target") or {}).get("history") or {}).get("nodes") or []
+    texts = [((c.get("file") or {}).get("object") or {}).get("text") or "" for c in commits]
+    return {t.strip().split(":")[-1] for t in texts if version(t)}
 
 
 def requirements(node: dict, org: str) -> dict[str, str]:
@@ -352,6 +362,11 @@ def build(config: dict, tok: str) -> dict:
         chains = ex.map(paper_toolchains, [r["nameWithOwner"] for r in periods])
         nodes = fetch_repos(wanted, tok)
         chains = list(chains)
+    # A library belongs on the map once it has kept up with Lean for a while. This only warns: the drawing is made by hand.
+    for e in config["libraries"] + [e for p in config["panels"] for e in p.get("libraries", [])]:
+        used = toolchains_used(nodes[e["repo"]]) if e["repo"] in nodes else None
+        if used is not None and len(used) < config["min_toolchains"] and not e.get("young"):
+            print(f"::warning::{e['repo']} has been on {len(used)} Lean toolchains, fewer than {config['min_toolchains']}", file=sys.stderr)
     tags = lambda repo: [t["name"] for t in nodes[repo]["tags"]["nodes"]]
     max_age = config["report_max_age_days"]
     ctx = {"oldest": oldest, "oldest_date": stable[oldest], "zulip": config["zulip"]["link"], "max_age": max_age,

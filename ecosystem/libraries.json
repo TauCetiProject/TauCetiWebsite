@@ -52,6 +52,7 @@
    "style": "blue",
    "tauceti": "exempt"
   },
+  {"id": "epsilon-eridani", "repo": "eic/EpsilonEridani", "name": "Epsilon Eridani", "area": "Physics, on PhysLib and Tau Ceti", "box": [0, 828, 330, 100]},
   {
    "id": "formal-papers",
    "repo": "google-deepmind/formal-papers",

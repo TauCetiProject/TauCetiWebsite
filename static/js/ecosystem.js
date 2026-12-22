@@ -120,7 +120,7 @@ document.addEventListener("DOMContentLoaded", function () {
   function legend(x, y) {
     [["edge outdated", "Out of date: older than the last two stable Leans"], ["edge adopt", "Could depend on Tau Ceti, but does not"],
      ["mark unreported", "On Tau Ceti, no overlap report this month"], ["mark reported", "Recent overlap report to act on"]].forEach(function (row, i) {
-      var cy = y + i * 40;
+      var cy = y + i * 28;
       svg.append(/edge/.test(row[0]) ? s("rect", { "class": row[0], x: x + 2.5, y: cy - 7, width: 24, height: 14, rx: 3 }) : s("circle", { "class": row[0], cx: x + 14, cy: cy, r: 4.5 }));
       svg.append(s("text", { "class": "legend-text", x: x + 38, y: cy + 4.5, text: row[1] }));
     });
@@ -217,7 +217,7 @@ document.addEventListener("DOMContentLoaded", function () {
     svg = s("svg", { viewBox: "0 0 " + d.size.join(" "), role: "group", "aria-label": "Libraries, each above what it depends on" },
       [s("defs", null, [gradient("gold"), gradient("green"), gradient("blue")])]);
     d.bands.forEach(function (b) { svg.append(s("text", { "class": "band", x: b.x, y: b.y, text: b.text })); });
-    legend(0, d.bands[1].y + 48);
+    legend(0, d.bands[1].y + 36);
     d.libraries.forEach(function (l) { draw(l, l.box, ""); });
     d.panels.forEach(panel);
     years(d.years);

@@ -453,3 +453,27 @@ table.infra tr.moved > td:first-child { box-shadow: inset 3px 0 0 var(--warning)
 table.infra button.check-now { font: inherit; font-size: 0.78rem; color: var(--muted); background: none; border: 1px dashed var(--line); border-radius: 999px; padding: 0.05rem 0.5rem; cursor: pointer; }
 table.infra button.check-now:hover, table.infra button.check-now:focus-visible { color: var(--text); border-style: solid; }
 #infra-age ul.opened { margin: 0.3rem 0 0.2rem 1.1rem; padding: 0; font-size: 0.86rem; }
+
+/* goals.html, goal.html */
+.goal-cards { display: grid; gap: 1rem; margin: 1rem 0; }
+.goal-cards .card, .goal-items { min-width: 0; overflow-wrap: anywhere; }
+.goal-cards .card h3 { font-size: 1.3rem; }
+.goal-cards .card .small { margin: 0.6rem 0; }
+.goal-cards .legend { margin: 0.6rem 0 0; }
+.goal-segs { height: 16px; margin: 0.4rem 0 0.6rem; }
+.rm > summary > .goal-segs { height: 12px; margin: 0; }
+.seg.held { background: var(--serious); }
+.state.held { background: transparent; border: 1px solid var(--serious); color: var(--text-2); }
+.state.ready { background: transparent; border: 1px solid var(--link-line); color: var(--link); }
+#goal-basis p { margin: 0.2rem 0; }
+#goal-roots { overflow-wrap: anywhere; }
+#goal-roots summary { cursor: pointer; color: var(--text-2); }
+ul.goal-items { list-style: none; margin: 0.4rem 0; padding: 0; }
+.goal-items li { display: grid; grid-template-columns: 5.8rem minmax(0, 1fr); column-gap: 0.6rem; align-items: baseline; padding: 0.3rem 0; border-top: 1px solid var(--line); font-size: 0.9rem; }
+.goal-items li:first-child { border-top: 0; }
+.goal-items .state { text-align: center; margin: 0; }
+.goal-items .why { grid-column: 2; }
+.goal-more { font: inherit; font-size: 0.86rem; color: var(--link); background: transparent; border: 1px solid var(--link-line); border-radius: 999px; padding: 0.2rem 0.9rem; cursor: pointer; }
+.goal-more:hover { background: var(--link-soft); }
+.goal-more:focus-visible, #goal-roots summary:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+@media (max-width: 480px) { .goal-items li { grid-template-columns: minmax(0, 1fr); } .goal-items .state { justify-self: start; padding: 0 0.5rem; } .goal-items .why { grid-column: 1; } }

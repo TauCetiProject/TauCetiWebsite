@@ -73,6 +73,11 @@ the review app's tests pass against the data repository (`REVIEW_DATA_REPO`).
   - `examples.json`: the showcase theorems from TauCeti's `web/examples/Examples.lean`.
   - `ci-current.json`: running and queued CI jobs, and the CI service's current chart URLs. The CI
     manifest's CORS policy admits only taucetiproject.org, so it is copied at build time.
+- `scripts/goals.py` generates `data/goals.json` and `data/goals/NAME.json` for `goals.html` and `goal.html?id=NAME`,
+  from one commit of the branch `lists` of TauCetiRoadmap: each goal's items file (list formats v1 and v2), its
+  `goals/NAME.toml`, and the READMEs, to link each section to its heading. Each section's state is as its list
+  publishes it. That is one function, `published_states`; the project's rule, `tauceti_tools.section_state.effective`,
+  goes in its place once the build can read the records it needs, and neither page works out a state itself.
 - `scripts/ecosystem.py` generates `data/ecosystem.json` for `ecosystem.html`, the map of libraries built on
   Mathlib and Tau Ceti. `ecosystem/libraries.json` names the libraries; adding one is a line, and nothing there says
   where it goes or how it looks. Everything else is read from GitHub at each build:
@@ -187,6 +192,7 @@ git clone https://github.com/TauCetiProject/TauCeti.git /tmp/TauCeti
 git clone https://github.com/TauCetiProject/TauCetiRoadmap.git /tmp/TauCetiRoadmap
 SKIP_PRS=1 scripts/build_static.sh /tmp/TauCeti /tmp/TauCetiRoadmap data/static   # needs an authenticated gh
 python3 scripts/build_data.py --tauceti-repo /tmp/TauCeti
+python3 scripts/goals.py --roadmap-repo /tmp/TauCetiRoadmap
 python3 scripts/build_site.py
 python3 -m http.server -d _site 8765
 ```

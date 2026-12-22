@@ -129,6 +129,12 @@ jobs:
             echo "::warning::the annotations could not be read and there is no earlier copy; the page keeps its previous snapshot"
           fi
 
+      # goals.html: the lists are on the roadmap repository's branch `lists`, which the clone above has.
+      - name: Read the goals
+        run: |
+          python3 scripts/goals.py --roadmap-repo "$RUNNER_TEMP/TauCetiRoadmap" \
+            || echo "::warning::the goals could not be read; the previous files are kept"
+
       - name: Count theorems and definitions
         run: |
           python3 scripts/library_counts.py --tauceti-repo "$RUNNER_TEMP/TauCeti" \

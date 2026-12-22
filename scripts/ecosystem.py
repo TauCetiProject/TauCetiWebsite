@@ -405,7 +405,7 @@ def build(config: dict, tok: str) -> dict:
         years.append(one(entry, toolchain=oldest_chain, tauceti=True, period=True, papers=sum(chain.values())))
     return {"generated_at": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "lean": {"latest": max(stable, key=version), "oldest_supported": oldest, "target": ctx["target"]},
-            "report_max_age_days": max_age, "size": config["size"], "bands": config["bands"],
+            "report_max_age_days": max_age, **{k: config[k] for k in ("size", "views", "view_width", "frontier_x")},
             "libraries": [one(e) for e in config["libraries"]], "panels": out_panels, "years": {"box": y["box"], "libraries": years}}
 
 

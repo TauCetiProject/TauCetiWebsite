@@ -1,10 +1,10 @@
 """Lay out the dependency graph of an organization's libraries for ecosystem.html: each library above
-the ones it requires, with the longest chain marked.
+the ones it requires.
 
 Every library requires particular commits of others, so no build is ever circular. But this draws one
 box for a library, whatever commit of it is required, and requirements move: A can pin a release of B
 from before B came to require A. Such requirements are superseded ones; they are found by the age of
-their pins, and drawn without deciding who sits above whom."""
+their pins, and left out of the drawing."""
 from __future__ import annotations
 
 
@@ -56,13 +56,11 @@ def layers(deps: dict[str, set[str]]) -> dict[str, int]:
     return {n: min(memo[u] for u in users[n]) - 1 if not deps[n] and users[n] else memo[n] for n in deps}
 
 
-def layout(deps: dict[str, set[str]], pinned: dict[tuple[str, str], str], box: list[float], width: float = 90, height: float = 27) -> dict:
-    """{"at": {library: [x, y, w, h]}, "edges": [{"from", "to", "points", "kind"}]} inside box."""
-    acyclic, cut = current(deps, pinned)
+def layout(deps: dict[str, set[str]], pinned: dict[tuple[str, str], str], box: list[float], width: float = 86, height: float = 27) -> dict:
+    """{"at": {library: [x, y, w, h]}, "edges": [{"from", "to", "points"}]} inside box."""
+    acyclic, _ = current(deps, pinned)
     drawn = reduce(acyclic)
-    used = set().union(*drawn.values(), *({a, b} for a, b in cut)) if drawn else set()
-    single = sorted(n for n in drawn if not drawn[n] and n not in used)
-    level = layers({n: d for n, d in drawn.items() if n not in single})
+    level = layers(drawn)
     x0, y0, w, h = box
 
     # A requirement across several layers passes a waypoint in each, which keeps it clear of the libraries.
@@ -125,27 +123,14 @@ def layout(deps: dict[str, set[str]], pinned: dict[tuple[str, str], str], box: l
             best = (cost, dict(x))
     x = best[1] if best else x
 
-    count = len(rows) + (1 if single else 0)
-    pitch = (h - height) / max(1, count - 1)
-    top = lambda k: y0 + h - height - pitch * (k + (1 if single else 0))
+    pitch = (h - height) / max(1, len(rows) - 1)
+    top = lambda k: y0 + h - height - pitch * k
     at = {n: [round(x[n] - width / 2, 1), round(top(level[n]), 1), width, height] for n in level}
-    for i, n in enumerate(single):
-        at[n] = [round(x0 + (w - len(single) * (width + gap) + gap) / 2 + i * (width + gap), 1), round(y0 + h - height, 1), width, height]
-
-    # The longest chain of requirements, as in Kim Morrison's slide of the same graph.
-    chain: dict[str, list[str]] = {}
-    for n in sorted(level, key=lambda n: level[n]):
-        chain[n] = max((chain[d] for d in sorted(drawn[n]) if d in chain), key=len, default=[]) + [n]
-    longest = max(chain.values(), key=len, default=[])
-    steps = set(zip(longest, longest[1:]))
     edges = []
     for (d, n), path in paths.items():
         points = [[round(x[d], 1), at[d][1]]]
         for way in path[1:-1]:
             points.append([round(x[way], 1), round(top(way[2]) + height / 2, 1)])
         points.append([round(x[n], 1), round(at[n][1] + height, 1)])
-        edges.append({"from": n, "to": d, "points": points, "kind": "chain" if (d, n) in steps else ""})
-    for n, d in cut:
-        a, b = at[n], at[d]
-        edges.append({"from": n, "to": d, "kind": "old", "points": [[round(a[0] + width / 2, 1), a[1]], [round(b[0] + width / 2, 1), b[1] + height]]})
-    return {"at": at, "edges": sorted(edges, key=lambda e: ("old", "", "chain").index(e["kind"]))}
+        edges.append({"from": n, "to": d, "points": points})
+    return {"at": at, "edges": edges}

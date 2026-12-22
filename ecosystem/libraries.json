@@ -1,6 +1,6 @@
 {
- "_comment": "The hand-made part of ecosystem.html. box = [x, y, width, height] in the drawing (size); libraries rest on what they depend on. A panel lays its libraries out by itself, so a library is added by naming it there. A panel with an org draws the dependency graph of that GitHub organization's public Lean libraries. tauceti: \"exempt\" is never asked to depend on Tau Ceti. young: true keeps a library that has not yet been on min_toolchains Lean releases or release candidates. See README.md.",
- "size": [1400, 1230],
+ "_comment": "The hand-made part of ecosystem.html. box = [x, y, width, height] in the drawing (size); libraries rest on what they depend on. views are the two windows onto it, view_width wide; right of frontier_x there is no Tau Ceti. A panel lays its libraries out by itself, so a library is added by naming it there. A panel with an org draws the dependency graph of that GitHub organization's public Lean libraries. tauceti: \"exempt\" is never asked to depend on Tau Ceti. young: true keeps a library that has not yet been on min_toolchains Lean releases or release candidates. See README.md.",
+ "size": [2560, 660],
  "zulip": {
   "site": "https://leanprover.zulipchat.com",
   "channel_id": 668614,
@@ -10,14 +10,13 @@
  },
  "report_repo": "TauCetiProject/TauCetiWebsite",
  "report_max_age_days": 30,
- "bands": [{"text": "Not yet on Tau Ceti", "x": 0, "y": 26}, {"text": "Built on the foundations", "x": 0, "y": 676}],
  "libraries": [
   {
    "id": "mathlib",
    "repo": "leanprover-community/mathlib4",
    "name": "Mathlib",
    "area": "The foundation: a unified library of mathematics",
-   "box": [0, 1136, 1400, 86],
+   "box": [0, 592, 2560, 68],
    "role": "foundation",
    "style": "gold",
    "tauceti": "exempt"
@@ -27,7 +26,7 @@
    "repo": "TauCetiProject/TauCeti",
    "name": "Formal Commons Core (Tau Ceti)",
    "area": "AI-written, human-steered mathematics on top of Mathlib",
-   "box": [222, 940, 886, 184],
+   "box": [198, 450, 952, 132],
    "role": "foundation",
    "style": "green",
    "tauceti": "exempt"
@@ -37,7 +36,7 @@
    "repo": "leanprover-community/physlib",
    "name": "PhysLib",
    "area": "Physics",
-   "box": [0, 940, 210, 184],
+   "box": [0, 450, 188, 132],
    "role": "foundation",
    "style": "blue",
    "tauceti": "exempt"
@@ -47,39 +46,38 @@
    "repo": "leanprover/cslib",
    "name": "CSLib",
    "area": "Computer science",
-   "box": [1120, 940, 280, 184],
+   "box": [1160, 450, 240, 132],
    "role": "foundation",
    "style": "blue",
    "tauceti": "exempt"
   },
-  {"id": "epsilon-eridani", "repo": "eic/EpsilonEridani", "name": "Epsilon Eridani", "area": "Physics, on PhysLib and Tau Ceti", "box": [0, 828, 330, 100]},
   {
    "id": "formal-papers",
    "repo": "google-deepmind/formal-papers",
    "name": "formal-papers",
    "area": "PaperLib: shared theory for formalized papers",
-   "box": [342, 828, 348, 100],
+   "box": [198, 346, 420, 94],
    "young": true
   },
   {
    "id": "openai-math",
    "repo": "openai/math",
    "name": "openai/math",
-   "area": "Research results and their shared theory",
-   "box": [980, 778, 190, 150],
+   "area": "Research results and their shared theory, also on CSLib",
+   "box": [1000, 250, 150, 190],
    "path": "lean/",
    "young": true
   },
-  {"id": "cslib-frontier", "repo": "cslib-community/cslib-frontier", "name": "cslib-frontier", "area": "Theoretical CS", "box": [1182, 778, 110, 150]},
-  {"id": "pnt", "repo": "AlexKontorovich/PrimeNumberTheoremAnd", "name": "PNT+", "area": "Analytic number theory", "box": [812, 40, 288, 120]},
-  {"id": "stacks", "repo": "AxiomMath/Stacks", "name": "Stacks", "area": "The Stacks Project", "box": [1112, 40, 288, 120]}
+  {"id": "cslib-frontier", "repo": "cslib-community/cslib-frontier", "name": "cslib-frontier", "area": "Theoretical CS", "box": [1168, 226, 122, 214]},
+  {"id": "pnt", "repo": "AlexKontorovich/PrimeNumberTheoremAnd", "name": "PNT+", "area": "Analytic number theory", "box": [2126, 458, 206, 126]},
+  {"id": "stacks", "repo": "AxiomMath/Stacks", "name": "Stacks", "area": "The Stacks Project", "box": [2342, 458, 206, 126]}
  ],
  "panels": [
   {
    "id": "on-tauceti",
-   "title": "More libraries on Tau Ceti",
-   "box": [702, 658, 266, 270],
-   "columns": 2,
+   "title": "Also on Tau Ceti",
+   "box": [628, 70, 362, 370],
+   "columns": 3,
    "libraries": [
     {"id": "cfsg", "repo": "AxiomMath/CFSG", "name": "CFSG", "area": "Finite simple groups"},
     {"id": "lean-pool", "repo": "LeanPool/lean-pool", "name": "lean-pool", "area": "Pooled formalizations"},
@@ -92,25 +90,26 @@
     {"id": "lean-dlmf", "repo": "bjbraams/lean-DLMF", "name": "lean-DLMF", "area": "Special functions"},
     {"id": "lean-scv", "repo": "bjbraams/lean-SCV", "name": "lean-SCV", "area": "Several complex variables"},
     {"id": "plasmalean", "repo": "siddhartha-gadgil/PlasmaLean", "name": "PlasmaLean", "area": "Plasma physics"},
-    {"id": "mei", "repo": "yuma-mizuno-lean/Mei", "name": "Mei", "area": "General mathematics"}
+    {"id": "mei", "repo": "yuma-mizuno-lean/Mei", "name": "Mei", "area": "General mathematics"},
+    {"id": "epsilon-eridani", "repo": "eic/EpsilonEridani", "name": "Epsilon Eridani", "area": "Physics, also on PhysLib"}
    ]
   },
   {
    "id": "on-cslib",
    "title": "On CSLib",
-   "box": [1304, 778, 96, 150],
+   "box": [1300, 226, 100, 214],
    "columns": 1,
    "libraries": [
-    {"id": "arklib", "repo": "Verified-zkEVM/ArkLib", "name": "ArkLib", "area": "Arguments of knowledge"},
-    {"id": "vcvio", "repo": "Verified-zkEVM/VCVio", "name": "VCVio", "area": "Cryptographic proofs"},
+    {"id": "arklib", "repo": "Verified-zkEVM/ArkLib", "name": "ArkLib", "area": "Proof systems"},
+    {"id": "vcvio", "repo": "Verified-zkEVM/VCVio", "name": "VCVio", "area": "Cryptography"},
     {"id": "tnlean", "repo": "LionSR/TNLean", "name": "TNLean", "area": "Tensor networks"}
    ]
   },
   {
    "id": "on-mathlib",
-   "title": "More libraries on Mathlib alone",
-   "box": [812, 172, 588, 468],
-   "columns": 4,
+   "title": "On Mathlib alone",
+   "box": [2126, 10, 424, 438],
+   "columns": 3,
    "libraries": [
     {"id": "pdereslib", "repo": "ai-pde/PDEResLib", "name": "PDEResLib", "area": "Partial differential equations", "young": true},
     {"id": "pdeatlas", "repo": "lean-dojo/PDEAtlas", "name": "PDEAtlas", "area": "PDEs and functional analysis", "young": true},
@@ -134,8 +133,11 @@
     {"id": "scilean", "repo": "lecopivo/SciLean", "name": "SciLean", "area": "Scientific computing"}
    ]
   },
-  {"id": "formal-frontier", "title": "Formal Frontier", "box": [0, 40, 800, 600], "org": "FormalFrontier", "exclude": ["Sutherland-"]}
+  {"id": "formal-frontier", "title": "Formal Frontier", "box": [1424, 10, 690, 574], "org": "FormalFrontier", "exclude": ["Sutherland-"]}
  ],
- "years": {"id": "formal-papers-years", "org": "google-deepmind", "prefix": "formal-papers-", "parent": "formal-papers", "box": [342, 658, 348, 160]},
- "min_toolchains": 3
+ "years": {"id": "formal-papers-years", "org": "google-deepmind", "prefix": "formal-papers-", "parent": "formal-papers", "box": [198, 10, 420, 326]},
+ "min_toolchains": 3,
+ "views": [{"id": "on", "label": "On Tau Ceti", "x": 0}, {"id": "off", "label": "Not on Tau Ceti yet", "x": 1160}],
+ "view_width": 1400,
+ "frontier_x": 1412
 }

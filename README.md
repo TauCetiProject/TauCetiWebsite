@@ -75,7 +75,8 @@ the review app's tests pass against the data repository (`REVIEW_DATA_REPO`).
     manifest's CORS policy admits only taucetiproject.org, so it is copied at build time.
 - `scripts/ecosystem.py` generates `data/ecosystem.json` for `ecosystem.html`, the map of libraries built on
   Mathlib and Tau Ceti. `ecosystem/libraries.json` is the drawing, made by hand: each library's repository and
-  its box, where a library rests on what it depends on. A `panels` entry lays its libraries out by itself, so adding one there is
+  its box, where a library rests on what it depends on. It is wider than the page, which shows one of its `views` at a time: what is on
+  Tau Ceti, and what is not. A `panels` entry lays its libraries out by itself, so adding one there is
   a line; one with an `org` draws that GitHub organization's dependency graph (`scripts/ecosystem_graph.py`). Toolchains,
   dependencies and tags are read from GitHub at each build, and private repositories are left out whatever the token can read.
   A library should have been on `min_toolchains` Lean releases or candidates before it is added; the script warns of one that has

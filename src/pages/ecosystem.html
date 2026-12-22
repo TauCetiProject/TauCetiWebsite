@@ -1,15 +1,24 @@
 <!-- {"title": "Library Ecosystem", "description": "A map of the Lean libraries built on Mathlib and Tau Ceti: what rests on what, what is out of date, and what to do about it.", "scripts": ["ecosystem.js"], "styles": ["ecosystem.css"], "data": ["data/ecosystem.json"]} -->
-<p class="eyebrow">Project</p>
 <h1>Library Ecosystem</h1>
-<p class="lede">Lean’s mathematical libraries, each resting on what it depends on. An outline means there is something to do: select a library to see what, with a prompt to hand to your coding agent.</p>
+<p class="lede">Lean’s mathematical libraries, each resting on what it depends on. Select one for what it needs, with a prompt for your coding agent.</p>
 
-<div class="eco-scroll" tabindex="0" role="region" aria-label="Map of libraries">
-  <div id="ecosystem" class="eco"><p class="muted">Loading…</p></div>
+<div class="eco-stage">
+  <div class="eco-bar">
+    <div class="eco-switch" role="group" aria-label="Part of the map"></div>
+    <ul class="eco-legend">
+      <li><span class="key outdated"></span>Out of date: older than the last two stable Leans</li>
+      <li><span class="key unreported"></span>No overlap report this month</li>
+      <li><span class="key reported"></span>Overlap report to act on</li>
+    </ul>
+  </div>
+  <div class="eco-scroll" tabindex="0" role="region" aria-label="Map of libraries">
+    <div id="ecosystem" class="eco"><p class="muted">Loading…</p></div>
+  </div>
 </div>
 <p class="small muted" id="eco-asof"></p>
 
 <h2>What needs doing</h2>
-<p class="prose">Everything outlined on the map, as a list.</p>
+<p class="prose">Everything the map asks for, as a list.</p>
 <div class="panel"><div id="eco-list"><p class="muted">Loading…</p></div></div>
 
 <h2>How the map works</h2>

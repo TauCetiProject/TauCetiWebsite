@@ -141,7 +141,7 @@ class Graph(unittest.TestCase):
     def test_the_older_of_two_opposite_pins_is_the_superseded_one(self):
         deps, pins = {"a": {"b"}, "b": {"c"}, "c": {"a"}}, {("a", "b"): "2026-10-04", ("b", "c"): "2026-11-01", ("c", "a"): "2026-11-02"}
         g = graph.layout(deps, pins, self.BOX)
-        self.assertEqual([(e["from"], e["to"]) for e in g["edges"] if e["kind"] == "old"], [("a", "b")])
+        self.assertEqual(sorted((e["from"], e["to"]) for e in g["edges"]), [("b", "c"), ("c", "a")])
         self.assertLess(g["at"]["b"][1], g["at"]["a"][1])
 
 
@@ -153,6 +153,7 @@ class Drawing(unittest.TestCase):
             self.assertTrue(0 <= x and 0 <= y and x + w <= c["size"][0] and y + h <= c["size"][1], a)
             for b, X, Y, W, H in boxes[:i]:
                 self.assertFalse(x < X + W and X < x + w and y < Y + H and Y < y + h, f"{a} overlaps {b}")
+        self.assertEqual(c["views"][-1]["x"] + c["view_width"], c["size"][0], "the last view ends where the drawing does")
         ids = [e["id"] for e in c["libraries"]] + [l["id"] for p in c["panels"] for l in p.get("libraries", [])]
         self.assertEqual(len(ids), len(set(ids)))
 

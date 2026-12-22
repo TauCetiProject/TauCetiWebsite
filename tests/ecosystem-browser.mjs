@@ -16,13 +16,13 @@ fs.mkdirSync(data);
 const lib = (id, box, needs = [], over = {}) => ({ id, repo: 'org/' + id, name: id, area: 'Area of ' + id, box, toolchain: 'v4.37.0', stars: 5, pushed: '2026-12-01',
   reports: [], needs: needs.map(kind => ({ kind, text: 'Text ' + kind, prompt: `/goal ${kind} org/${id}` })), ...over });
 fs.writeFileSync(path.join(data, 'ecosystem.json'), JSON.stringify({
-  generated_at: new Date().toISOString(), lean: { latest: 'v4.37.1', oldest_supported: 'v4.36.0', target: 'v4.37.0' }, report_max_age_days: 30, size: [1400, 900],
-  bands: [{ text: 'Above', x: 0, y: 26 }, { text: 'Below', x: 0, y: 376 }],
-  libraries: [lib('base', [0, 800, 1400, 90], [], { style: 'gold', role: 'foundation' }), lib('late', [0, 650, 300, 100], ['outdated', 'adopt']),
+  generated_at: new Date().toISOString(), lean: { latest: 'v4.37.1', oldest_supported: 'v4.36.0', target: 'v4.37.0' }, report_max_age_days: 30, size: [2400, 900], view_width: 1400, frontier_x: 1400,
+  views: [{ id: 'on', label: 'On', x: 0 }, { id: 'off', label: 'Off', x: 1000 }],
+  libraries: [lib('base', [0, 800, 2400, 90], [], { style: 'gold', role: 'foundation' }), lib('late', [20, 650, 280, 100], ['outdated', 'adopt']), lib('far', [2000, 650, 300, 100], ['adopt']),
     lib('told', [320, 650, 300, 100], ['reported'], { reports: [{ url: 'https://example.org/report', date: '2026-12-10', by: 'alice' }] })],
   panels: [{ id: 'p', title: 'Panel', box: [640, 500, 300, 200], columns: 2, libraries: [lib('cell', null, ['unreported'])] },
     { id: 'o', title: 'Org', org: 'Org', box: [0, 40, 600, 300], needs: [{ kind: 'outdated', text: 'All', prompt: '/goal all' }],
-      edges: [{ from: 'n1', to: 'n2', kind: 'chain', points: [[100, 100], [100, 200]] }],
+      edges: [{ from: 'n1', to: 'n2', points: [[100, 100], [100, 200]] }],
       libraries: [lib('n1', null, ['outdated'], { at: [55, 200, 90, 27] }), lib('n2', null, ['outdated'], { at: [55, 90, 90, 27] })] }],
   years: { box: [700, 40, 300, 160], libraries: [lib('2024', null), lib('pre1500', null)] },
 }));
@@ -46,7 +46,8 @@ try {
   await page.goto(url);
   const at = id => page.locator(`.lib[data-id="${id}"]`), card = page.locator('.eco-card');
   await at('late').waitFor();
-  assert.equal(await at('late').locator('.edge').count(), 2);
+  assert.equal(await at('late').locator('.edge').count(), 1);
+  assert.equal(await at('far').locator('.edge').count(), 0, 'not being on Tau Ceti is no outline');
   assert.equal(await at('base').locator('.edge').count(), 0);
   assert.equal(await at('cell').locator('.mark.unreported').count(), 1);
   assert.equal(await at('told').locator('.mark.reported').count(), 1);
@@ -70,6 +71,15 @@ try {
   assert.ok(await card.isHidden());
   assert.equal(await page.evaluate(() => document.activeElement.dataset.id), 'told');
 
+  const inside = async id => { const b = await at(id).boundingBox(), w = await page.locator('.eco-window').boundingBox(); return b.x >= w.x - 1 && b.x + b.width <= w.x + w.width + 1; };
+  assert.ok(!await inside('far'));
+  assert.equal(await at('base').locator('.name').count(), 2, 'the foundation is named in both views');
+  await page.locator('.eco-switch button', { hasText: 'Off' }).click();
+  await page.waitForTimeout(900);
+  assert.ok(await inside('far') && !await inside('late'), 'the switch moves to the other view');
+  await page.locator('#eco-list button', { hasText: 'org/late' }).click();
+  assert.ok(await inside('late'), 'and a library chosen from the list brings its own view');
+  await page.keyboard.press('Escape');
   await page.locator('#eco-list button', { hasText: 'org/late' }).click();
   assert.ok(await card.isVisible());
   await page.goto('about:blank');
@@ -84,6 +94,21 @@ try {
   const box = await card.boundingBox();
   assert.ok(box.x >= 0 && box.x + box.width <= 390, 'the card fits a phone: ' + JSON.stringify(box));
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'only the map scrolls sideways');
+  // The real drawing: what everything rests on is on a laptop's screen without scrolling, in both views.
+  const drawing = JSON.parse(fs.readFileSync(path.join(root, 'ecosystem', 'libraries.json'), 'utf8'));
+  const { size, views, view_width, frontier_x } = drawing;
+  fs.writeFileSync(path.join(output, 'data', 'ecosystem.json'), JSON.stringify({ ...JSON.parse(fs.readFileSync(path.join(data, 'ecosystem.json'), 'utf8')),
+    size, views, view_width, frontier_x, panels: [], years: { box: drawing.years.box, libraries: [lib('2024', null), lib('pre1500', null)] },
+    libraries: drawing.libraries.map(l => lib(l.id, l.box, [], { style: l.style, role: l.role })) }));
+  await page.setViewportSize({ width: 1440, height: 800 });
+  await page.goto('about:blank');
+  await page.goto(url);
+  const seen = async id => { const b = await at(id).locator('.box').boundingBox(); return b.y >= 0 && b.y + b.height <= 800; };
+  await at('mathlib').waitFor();
+  assert.ok(await seen('mathlib') && await seen('tauceti') && await inside('tauceti'), 'Mathlib and Tau Ceti show at once');
+  await page.locator('.board.off').click();
+  assert.ok(await seen('mathlib'), 'and Mathlib in the other view');
+  assert.equal(await page.locator('.eco-switch [aria-pressed=true]').getAttribute('data-view'), 'off', 'the signpost switches too');
   assert.deepEqual(errors, []);
   console.log('ecosystem page: ok');
 } finally {

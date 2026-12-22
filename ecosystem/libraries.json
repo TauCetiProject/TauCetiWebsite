@@ -10,9 +10,9 @@
  "report_repo": "TauCetiProject/TauCetiWebsite",
  "zulip": {
   "site": "https://leanprover.zulipchat.com",
-  "channel_id": 668614,
+  "channel_id": 610393,
   "topic": "library ecosystem",
-  "link": "[#Formal Commons > library ecosystem](https://leanprover.zulipchat.com/#narrow/channel/668614-Formal-Commons/topic/library.20ecosystem/with/653713302)",
+  "link": "[#Tau Ceti > library ecosystem](https://leanprover.zulipchat.com/#narrow/channel/610393-Tau-Ceti/topic/library.20ecosystem/with/653713302)",
   "accepted_by": [110087, 1022449]
  },
  "foundations": [

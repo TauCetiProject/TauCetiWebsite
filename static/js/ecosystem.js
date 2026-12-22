@@ -156,7 +156,7 @@ document.addEventListener("DOMContentLoaded", function () {
   function fill(lib) {
     var repo = lib.repo || lib.org;
     var facts = [lib.toolchain && (lib.period ? "oldest paper on " : "Lean ") + lib.toolchain, lib.lines && loc(lib.lines), lib.papers && count(lib),
-      lib.count && lib.count + " libraries", lib.stars && TC.fmt(lib.stars) + " stars", lib.pushed && "last push " + TC.dayYear(lib.pushed)];
+      lib.count && lib.count + " libraries", lib.stars && TC.fmt(lib.stars) + (lib.stars === 1 ? " star" : " stars"), lib.pushed && "last push " + TC.dayYear(lib.pushed)];
     card.replaceChildren(
       TC.el("h3", { text: lib.period ? "formal-papers " + lib.name : lib.name }),
       TC.el("p", { class: "small" }, [TC.el("a", { href: TC.GH + repo, text: repo })]),

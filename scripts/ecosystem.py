@@ -8,14 +8,14 @@ decides how it looks (ecosystem.css):
 
   foundation  Mathlib, CSLib, Tau Ceti, PhysLib
   home        it depends on Tau Ceti
-  moving      it does not yet, and an open pull request, updated lately, adds the dependency
+  moving      it does not yet, and a live pull request (updated lately, no conflicts) adds the dependency
   away        neither
 
 and what it needs, with a prompt for each need:
 
   outdated   its toolchain is older than the last two stable Lean releases
   moving     that pull request, to be landed
-  adopt      it does not depend on Tau Ceti, and could
+  adopt      it does not depend on Tau Ceti, and could; with the stale pull requests for it, if any
   overlaps   it depends on Tau Ceti; the overlap reports known for it, or that there is no recent one
 
 Private repositories are never written, whatever the token can read.
@@ -69,8 +69,15 @@ def token() -> str:
 def graphql(query: str, tok: str) -> dict:
     req = urllib.request.Request("https://api.github.com/graphql", json.dumps({"query": query}).encode(),
                                  {"Authorization": f"Bearer {tok}", "User-Agent": "tauceti-website"})
-    with urllib.request.urlopen(req, timeout=60) as r:
-        answer = json.load(r)
+    for wait in (3, 10, None):
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                answer = json.load(r)
+            break
+        except urllib.error.HTTPError as e:  # GitHub drops a query now and then
+            if e.code < 500 or wait is None:
+                raise
+            time.sleep(wait)
     # A repository that is gone gives an error and a null beside the others' data.
     bad = [e for e in answer.get("errors", []) if e.get("type") != "NOT_FOUND"]
     if bad or not answer.get("data"):
@@ -145,9 +152,10 @@ def lean_bytes(node: dict) -> int:
     return sum(e["size"] for e in (node.get("languages") or {}).get("edges", []) if e["node"]["name"].startswith("Lean"))
 
 
-def moves(repos: list[str], since: str, tok: str) -> dict[str, dict]:
-    """The open pull request of each repository that adds Tau Ceti to its dependencies, where there is one:
-    of those that mention Tau Ceti and were updated since then, the latest whose own Lake files require it."""
+def moves(repos: list[str], since: str, tok: str) -> dict[str, list[dict]]:
+    """The open pull requests of each repository that add Tau Ceti to its dependencies: those that mention
+    it and whose own Lake files require it, live ones first, then latest first. One that conflicts, or was last updated
+    before since, is stale."""
     named, out = [], {}
     ask = lambda parts: graphql("query {" + " ".join(parts) + "}", tok)
     of = lambda repo: "repository(owner: {}, name: {})".format(*map(json.dumps, repo.split("/")))
@@ -156,14 +164,20 @@ def moves(repos: list[str], since: str, tok: str) -> dict[str, dict]:
                     "{ nodes { number title bodyText url isDraft updatedAt } } }" for j, r in enumerate(repos[i:i + 25])])
         for j, r in enumerate(repos[i:i + 25]):
             named += [(r, p) for p in ((data.get(f"r{j}") or {}).get("pullRequests") or {}).get("nodes", [])
-                      if p["updatedAt"][:10] >= since and re.search(r"(?i)\btau\s?ceti", p["title"] + "\n" + p["bodyText"])]
+                      if re.search(r"(?i)\btau\s?ceti", p["title"] + "\n" + p["bodyText"])]
     for i in range(0, len(named), 25):
         part = named[i:i + 25]
-        data = ask([f"p{j}: {of(r)} {{ " + " ".join(f'{k}: object(expression: "refs/pull/{p["number"]}/head:{f}") {{ ... on Blob {{ text }} }}' for k, f in LAKE) + " }"
+        data = ask([f"p{j}: {of(r)} {{ pullRequest(number: {p['number']}) {{ mergeable }} "
+                    + " ".join(f'{k}: object(expression: "refs/pull/{p["number"]}/head:{f}") {{ ... on Blob {{ text }} }}' for k, f in LAKE) + " }"
                     for j, (r, p) in enumerate(part)])
         for j, (r, p) in enumerate(part):
-            if r not in out and "tauceti" in packages(data.get(f"p{j}") or {}):
-                out[r] = {"url": p["url"], "title": p["title"], "draft": p["isDraft"]}
+            head = data.get(f"p{j}") or {}
+            if "tauceti" in packages(head):
+                day, conflicts = p["updatedAt"][:10], (head.get("pullRequest") or {}).get("mergeable") == "CONFLICTING"
+                out.setdefault(r, []).append({"url": p["url"], "title": p["title"], "draft": p["isDraft"], "updated": day, "conflicts": conflicts, "stale": conflicts or day < since})
+    for pulls in out.values():
+        pulls.sort(key=lambda p: p["updated"], reverse=True)
+        pulls.sort(key=lambda p: p["stale"])
     return out
 
 
@@ -385,9 +399,17 @@ def needs(lib: dict, ctx: dict) -> list[dict]:
                     "prompt": f"/goal Update {repo} to the {ctx['target']} toolchain, and publish a tag."})
     if lib.get("exempt") or lib.get("period"):
         return out
-    if lib.get("move"):
-        out.append({"kind": "moving", "text": "An open pull request moves it to Tau Ceti:",
-                    "prompt": f"/goal Please help land {lib['move']['url']}, which adds Tau Ceti as a dependency to {repo}: review it, and fix what its CI and reviewers find."})
+    if pulls := lib.get("pulls"):
+        urls = " and ".join(p["url"] for p in pulls[:3])
+        it, adds = ("them", "add") if len(pulls[:3]) > 1 else ("it", "adds")
+        if pulls[0]["stale"]:
+            out.append({"kind": "adopt", "text": "Does not depend on Tau Ceti yet. Work on this has stalled in:", "pulls": pulls[:3],
+                        "prompt": f"/goal Please revive {urls}, which {adds} Tau Ceti as a dependency to {repo}: bring {it} up to date with the default branch, "
+                                  f"resolve conflicts, fix what CI and reviewers find, and help land {it}. After that's merged, prepare PRs refactoring the "
+                                  "library to use material from Tau Ceti."})
+        else:
+            out.append({"kind": "moving", "text": "An open pull request moves it to Tau Ceti:", "pulls": pulls[:1],
+                        "prompt": f"/goal Please help land {pulls[0]['url']}, which adds Tau Ceti as a dependency to {repo}: review it, and fix what its CI and reviewers find."})
         return out
     if not lib["tauceti"]:
         out.append({"kind": "adopt", "text": "Does not depend on Tau Ceti yet.",
@@ -408,7 +430,7 @@ def needs(lib: dict, ctx: dict) -> list[dict]:
 
 def state(lib: dict) -> str:
     """Which of the four looks a library has; see the top of this file."""
-    return "foundation" if lib.get("exempt") else "home" if lib.get("tauceti") else "moving" if lib.get("move") else "away"
+    return "foundation" if lib.get("exempt") else "home" if lib.get("tauceti") else "moving" if any(not p["stale"] for p in lib.get("pulls", [])) else "away"
 
 
 def describe(entry: dict, node: dict | None, ctx: dict, **extra) -> dict:
@@ -423,7 +445,7 @@ def describe(entry: dict, node: dict | None, ctx: dict, **extra) -> dict:
                stars=node["stargazerCount"], pushed=node["pushedAt"][:10], description=node["description"],
                tagged=chain in {t["name"] for t in node["tags"]["nodes"]}, reports=ctx["reports"].get(entry["repo"].lower(), []))
     if entry["repo"] in ctx["moves"] and not lib["tauceti"] and not lib.get("exempt"):
-        lib["move"] = ctx["moves"][entry["repo"]]
+        lib["pulls"] = ctx["moves"][entry["repo"]]
     if ratio := ctx["bytes_per_line"].get(entry["repo"]):
         lib["lines"] = round(lean_bytes(node) / ratio)
     lib["needs"], lib["state"] = needs(lib, ctx), state(lib)

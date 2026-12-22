@@ -157,7 +157,10 @@ document.addEventListener("DOMContentLoaded", function () {
         TC.el("p", { text: n.text }),
         n.kind === "reported" ? TC.el("ul", null, lib.reports.slice(0, 5).map(function (r) {
           return TC.el("li", null, [TC.el("a", { href: r.url, rel: "noopener nofollow ugc", text: TC.dayYear(r.date) + (r.by ? ", by " + r.by : "") })]);
-        })) : n.kind === "moving" ? TC.el("p", null, [TC.el("a", { href: lib.move.url, rel: "noopener nofollow ugc", text: lib.move.title }), lib.move.draft ? " (draft)" : ""]) : null,
+        })) : n.pulls ? TC.el("ul", null, n.pulls.map(function (p) {
+          var state = [p.draft && "draft", p.conflicts && "has conflicts", "updated " + TC.dayYear(p.updated)].filter(Boolean).join(", ");
+          return TC.el("li", null, [TC.el("a", { href: p.url, rel: "noopener nofollow ugc", text: p.title }), " (" + state + ")"]);
+        })) : null,
         TC.copyable(TC.el("pre", null, [TC.el("code", { text: n.prompt })])),
       ]));
     });

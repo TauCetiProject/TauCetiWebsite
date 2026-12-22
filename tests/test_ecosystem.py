@@ -45,13 +45,17 @@ class Needs(unittest.TestCase):
     def test_each_state(self):
         self.assertEqual(self.kinds(lib()), ["unreported"])
         self.assertEqual(self.kinds(lib(tauceti=False, outdated=True)), ["outdated", "adopt"])
-        self.assertEqual(self.kinds(lib(tauceti=False, move={"url": "u"})), ["moving"])
+        self.assertEqual(self.kinds(lib(tauceti=False, pulls=[{"url": "u", "stale": False}])), ["moving"])
+        stale = eco.needs(lib(tauceti=False, pulls=[{"url": "u", "stale": True}, {"url": "v", "stale": True}]), CTX)
+        self.assertEqual([n["kind"] for n in stale], ["adopt"])
+        self.assertIn("revive u and v", stale[0]["prompt"])
+        self.assertEqual(len(stale[0]["pulls"]), 2)
         self.assertEqual(self.kinds(lib(tauceti=False, exempt=True)), [])
         self.assertEqual(self.kinds(lib(reports=[{"date": "2026-12-01"}])), ["reported"])
         self.assertEqual(self.kinds(lib(reports=[{"date": "2026-10-01"}])), ["unreported"])
 
     def test_the_state_decides_the_look(self):
-        for over, want in [({"exempt": True, "tauceti": False}, "foundation"), ({}, "home"), ({"tauceti": False}, "away"), ({"tauceti": False, "move": {"url": "u"}}, "moving")]:
+        for over, want in [({"exempt": True, "tauceti": False}, "foundation"), ({}, "home"), ({"tauceti": False}, "away"), ({"tauceti": False, "pulls": [{"url": "u", "stale": True}]}, "away"), ({"tauceti": False, "pulls": [{"url": "u", "stale": False}]}, "moving")]:
             self.assertEqual(eco.state(lib(**over)), want)
 
     def test_zulip_is_named_only_once_there_is_a_channel(self):
@@ -80,21 +84,21 @@ class Repositories(unittest.TestCase):
                          {"v4.36.0", "v4.36.0-rc1"})
         self.assertEqual(eco.toolchains_used({}), set())
 
-    def test_moving_is_a_live_pull_request_that_adds_tau_ceti(self):
+    def test_pull_requests_that_add_tau_ceti(self):
         pull = lambda n, title, day="2026-12-20": {"number": n, "title": title, "bodyText": "", "url": f"u{n}", "isDraft": False, "updatedAt": day + "T00:00:00Z"}
-        requires = {"toml": {"text": 'git = "https://github.com/TauCetiProject/TauCeti"'}}
-        asked = []
+        head = lambda text='git = "https://github.com/TauCetiProject/TauCeti"', mergeable="MERGEABLE": {"toml": {"text": text}, "pullRequest": {"mergeable": mergeable}}
 
         def graphql(q, t):
-            asked.append(q)
             if "pullRequests" in q:
-                return {"r0": {"pullRequests": {"nodes": [pull(1, "port a lemma from Tau Ceti"), pull(2, "chore: move to TauCeti"), pull(3, "bump")]}},
+                return {"r0": {"pullRequests": {"nodes": [pull(1, "port a lemma from Tau Ceti"), pull(5, "move to Tau Ceti, conflicting", "2026-12-21"), pull(2, "chore: move to TauCeti"), pull(3, "bump")]}},
                         "r1": {"pullRequests": {"nodes": [pull(4, "use Tau Ceti", "2026-10-28")]}}, "r2": None}
-            return {"p0": {"toml": {"text": ""}}, "p1": requires}
+            self.assertIn("refs/pull/2/head:lakefile.toml", q)
+            self.assertNotIn("refs/pull/3/", q)
+            return {"p0": head(""), "p1": head(mergeable="CONFLICTING"), "p2": head(), "p3": head()}
         real, eco.graphql = eco.graphql, graphql
         self.addCleanup(setattr, eco, "graphql", real)
-        self.assertEqual(eco.moves(["o/a", "o/b", "o/c"], "2026-11-22", ""), {"o/a": {"url": "u2", "title": "chore: move to TauCeti", "draft": False}})
-        self.assertIn("refs/pull/2/head:lakefile.toml", asked[1])
+        found = eco.moves(["o/a", "o/b", "o/c"], "2026-12-08", "")
+        self.assertEqual({r: [(p["url"], p["stale"]) for p in ps] for r, ps in found.items()}, {"o/a": [("u2", False), ("u5", True)], "o/b": [("u4", True)]})
 
     def test_lines_are_sampled_once_and_the_sample_kept(self):
         calls = []

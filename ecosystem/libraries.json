@@ -6,7 +6,7 @@
  ],
  "min_toolchains": 3,
  "report_max_age_days": 30,
- "move_max_age_days": 30,
+ "move_max_age_days": 14,
  "report_repo": "TauCetiProject/TauCetiWebsite",
  "zulip": {
   "site": "https://leanprover.zulipchat.com",

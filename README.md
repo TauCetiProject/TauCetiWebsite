@@ -86,7 +86,7 @@ the review app's tests pass against the data repository (`REVIEW_DATA_REPO`).
     | --- | --- | --- |
     | `foundation` | Mathlib, CSLib, Tau Ceti, PhysLib | a colour of its own |
     | `home` | depends on Tau Ceti | plain box |
-    | `moving` | does not yet; an open pull request updated in the last `move_max_age_days` adds it | plain box, green outline |
+    | `moving` | does not yet; an open pull request without conflicts, updated in the last `move_max_age_days`, adds it | plain box, green outline |
     | `away` | neither | drab, ragged and tilted |
 
     An outdated toolchain adds a red outline to any of them, and overlap reports a mark;

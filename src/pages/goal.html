@@ -1,0 +1,39 @@
+<!-- {"title": "Goal", "description": "One Tau Ceti goal: its roots, and every roadmap section it needs, with what is done, held, open and ready to work on.", "scripts": ["goals.js"], "data": ["data/goals.json"]} -->
+<p class="eyebrow"><a href="goals.html">Goals</a></p>
+<h1 id="goal-title">Goal</h1>
+<div id="goal-missing"><p class="muted">Loading the goal…</p></div>
+<noscript><p class="callout">This page needs JavaScript. The lists it is drawn from are in <a href="https://github.com/TauCetiProject/TauCetiRoadmap/tree/lists/goals">TauCetiRoadmap</a>.</p></noscript>
+
+<div id="goal-page" hidden>
+  <div class="prose" id="goal-about"></div>
+  <div class="tiles" id="goal-tiles"></div>
+  <div id="goal-bar"></div>
+  <div class="callout teal small" id="goal-basis"></div>
+
+  <div class="panel">
+    <h3>Roots</h3>
+    <p class="sub">What the goal asks for. Everything else on this page is here because a root needs it.</p>
+    <div id="goal-roots"></div>
+  </div>
+
+  <div class="panel" id="ready-panel">
+    <h3>Ready to work on</h3>
+    <p class="sub" id="ready-sub"></p>
+    <ul class="goal-items" id="goal-ready"></ul>
+  </div>
+
+  <div class="panel" id="held-panel" hidden>
+    <h3>Held</h3>
+    <p class="sub">Not handed out until the README says what the section needs.</p>
+    <ul class="goal-items" id="goal-held"></ul>
+  </div>
+
+  <h2 id="by-roadmap">By roadmap</h2>
+  <p class="prose small muted">Counted section by section, on the records named above. A roadmap’s own page says how far its progress reports find its layers have got, which can be further.</p>
+  <div class="board-controls">
+    <input type="search" id="goal-q" placeholder="Filter sections and roadmaps" aria-label="Filter sections and roadmaps">
+    <label>Show <select id="goal-show"></select></label>
+  </div>
+  <p class="freshness" id="goal-shown" role="status"></p>
+  <div class="topic-group"><div class="rms" id="goal-board"></div></div>
+</div>

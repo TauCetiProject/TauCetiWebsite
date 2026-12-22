@@ -58,6 +58,12 @@ try {
   assert.equal(await at('pre1500').locator('.area').textContent(), '1 paper');
   assert.match(await page.locator('.nav-menu a[aria-current=page]').textContent(), /Library Ecosystem/);
 
+  const tip = page.locator('.eco-legend .tip');
+  assert.ok(await tip.isHidden());
+  await page.locator('.eco-legend .defined').hover();
+  assert.ok(await tip.isVisible(), 'the legend defines an outdated Lean');
+  await page.mouse.move(1390, 5);
+
   await at('late').hover();
   await card.waitFor({ state: 'visible' });
   assert.deepEqual(await card.locator('pre code').allTextContents(), ['/goal outdated org/late', '/goal adopt org/late']);

@@ -712,6 +712,11 @@ def check_hover_links(page):
  own=page.evaluate("() => { const id=document.querySelector('.tau-label-galaxy:not(.is-fallback)').getAttribute('data-label-for'); const routes=Array.from(document.querySelectorAll('.tau-route')); const mine=routes.filter(r=>r.dataset.sourceArea===id||r.dataset.targetArea===id); return mine.length>0&&mine.every(r=>Number(r.getAttribute('opacity'))>=.5)&&routes.filter(r=>!mine.includes(r)).every(r=>Number(r.getAttribute('opacity'))===0); }")
  page.mouse.move(5,5);page.wait_for_timeout(200)
  record('Hovering an area heading reveals only that area\'s routes',own and page.evaluate("Array.from(document.querySelectorAll('.tau-route')).every(e=>Number(e.getAttribute('opacity'))===0)"))
+# The catalogue's open groups, and the group marked as the area the camera is in: a camera moved by hand marks the
+# area's group and opens or closes none.
+def catalogue_open_and_mark(page):
+ return page.evaluate("""(() => ({open:[...document.querySelectorAll('#catalogue details[open]>summary .label')].map(e=>e.textContent),
+  marked:[...document.querySelectorAll('#catalogue summary[aria-current] .label')].map(e=>e.textContent)}))()""")
 def check_zoom_journey(page,scope):
  # A continuous wheel zoom carries the reader from the universe into one
  # galaxy, one constellation and one star system, and the address follows.
@@ -723,21 +728,58 @@ def check_zoom_journey(page,scope):
  sectors=page.evaluate("TauExplorer.getUniverse().layout")=='sectors'
  aim=('[data-node-id=%s] .tau-hit'%json.dumps(ROADMAP)) if sectors else ('.tau-galaxy[data-node-id="%s"] .tau-galaxy-disc'%home)
  center_on(page,ROADMAP if sectors else home)
+ label=page.evaluate("TauExplorer.data.groups.find(g=>g.id===%s).label"%json.dumps(home))
+ # The reader opens another area's group by a click: the camera's journey neither closes it nor opens its own.
+ opened=page.locator('#catalogue details:not(.unmapped-index)').filter(has_not=page.locator('summary .label',has_text=label)).first
+ opened.locator('summary').click();page.wait_for_timeout(200)
+ before=catalogue_open_and_mark(page)['open']
+ record(scope+' a click opens a catalogue group before the journey',len(before)==1 and label not in before)
  # One notch at a time: a three-notch jump can reach a large neighbouring area's zoom before this one's, and then
  # this one's constellations, without the camera ever being in this area alone (2026-10-21, the atlas's Curves area).
  record(scope+' wheel zoom enters a galaxy',wheel_until(page,aim,-100,"TauExplorer.getState().view==='group' && TauExplorer.getState().id==='%s'"%home,attempts=24))
  page.wait_for_timeout(400)
+ record(scope+' the catalogue marks the area the camera entered and opens no group',catalogue_open_and_mark(page)=={'open':before,'marked':[label]})
  record(scope+' inside a galaxy its constellations resolve into stars',wheel_until(page,aim,-200,"(() => { const d=TauExplorer.graph.debugState(); return d.visible.resolved>0 && d.visible.stars>0; })()",attempts=6))
  # One real wheel notch at a time (deltaY 100): a three-notch jump can carry the
  # camera past the roadmap straight into a star, which is allowed.
  record(scope+' wheel zoom enters a roadmap constellation',wheel_until(page,'[data-node-id='+json.dumps(ROADMAP)+'] .tau-hit',-100,"TauExplorer.getState().view==='roadmap' && TauExplorer.getState().id==="+json.dumps(ROADMAP)+" && !TauExplorer.getState().layer",attempts=24))
  record(scope+' constellation names and star names are legible and disjoint',labels_are_clean(page) and names_are_unique(page))
+ record(scope+' in a constellation the catalogue marks its area and opens no group',catalogue_open_and_mark(page)=={'open':before,'marked':[label]})
+ # The status dialog, not drawn while closed, shows the place the camera reached when it opens.
+ page.locator('#stats-button').click();page.wait_for_timeout(200)
+ record(scope+' the status dialog opened after a camera move shows the roadmap in view',page.evaluate("document.getElementById('stats-dialog').open") and ' · 1 roadmaps · ' in page.locator('#stats-scope').inner_text())
+ page.locator('#close-stats').click();page.wait_for_timeout(200)
  record(scope+' wheel zoom enters a star system',wheel_until(page,'[data-node-id='+json.dumps(STAR)+'] .tau-hit',-300,"TauExplorer.getState().layer==="+json.dumps(STAR)+"",attempts=14))
  if PLANETS:record(scope+' a star system shows its planets',page.locator('.tau-planet').count()>0 and page.locator('.tau-orbit').count()>0)
  else:record(scope+' a layer opened up draws its star and no planets',page.locator('.tau-planet').count()==0 and page.locator('[data-node-id='+json.dumps(STAR)+']').count()>0)
+ record(scope+' in a star system the catalogue marks its area and opens no group',catalogue_open_and_mark(page)=={'open':before,'marked':[label]})
  page.screenshot(path=str(ROOT/('preview-'+scope.lower().replace(' ','-')+'-star-system.png')),animations='disabled')
  record(scope+' wheel zoom out returns to the roadmap',wheel_until(page,'#graph',300,"TauExplorer.getState().view==='roadmap' && !TauExplorer.getState().layer",attempts=14))
  record(scope+' wheel zoom out returns to the universe',wheel_until(page,'#graph',300,"TauExplorer.getState().view==='all'",attempts=20))
+ record(scope+' the catalogue marks no area at the universe and opens no group',catalogue_open_and_mark(page)=={'open':before,'marked':[]})
+ page.locator('#stats-button').click();page.wait_for_timeout(200)
+ record(scope+' the status dialog opened back at the universe shows every roadmap in the collection',page.evaluate("document.getElementById('stats-dialog').open") and page.locator('#stats-scope').inner_text().endswith(format(BUILD['terminalTargets'],',')+' tracked leaf layers'))
+ page.locator('#close-stats').click();page.wait_for_timeout(200)
+ # A search lists hits, with no mark; clearing it brings back the groups, with at most one mark.
+ page.fill('#search','prime');page.wait_for_timeout(300)
+ record(scope+' a search result list carries no area mark',page.evaluate("document.querySelectorAll('#catalogue [aria-current]').length")==0)
+ page.fill('#search','');page.wait_for_timeout(300)
+ record(scope+' the catalogue after a search marks at most one area',page.evaluate("document.querySelectorAll('#catalogue [aria-current]').length")<=1)
+ # The search rebuilt the list as main does: the group opened by the click is closed again.
+ if opened.evaluate('(e)=>e.open'):opened.locator('summary').click()
+def check_pinned_catalogue(page):
+ # With only pinned roadmaps shown, a roadmap unpinned leaves the catalogue at once, wherever the camera is.
+ title=page.evaluate("TauExplorer.data.roadmaps.find(r=>r.id==="+json.dumps(ROADMAP)+").title")
+ item='#catalogue .catalogue-item[title='+json.dumps(title)+']'
+ page.evaluate("TauExplorer.navigate({view:'roadmap',id:"+json.dumps(ROADMAP)+",layer:null,selected:"+json.dumps(ROADMAP)+",tab:'overview'})");page.wait_for_timeout(600)
+ if page.locator('.pin-button').get_attribute('aria-pressed')!='true':page.locator('.pin-button').click();page.wait_for_timeout(300)
+ page.locator('#activity-filter').select_option('pinned');page.wait_for_timeout(600)
+ page.evaluate("TauExplorer.navigate({view:'roadmap',id:"+json.dumps(ROADMAP)+",layer:null,selected:"+json.dumps(ROADMAP)+",tab:'overview'})");page.wait_for_timeout(600)
+ listed=page.locator(item).count()==1
+ page.locator('.pin-button').click();page.wait_for_timeout(800)
+ record('Unpinning a roadmap with only pinned roadmaps shown takes it out of the catalogue',listed and page.locator(item).count()==0)
+ page.locator('#activity-filter').select_option('all');page.wait_for_timeout(400)
+ page.evaluate("TauExplorer.navigate({view:'all',id:null,layer:null,selected:null})");page.wait_for_timeout(500)
 def check_paper_artefacts(page,scope):
  # Papers are artefacts on the rim of the roadmap they build on most: none at the
  # overview, all of a roadmap's papers once it is open, and each says whether it
@@ -867,6 +909,7 @@ def check_catalogue_selection(page,scope,touch=False):
  if touch:item.scroll_into_view_if_needed();item.tap()
  else:item.click()
  page.wait_for_function("TauExplorer.getState().selected==="+json.dumps(ROADMAP)+"&&TauExplorer.getState().view==='roadmap'");page.wait_for_timeout(600)
+ record(scope+' a catalogue selection marks at most one area',page.evaluate("document.querySelectorAll('#catalogue [aria-current]').length")<=1)
  record(scope+' catalogue selection travels to the roadmap and names it once',page.locator('.tau-label[data-label-for='+json.dumps(ROADMAP)+']').count()==1 and names_are_unique(page) and page.evaluate("TauExplorer.graph.debugState().focus.id==="+json.dumps(ROADMAP)+""))
  page.screenshot(path=str(ROOT/('preview-'+scope.lower().replace(' ','-')+'-catalogue-selection.png')),animations='disabled')
  page.evaluate("TauExplorer.navigate({view:'all',id:null,layer:null,selected:null})");page.wait_for_timeout(500)
@@ -1011,7 +1054,7 @@ with sync_playwright() as p:
  record('A roadmap without status data has a blank progress indicator',page.evaluate("() => {const r=TauExplorer.data.roadmaps.find(r=>{const s=TauExplorer.progress.roadmap(r.id);return s.total>0&&s.unknown===s.total;});if(!r)return false;const node=TauExplorer.getGraph().nodes.find(n=>n.id===r.id);return node.progress===null && node.progressLabel===''}"))
  check_zoom_journey(page,'Desktop');check_click_journey(page,'Desktop')
  if PAPERS:check_paper_artefacts(page,'Desktop')
- check_catalogue_selection(page,'Desktop')
+ check_catalogue_selection(page,'Desktop');check_pinned_catalogue(page)
  if REFINED:check_refinements(page)
  if PROPOSALS:check_proposals(page)
  page.evaluate("TauExplorer.navigate({view:'all',id:null,layer:null,selected:null})");page.wait_for_timeout(500)

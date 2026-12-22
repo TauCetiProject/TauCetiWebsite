@@ -1,0 +1,36 @@
+<!-- {"title": "Library Ecosystem", "description": "A map of the Lean libraries built on Mathlib and Tau Ceti: what rests on what, what is out of date, and what to do about it.", "scripts": ["ecosystem.js"], "styles": ["ecosystem.css"], "data": ["data/ecosystem.json"]} -->
+<h1>Library Ecosystem</h1>
+<p class="lede">Hover over a library for current status, and an agent prompt for updating. If your library doesn’t appear here, you can tell us about it on Zulip at <a href="https://leanprover.zulipchat.com/#narrow/channel/668614-Formal-Commons/topic/library.20ecosystem/with/653713302">#Formal Commons/library ecosystem</a>.</p>
+
+<div class="eco-stage">
+  <div class="eco-bar">
+    <div class="eco-switch" role="group" aria-label="Part of the map"></div>
+    <ul class="eco-legend">
+      <li class="defined" tabindex="0" aria-describedby="eco-outdated"><span class="key outdated"></span><span class="term">Outdated Lean</span><span class="tip" role="tooltip" id="eco-outdated">On a Lean toolchain older than the last two stable releases.</span></li>
+      <li><span class="key moving"></span>Moving to Tau Ceti</li>
+      <li><span class="key unreported"></span>No recent overlap report</li>
+      <li><span class="key reported"></span>Overlap report</li>
+    </ul>
+  </div>
+  <div class="eco-scroll" tabindex="0" role="region" aria-label="Map of libraries">
+    <div id="ecosystem" class="eco"><p class="muted">Loading…</p></div>
+  </div>
+</div>
+<p class="small muted" id="eco-asof"></p>
+
+<h2>What needs doing</h2>
+<p class="prose">Everything the map asks for, as a list.</p>
+<div class="panel"><div id="eco-list"><p class="muted">Loading…</p></div></div>
+
+<h2>How the map works</h2>
+<div class="prose">
+  <ul>
+    <li><strong>Which libraries are here.</strong> Public, openly licensed Lean 4 packages with work in the last three months, which develop an area others can build on and have been on at least three Lean releases or release candidates. A few younger ones that matter to the whole ecosystem are here too.</li>
+    <li><strong>What rests on what.</strong> A library stands on what it depends on. One that depends on more than one of Tau Ceti, CSLib and PhysLib has a strip along its bottom edge in their colours. One that also depends on another library here says so in its box, and hovering over either lights up both. In each stack, larger libraries are lower.</li>
+    <li><strong>Out of date</strong> means a toolchain older than the last two stable series of Lean. For the yearly formal-papers repositories, where each paper is its own package, it is the oldest toolchain of any paper.</li>
+    <li><strong>Lines of code</strong> are estimated from the size of a library’s Lean files, to within a few percent.</li>
+    <li><strong>Moving to Tau Ceti</strong> means an open pull request, updated in the last 14 days and free of conflicts, adds Tau Ceti to the library’s dependencies. One that has stalled is linked when you hover over the library, with a prompt for reviving it.</li>
+    <li><strong>Overlap reports</strong> compare a library with the libraries under it and list what it could take from them. Anyone can make one with the <a href="library-overlaps.md">library overlaps skill</a>, then <a href="https://github.com/TauCetiProject/TauCetiWebsite/issues/new?template=overlap-report.yml">register it</a> or post it <a href="https://leanprover.zulipchat.com/#narrow/channel/668614-Formal-Commons/topic/library.20ecosystem/with/653713302">on Zulip</a> to have it listed here.</li>
+    <li><strong>Missing or misplaced?</strong> The libraries are named in <a href="https://github.com/TauCetiProject/TauCetiWebsite/blob/main/ecosystem/libraries.json">one file</a>; pull requests are welcome. Each one’s place comes from what it depends on. Box sizes carry no meaning.</li>
+  </ul>
+</div>

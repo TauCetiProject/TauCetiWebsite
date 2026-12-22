@@ -1,0 +1,72 @@
+{
+ "_comment": "The libraries of ecosystem.html. Name one here and the rest follows from GitHub: its place on the map from what it depends on (scripts/ecosystem_layout.py), its look from its state (static/ecosystem.css). size: \"large\" gives a library a larger box. parts: the start of the names of other repositories holding its code, to count their lines with its own. young: true keeps one that has not yet been on min_toolchains Lean releases or release candidates. An org is drawn as the dependency graph of its public Lean libraries; with a note, their cards say that and ask for nothing. See README.md.",
+ "views": [
+  {"id": "on", "label": "Tau Ceti"},
+  {"id": "off", "label": "Mathlib only"}
+ ],
+ "min_toolchains": 3,
+ "report_max_age_days": 30,
+ "move_max_age_days": 14,
+ "report_repo": "TauCetiProject/TauCetiWebsite",
+ "zulip": {
+  "site": "https://leanprover.zulipchat.com",
+  "channel_id": 668614,
+  "topic": "library ecosystem",
+  "link": "[#Formal Commons > library ecosystem](https://leanprover.zulipchat.com/#narrow/channel/668614-Formal-Commons/topic/library.20ecosystem/with/653713302)",
+  "accepted_by": [110087, 1022449]
+ },
+ "foundations": [
+  {"id": "mathlib", "repo": "leanprover-community/mathlib4", "name": "Mathlib", "area": "The foundation: a unified library of mathematics"},
+  {"id": "cslib", "repo": "leanprover/cslib", "name": "CSLib", "area": "Computer science"},
+  {"id": "tauceti", "repo": "TauCetiProject/TauCeti", "name": "Formal Commons Core (Tau Ceti)", "area": "AI-written, human-steered mathematics on top of Mathlib"},
+  {"id": "physlib", "repo": "leanprover-community/physlib", "name": "PhysLib", "area": "Physics"}
+ ],
+ "libraries": [
+  {"id": "formal-papers", "repo": "google-deepmind/formal-papers", "name": "formal-papers", "area": "PaperLib: shared theory for formalized papers", "young": true},
+  {"id": "openai-math", "repo": "openai/math", "name": "openai/math", "area": "Research results and their shared theory", "path": "lean/", "young": true, "size": "large"},
+  {"id": "cslib-frontier", "repo": "cslib-community/cslib-frontier", "name": "cslib-frontier", "area": "Theoretical CS", "size": "large"},
+  {"id": "pnt", "repo": "AlexKontorovich/PrimeNumberTheoremAnd", "name": "PNT+", "area": "Analytic number theory", "size": "large"},
+  {"id": "stacks", "repo": "AxiomMath/Stacks", "name": "Stacks", "area": "The Stacks Project", "size": "large"},
+  {"id": "cfsg", "repo": "AxiomMath/CFSG", "name": "CFSG", "area": "Finite simple groups"},
+  {"id": "lean-pool", "repo": "LeanPool/lean-pool", "name": "lean-pool", "area": "Pooled formalizations"},
+  {"id": "formal-conjectures", "repo": "google-deepmind/formal-conjectures", "name": "formal-conjectures", "area": "Statements of conjectures"},
+  {"id": "hex", "repo": "leanprover/hex", "name": "hex", "parts": "leanprover/hex-", "area": "Computational algebra"},
+  {"id": "infinitary-logic", "repo": "cameronfreer/infinitary-logic", "name": "infinitary-logic", "area": "Model theory"},
+  {"id": "realrooted", "repo": "PerAlexandersson/RealRooted", "name": "RealRooted", "area": "Real-rooted polynomials"},
+  {"id": "lmlexplore", "repo": "LeanMachineLearning/LMLExplore", "name": "LMLExplore", "area": "Machine learning"},
+  {"id": "symplectic-geometry", "repo": "FormalCommons/symplectic-geometry", "name": "symplectic-geometry", "area": "Symplectic geometry"},
+  {"id": "lean-dlmf", "repo": "bjbraams/lean-DLMF", "name": "lean-DLMF", "area": "Special functions"},
+  {"id": "lean-scv", "repo": "bjbraams/lean-SCV", "name": "lean-SCV", "area": "Several complex variables"},
+  {"id": "plasmalean", "repo": "siddhartha-gadgil/PlasmaLean", "name": "PlasmaLean", "area": "Plasma physics"},
+  {"id": "mei", "repo": "yuma-mizuno-lean/Mei", "name": "Mei", "area": "General mathematics"},
+  {"id": "epsilon-eridani", "repo": "eic/EpsilonEridani", "name": "Epsilon Eridani", "area": "Physics"},
+  {"id": "arklib", "repo": "Verified-zkEVM/ArkLib", "name": "ArkLib", "area": "Proof systems"},
+  {"id": "vcvio", "repo": "Verified-zkEVM/VCVio", "name": "VCVio", "area": "Cryptography"},
+  {"id": "tnlean", "repo": "LionSR/TNLean", "name": "TNLean", "area": "Tensor networks"},
+  {"id": "pdereslib", "repo": "ai-pde/PDEResLib", "name": "PDEResLib", "area": "Partial differential equations", "young": true},
+  {"id": "pdeatlas", "repo": "lean-dojo/PDEAtlas", "name": "PDEAtlas", "area": "PDEs and functional analysis", "young": true},
+  {"id": "flt", "repo": "ImperialCollegeLondon/FLT", "name": "FLT", "area": "Fermat's Last Theorem"},
+  {"id": "pfr", "repo": "teorth/pfr", "name": "pfr", "area": "Additive combinatorics"},
+  {"id": "sphere-packing", "repo": "thefundamentaltheor3m/Sphere-Packing-Lean", "name": "Sphere-Packing-Lean", "area": "Sphere packing, modular forms"},
+  {"id": "foundation", "repo": "FormalizedFormalLogic/Foundation", "name": "Foundation", "area": "Mathematical logic"},
+  {"id": "combinatorial-games", "repo": "vihdzp/combinatorial-games", "name": "combinatorial-games", "area": "Combinatorial games"},
+  {"id": "matroid", "repo": "apnelson1/Matroid", "name": "Matroid", "area": "Matroid theory"},
+  {"id": "brownian-motion", "repo": "RemyDegenne/brownian-motion", "name": "brownian-motion", "area": "Stochastic processes"},
+  {"id": "lml", "repo": "LeanMachineLearning/LML", "name": "LML", "area": "Machine learning"},
+  {"id": "carleson", "repo": "fpvandoorn/carleson", "name": "carleson", "area": "Harmonic analysis"},
+  {"id": "infinity-cosmos", "repo": "emilyriehl/infinity-cosmos", "name": "infinity-cosmos", "area": "∞-category theory"},
+  {"id": "comppoly", "repo": "Verified-zkEVM/CompPoly", "name": "CompPoly", "area": "Computable polynomials"},
+  {"id": "leancert", "repo": "alerad/leancert", "name": "leancert", "area": "Interval arithmetic"},
+  {"id": "qeclean", "repo": "QECLean/QECLean", "name": "QECLean", "area": "Quantum error correction"},
+  {"id": "matheconlib", "repo": "matheconlib/matheconlib", "name": "matheconlib", "area": "Mathematical economics"},
+  {"id": "mathfinlib", "repo": "formal-applied-math/mathfinlib", "name": "mathfinlib", "area": "Financial mathematics"},
+  {"id": "linglib", "repo": "linglib-community/linglib", "name": "linglib", "area": "Formal linguistics"},
+  {"id": "torchlean", "repo": "lean-dojo/TorchLean", "name": "TorchLean", "area": "Neural networks"},
+  {"id": "scilean", "repo": "lecopivo/SciLean", "name": "SciLean", "area": "Scientific computing"}
+ ],
+ "orgs": [
+  {"id": "formal-frontier", "org": "FormalFrontier", "name": "Formal Frontier", "exclude": ["Sutherland-"],
+   "note": "The Formal Frontier libraries are managed by the Mathlib Initiative. Adam Topaz is working on updating the Lean toolchains and making these depend on Tau Ceti."}
+ ],
+ "papers": {"library": "formal-papers", "org": "google-deepmind", "prefix": "formal-papers-"}
+}

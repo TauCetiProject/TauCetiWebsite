@@ -52,7 +52,7 @@ NAV = [
     ("Contribute", [("Quickstart", "contribute.html"), ("Run a worker", "contribute/worker.html"),
                     ("Run a fleet", "contribute/fleet.html"), ("Write a roadmap", "contribute/write-roadmap.html"),
                     ("Review roadmaps", "contribute/review-roadmaps.html"), ("Statement review", "contribute/statements.html")]),
-    ("Project", [("News", "blog/"), ("Growth", "growth.html"), ("People", "people.html"), ("Health", "health.html"), ("Infrastructure pull requests", "infra.html"), ("CI and runners", "ci/index.html"),
+    ("Project", [("News", "blog/"), ("Growth", "growth.html"), ("Library Ecosystem", "ecosystem.html"), ("People", "people.html"), ("Health", "health.html"), ("Infrastructure pull requests", "infra.html"), ("CI and runners", "ci/index.html"),
                  ("Acknowledgments", "acknowledgments.html")]),
     ("FAQ", "faq.html"),
 ]
@@ -247,7 +247,8 @@ def main() -> None:
     (args.out / "404.html").write_text((ROOT / "src/404.html").read_text().replace("{{docs}}", DOCS))
     # Files for agents (start.md), served from the site root.
     for f in sorted((ROOT / "src/agent").glob("*")):
-        shutil.copy(f, args.out / f.name)
+        if f.is_file():  # not the __pycache__ that running library_overlaps.py's code can leave
+            shutil.copy(f, args.out / f.name)
 
     release = release_info(args.data / "release.json")
     pages = {}

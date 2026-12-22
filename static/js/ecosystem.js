@@ -71,11 +71,16 @@ document.addEventListener("DOMContentLoaded", function () {
       var mark = look.mark && (has(lib, "unreported") ? "unreported" : has(lib, "reported") ? "reported" : null);
       var base = lib.id === "tauceti" ? 34 : look.name, nameRoom = room - 4 - (mark && lib.size === "cell" ? 12 : 0);
       var under = lib.papers ? [count(lib)] : lib.area && h >= 44 ? (lib.size === "large" ? wrap(lib.area, look.area, room - 8) : two(lib.area, look.area)) : [];
+      var uses = 0; // how many of the last lines say so
+      if (lib.builds_on) {
+        if (lib.size === "cell" && h < 62) under = under.slice(0, 1);
+        two("uses " + lib.builds_on.map(named).join(", "), look.area).forEach(function (t) { under.push(t); uses += 1; });
+      }
       var fs = fit(lib.name, base, nameRoom, 600), all = fs + under.length * look.area * 1.2, top = y + h / 2 - all / 2;
       // A box wider than a view is labelled in the middle of each.
       (w > data.view_width ? data.views.map(function (v) { return v.x + data.view_width / 2; }) : [mid]).forEach(function (cx) {
         put("name", lib.name, fs, cx, top + fs * 0.82, nameRoom);
-        under.forEach(function (line, i) { put("area", line, look.area, cx, top + fs + 2 + look.area * (0.9 + 1.2 * i), room); });
+        under.forEach(function (line, i) { put(i >= under.length - uses ? "area uses" : "area", line, look.area, cx, top + fs + 2 + look.area * (0.9 + 1.2 * i), room); });
       });
       if (mark) g.append(s("circle", { "class": "mark " + mark, cx: x + w - inset - look.mark - 4, cy: y + inset + look.mark + 4, r: look.mark }));
     }
@@ -88,9 +93,21 @@ document.addEventListener("DOMContentLoaded", function () {
     svg.append(g);
   }
   function named(id) { return (data.libraries.filter(function (l) { return l.id === id; })[0] || { name: id }).name; }
-  // While a library's card is open, what it stands on is lit.
+  function users(lib) { return data.libraries.filter(function (l) { return (l.builds_on || []).indexOf(lib.id) >= 0; }).map(function (l) { return l.id; }); }
+  // While a library's card is open, what it stands on is lit, and so are the libraries it uses and those that use it.
   function light(lib) {
-    TC.$$(".base", svg).forEach(function (b) { b.classList.toggle("lit", !!lib && lib.size !== "base" && (lib.uses || []).indexOf(b.dataset.id) >= 0); });
+    var on = !lib ? [] : (lib.size === "base" ? [] : lib.uses || []).concat(lib.builds_on || [], users(lib));
+    TC.$$(".lib", svg).forEach(function (b) { b.classList.toggle("lit", on.indexOf(b.dataset.id) >= 0); });
+  }
+  // "Uses A, B.", each taking you there.
+  function related(word, ids) {
+    var p = TC.el("p", { class: "related", text: word + " " });
+    ids.forEach(function (id, i) {
+      var b = TC.el("button", { type: "button", text: named(id) });
+      b.addEventListener("click", function (e) { e.stopPropagation(); go(id); });
+      p.append(i ? ", " : "", b);
+    });
+    return ids.length ? p : "";
   }
   function count(lib) { return TC.fmt(lib.papers) + (lib.papers === 1 ? " paper" : " papers"); }
   // 412LOC, 575kLOC, 1.7MLOC
@@ -161,7 +178,8 @@ document.addEventListener("DOMContentLoaded", function () {
       TC.el("h3", { text: lib.period ? "formal-papers " + lib.name : lib.name }),
       TC.el("p", { class: "small" }, [TC.el("a", { href: TC.GH + repo, text: repo })]),
       lib.area ? TC.el("p", { text: lib.area }) : "",
-      TC.el("p", { class: "small muted", text: facts.filter(Boolean).join(" · ") }));
+      TC.el("p", { class: "small muted", text: facts.filter(Boolean).join(" · ") }),
+      related("Uses", lib.builds_on || []), related("Used by", users(lib)));
     if (lib.missing) card.append(TC.el("p", { text: "This repository could not be read." }));
     else if (lib.note) card.append(TC.el("p", { text: lib.note }));
     else if (!lib.needs.length) card.append(TC.el("p", { text: "Nothing to do here." }));

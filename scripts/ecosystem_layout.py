@@ -36,16 +36,29 @@ def group(lib: dict) -> str:
 
 
 def split(libs: list[dict]) -> tuple[list[dict], list[dict]]:
-    return [l for l in libs if l["size"] == "large"], [l for l in libs if l["size"] == "cell"]
+    """The large ones, and the small ones in the order they are stacked."""
+    return [l for l in libs if l["size"] == "large"], stacked([l for l in libs if l["size"] == "cell"])
+
+
+def stacked(libs: list[dict]) -> list[dict]:
+    """From the top of a stack down: more lines of code lower, but a library always above those it builds on."""
+    left, out = sorted(libs, key=lambda l: (l.get("lines", 0), l["id"])), []
+    while left:
+        # The first that nothing still waiting builds on.
+        l = next((l for l in left if not any(l["id"] in m.get("builds_on", ()) for m in left if m is not l)), left[0])
+        left.remove(l)
+        out.append(l)
+    return out
 
 
 def grid(libs: list[dict], x: float, bottom: float, width: float, columns: int, tallest: float, room: float) -> None:
-    """Rows of equal boxes, first library top left, standing on bottom and at most room high."""
+    """Rows of equal boxes, first library top left, standing on bottom and at most room high. A row that is
+    not full is the top one."""
     rows = ceil(len(libs) / columns)
     if not rows:
         return
     w, h = (width - TIGHT * (columns - 1)) / columns, min(tallest, (room - TIGHT * (rows - 1)) / rows)
-    for i, l in enumerate(libs):
+    for i, l in enumerate(libs, rows * columns - len(libs)):
         l["box"] = [x + (w + TIGHT) * (i % columns), bottom - h - (h + TIGHT) * (rows - 1 - i // columns), w, h]
 
 

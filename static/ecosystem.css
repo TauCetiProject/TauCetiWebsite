@@ -71,6 +71,7 @@ body[data-page="ecosystem"] .lede { font-size: 0.95rem; line-height: 1.4; margin
 .eco text { fill: var(--text); pointer-events: none; }
 .eco .name { font-weight: 600; }
 .eco .area { fill: var(--muted); font-weight: 400; }
+.eco .area.uses { fill: var(--text-2); font-weight: 500; }
 .eco .mathlib text { fill: #2b1d02; }
 .eco :is(.tauceti, .cslib, .physlib) text { fill: #ffffff; }
 .eco .lib:hover > .box, .eco .lib:focus-visible > .box, .eco .lib.open > .box { filter: brightness(1.18); }
@@ -95,4 +96,5 @@ body[data-page="ecosystem"] .lede { font-size: 0.95rem; line-height: 1.4; margin
 #eco-list .tag.adopt { border-color: var(--eco-wild-line); }
 #eco-list .tag.unreported { border-color: var(--eco-unreported); }
 #eco-list .tag.reported { border-color: var(--eco-reported); }
+.eco-card .related button { font: inherit; color: var(--link); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; }
 #eco-list button { font: inherit; font-weight: 600; color: var(--link); background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }

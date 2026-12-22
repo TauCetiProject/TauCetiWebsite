@@ -141,6 +141,16 @@ def packages(node: dict) -> set[str]:
     return found
 
 
+def required(node: dict) -> set[str]:
+    """The GitHub repositories a repository's Lake manifest requires itself, not through another, in lower case."""
+    try:
+        found = json.loads((node.get("manifest") or {}).get("text") or "{}").get("packages", [])
+    except ValueError:
+        return set()
+    urls = (re.search(r"(?i)github\.com[/:]([\w.-]+/[\w.-]+?)(?:\.git)?/?$", p.get("url") or "") for p in found if not p.get("inherited"))
+    return {m[1].lower() for m in urls if m}
+
+
 def toolchains_used(node: dict) -> set[str]:
     """The Lean releases and release candidates a repository's default branch has been on."""
     commits = (((node.get("past") or {}).get("target") or {}).get("history") or {}).get("nodes") or []
@@ -448,6 +458,9 @@ def describe(entry: dict, node: dict | None, ctx: dict, **extra) -> dict:
         lib["pulls"] = ctx["moves"][entry["repo"]]
     if ratio := ctx["bytes_per_line"].get(entry["repo"]):
         lib["lines"] = round(lean_bytes(node) / ratio)
+        size, sampled = ctx["parts"].get(entry["repo"], (0, None))
+        if sampled in ctx["bytes_per_line"]:
+            lib["lines"] += round(size / ctx["bytes_per_line"][sampled])
     lib["needs"], lib["state"] = needs(lib, ctx), state(lib)
     return lib
 
@@ -474,6 +487,12 @@ def build(config: dict, tok: str, cache: Path) -> dict:
         members = {o: [e for e in m if (nodes.get(e["repo"]) or {}).get("toolchain")] for o, m in members.items()}
         pulls = ex.submit(moves, [e["repo"] for e in named + [e for m in members.values() for e in m] if "tauceti" not in packages(nodes.get(e["repo"]) or {})],
                           (dt.date.today() - dt.timedelta(days=config["move_max_age_days"])).isoformat(), tok)
+        # A library whose code is in several repositories: their bytes together, at the lines of the largest.
+        parts = {e["repo"]: {r: lean_bytes(n) for r, n in fetch_repos([(r["nameWithOwner"], "") for r in org_repos(e["parts"].split("/")[0], tok)
+                                                                       if r["nameWithOwner"].startswith(e["parts"])], tok).items()} for e in named if "parts" in e}
+        largest = {repo: max(p, key=p.get) for repo, p in parts.items() if p}
+        wanted += [(r, "") for r in largest.values()]
+        nodes |= {r: {"languages": {"edges": [{"size": parts[repo][r], "node": {"name": "Lean"}}]}} for repo, r in largest.items()}
         ratios = ex.submit(bytes_per_line, [r for r in dict.fromkeys(w[0] for w in wanted) if r in nodes and lean_bytes(nodes[r])], cache)
         chains, pulls, ratios = list(chains), pulls.result(), ratios.result()
     # A library belongs on the map once it has kept up with Lean for a while. This only warns: the drawing is made by hand.
@@ -483,13 +502,18 @@ def build(config: dict, tok: str, cache: Path) -> dict:
             print(f"::warning::{e['repo']} has been on {len(used)} Lean toolchains, fewer than {config['min_toolchains']}", file=sys.stderr)
     tags = lambda repo: [t["name"] for t in nodes[repo]["tags"]["nodes"]]
     max_age = config["report_max_age_days"]
-    ctx = {"moves": pulls, "bytes_per_line": ratios, "oldest": oldest, "oldest_date": stable[oldest], "zulip": config["zulip"]["link"], "max_age": max_age,
+    ctx = {"parts": {repo: (sum(parts[repo].values()), r) for repo, r in largest.items()}, "moves": pulls, "bytes_per_line": ratios, "oldest": oldest, "oldest_date": stable[oldest], "zulip": config["zulip"]["link"], "max_age": max_age,
            "target": upgrade_target(tags("leanprover-community/mathlib4"), tags("TauCetiProject/TauCeti")),
            "reports": merge_reports(fetch_reports(config["report_repo"], tok), fetch_announced(config["zulip"])),
            "reports_since": (dt.date.today() - dt.timedelta(days=max_age)).isoformat()}
 
     one = lambda e, **k: describe(e, nodes.get(e["repo"]), ctx, **k)
     libs = [one(e, exempt=True) for e in foundations] + [one(e) for e in named]
+    # What the libraries named here require of each other; the foundations are drawn, and so is an organization's own graph.
+    ids = {l["repo"].lower(): l["id"] for l in libs if l["size"] != "base"}
+    for l in libs:
+        if l["size"] != "base" and (on := sorted(ids[r] for r in required(nodes.get(l["repo"]) or {}) & ids.keys() if ids[r] != l["id"])):
+            l["builds_on"] = on
     for l in libs:
         if l["id"] == y["library"]:
             l["papers_above"] = True

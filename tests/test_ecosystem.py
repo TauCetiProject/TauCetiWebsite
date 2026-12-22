@@ -112,6 +112,12 @@ class Repositories(unittest.TestCase):
             self.assertEqual(eco.bytes_per_line(["o/a"], cache, days=-1), {"o/a": 40.0})
             self.assertEqual(calls[3:], ["o/a"], "and an old sample is taken again")
 
+    def test_what_a_library_requires_itself(self):
+        manifest = {"packages": [{"url": "https://github.com/O/A.git", "inherited": False}, {"url": "https://github.com/o/b", "inherited": True},
+                                 {"url": "git@github.com:o/c.js.git"}, {"type": "path", "dir": "x"}]}
+        self.assertEqual(eco.required(self.node(manifest=json.dumps(manifest))), {"o/a", "o/c.js"})
+        self.assertEqual(eco.required({}), set())
+
     def test_requirements_carry_their_commits(self):
         rev = "a" * 40
         toml = f'[[require]]\nname = "b"\ngit = "https://github.com/Org/b.git"\nrev = "{rev}"\n# git = "https://github.com/Org/old"\n[[require]]\ngit = "https://github.com/Else/c"\n'
@@ -228,13 +234,20 @@ class Drawing(unittest.TestCase):
         for fs in feet.values():
             self.assertAlmostEqual(sum(p for _, p in fs), 1, 2)
 
+    def test_larger_libraries_are_lower_but_never_above_their_users(self):
+        make = lambda i, lines, *on: {"id": i, "size": "cell", "lines": lines, "builds_on": list(on)}
+        order = lambda *ls: [l["id"] for l in place.stacked(list(ls))]
+        self.assertEqual(order(make("big", 9), make("small", 1), make("mid", 5)), ["small", "mid", "big"])
+        self.assertEqual(order(make("big", 9, "small"), make("small", 1), make("mid", 5)), ["mid", "big", "small"])
+        self.assertEqual(sorted(order(make("a", 1, "b"), make("b", 2, "a"))), ["a", "b"], "and a loop does no harm")
+
     def test_the_file_names_each_library_once_and_places_none(self):
         c = json.loads((ROOT / "ecosystem/libraries.json").read_text())
         libs = c["foundations"] + c["libraries"]
         self.assertEqual(len(libs), len({l["id"] for l in libs}))
         self.assertEqual(len(libs), len({l["repo"].lower() for l in libs}))
         for l in libs:
-            self.assertLessEqual(set(l), {"id", "repo", "name", "area", "size", "path", "young"}, l["id"])
+            self.assertLessEqual(set(l), {"id", "repo", "name", "area", "size", "path", "parts", "young"}, l["id"])
 
 
 if __name__ == "__main__":

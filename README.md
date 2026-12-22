@@ -77,7 +77,8 @@ the review app's tests pass against the data repository (`REVIEW_DATA_REPO`).
   Mathlib and Tau Ceti. `ecosystem/libraries.json` names the libraries; adding one is a line, and nothing there says
   where it goes or how it looks. Everything else is read from GitHub at each build:
   - its place, from what it depends on (`scripts/ecosystem_layout.py`): over Tau Ceti, CSLib or PhysLib, with
-    a strip in the colours of each when it is more than one, or straight on Mathlib in the second view. An entry under `orgs` is drawn as that GitHub organization's
+    a strip in the colours of each when it is more than one, or straight on Mathlib in the second view. In a
+    stack, larger libraries are lower, except that a library is above those it builds on. An entry under `orgs` is drawn as that GitHub organization's
     dependency graph (`scripts/ecosystem_graph.py`); its `note`, if any, takes the place of what its libraries need;
   - its look, from its `size` (`large` in its entry, for a larger box) and its state. `static/ecosystem.css` styles these
     and never a library by itself:

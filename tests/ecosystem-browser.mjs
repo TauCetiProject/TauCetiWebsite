@@ -18,7 +18,7 @@ const lib = (id, box, needs = [], over = {}) => ({ size: 'cell', state: needs.in
 fs.writeFileSync(path.join(data, 'ecosystem.json'), JSON.stringify({
   generated_at: new Date().toISOString(), lean: { latest: 'v4.37.1', oldest_supported: 'v4.36.0', target: 'v4.37.0' }, report_max_age_days: 30, size: [2400, 900], view_width: 1400, frontier_x: 1400,
   signpost: [1200, 26], views: [{ id: 'on', label: 'On', x: 0 }, { id: 'off', label: 'Off', x: 1000 }],
-  libraries: [lib('base', [0, 800, 2400, 90], [], { size: 'base', state: 'foundation' }), lib('late', [20, 650, 280, 100], ['outdated', 'adopt'], { size: 'large' }), lib('far', [2000, 650, 300, 100], ['adopt'], { size: 'large' }),
+  libraries: [lib('base', [0, 800, 2400, 90], [], { size: 'base', state: 'foundation' }), lib('late', [20, 650, 280, 100], ['outdated', 'adopt'], { size: 'large', builds_on: ['far'] }), lib('far', [2000, 650, 300, 100], ['adopt'], { size: 'large' }),
     lib('told', [320, 650, 300, 100], ['reported'], { size: 'large', reports: [{ url: 'https://example.org/report', date: '2026-12-10', by: 'alice' }] }),
     lib('going', [700, 650, 200, 100], ['outdated', 'moving'], { needs: ['outdated', 'moving'].map(kind => ({ kind, text: kind, prompt: '/goal ' + kind, pulls: kind === 'moving' ? [{ url: 'https://github.com/org/going/pull/7', title: 'move to Tau Ceti', updated: '2026-12-20', conflicts: false }] : undefined })) }), lib('cell', [640, 530, 140, 66], ['unreported'], { uses: ['base', 'other'], feet: [['base', 0.25], ['other', 0.75]] }),
     lib('n1', [55, 200, 90, 27], [], { size: 'node', group: 'o', outdated: true, note: 'Someone is on it.' }), lib('n2', [55, 90, 90, 27], ['outdated'], { size: 'node', group: 'o' }),
@@ -106,6 +106,11 @@ try {
   assert.ok(await inside('far') && !await inside('late'), 'the switch moves to the other view');
   await page.locator('#eco-list button', { hasText: 'org/late' }).click();
   assert.ok(await inside('late'), 'and a library chosen from the list brings its own view');
+  assert.match(await at('late').textContent(), /uses far/);
+  assert.deepEqual(await page.locator('.lit').evaluateAll(es => es.map(e => e.dataset.id)), ['far']);
+  await card.locator('.related button').click();
+  assert.ok(await inside('far'), 'a library it uses is a click away, in the other view');
+  assert.match(await card.textContent(), /Used by late/);
   await page.keyboard.press('Escape');
   await page.locator('#eco-list button', { hasText: 'org/late' }).click();
   assert.ok(await card.isVisible());

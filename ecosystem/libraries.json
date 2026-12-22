@@ -1,5 +1,5 @@
 {
- "_comment": "The libraries of ecosystem.html. Name one here and the rest follows from GitHub: its place on the map from what it depends on (scripts/ecosystem_layout.py), its look from its state (static/ecosystem.css). size: \"large\" gives a library a larger box. young: true keeps one that has not yet been on min_toolchains Lean releases or release candidates. An org is drawn as the dependency graph of its public Lean libraries; with a note, their cards say that and ask for nothing. See README.md.",
+ "_comment": "The libraries of ecosystem.html. Name one here and the rest follows from GitHub: its place on the map from what it depends on (scripts/ecosystem_layout.py), its look from its state (static/ecosystem.css). size: \"large\" gives a library a larger box. parts: the start of the names of other repositories holding its code, to count their lines with its own. young: true keeps one that has not yet been on min_toolchains Lean releases or release candidates. An org is drawn as the dependency graph of its public Lean libraries; with a note, their cards say that and ask for nothing. See README.md.",
  "views": [
   {"id": "on", "label": "Tau Ceti"},
   {"id": "off", "label": "Mathlib only"}
@@ -30,7 +30,7 @@
   {"id": "cfsg", "repo": "AxiomMath/CFSG", "name": "CFSG", "area": "Finite simple groups"},
   {"id": "lean-pool", "repo": "LeanPool/lean-pool", "name": "lean-pool", "area": "Pooled formalizations"},
   {"id": "formal-conjectures", "repo": "google-deepmind/formal-conjectures", "name": "formal-conjectures", "area": "Statements of conjectures"},
-  {"id": "hex", "repo": "leanprover/hex", "name": "hex", "area": "Computational algebra"},
+  {"id": "hex", "repo": "leanprover/hex", "name": "hex", "parts": "leanprover/hex-", "area": "Computational algebra"},
   {"id": "infinitary-logic", "repo": "cameronfreer/infinitary-logic", "name": "infinitary-logic", "area": "Model theory"},
   {"id": "realrooted", "repo": "PerAlexandersson/RealRooted", "name": "RealRooted", "area": "Real-rooted polynomials"},
   {"id": "lmlexplore", "repo": "LeanMachineLearning/LMLExplore", "name": "LMLExplore", "area": "Machine learning"},

@@ -124,6 +124,24 @@
     measure.font = "11px ui-sans-serif, system-ui, sans-serif";
     return measure.measureText(str).width;
   }
+  /* Label heights for the anchors ys (ascending), LABEL_GAP apart and within [lo, hi]: labels that would
+     touch form a run, and each run is centred on the mean of its anchors, to keep every label near its own. */
+  function spreadLabels(ys, lo, hi) {
+    var runs = [], out = [];
+    ys.forEach(function (y, i) {
+      var run = { n: 1, sum: y - i * LABEL_GAP }, prev; // where label 0 would sit with this label on its anchor
+      while ((prev = runs[runs.length - 1]) && prev.sum / prev.n > run.sum / run.n) {
+        runs.pop();
+        run = { n: prev.n + run.n, sum: prev.sum + run.sum };
+      }
+      runs.push(run);
+    });
+    runs.forEach(function (run) {
+      var y0 = Math.max(lo, Math.min(run.sum / run.n, hi - (ys.length - 1) * LABEL_GAP));
+      for (var i = 0; i < run.n; i++) out.push(y0 + out.length * LABEL_GAP);
+    });
+    return out;
+  }
   function niceMax(v) {
     if (v <= 0) return 1;
     var p = Math.pow(10, Math.floor(Math.log10(v))), m = v / p;
@@ -198,19 +216,24 @@
 
     function draw() {
       var W = Math.max(280, host.clientWidth || container.clientWidth || 600);
-      var H = opts.height || (W < 520 ? 240 : 300);
+      // labelled bands keep the full height on a phone: at 240 px the thin ones are too close for their labels
+      var H = opts.height || (W < 520 && !(opts.stacked && opts.endLabels) ? 240 : 300);
       var m = { l: 46, r: 14, t: 10, b: 26 };
       var ends = opts.endLabels ? series.map(function (sr, k) {
         return { k: k, text: sr.name + " · " + tipFormat(sr.values[n - 1] || 0) };
       }) : [];
       if (ends.length) {
         H = Math.max(H, ends.length * LABEL_GAP + m.t + m.b);
-        // Labels get at most 42% of the width; where name and count don't fit, the name alone.
+        // Labels get at most 42% of the width; where name and count don't fit, the name alone (up to
+        // half the width for bands, whose names are nowhere else but the tooltip).
         var cap = Math.round(W * 0.42), widest = function () { return Math.max.apply(null, ends.map(function (e) { return textWidth(e.text); })) + 18; };
-        if (widest() > cap) ends.forEach(function (e) {
-          e.text = series[e.k].name;
-          while (e.text.length > 4 && textWidth(e.text) + 18 > cap) e.text = e.text.slice(0, e.text.endsWith("…") ? -2 : -1) + "…";
-        });
+        if (widest() > cap) {
+          if (opts.stacked) cap = Math.round(W * 0.5);
+          ends.forEach(function (e) {
+            e.text = series[e.k].name;
+            while (e.text.length > 4 && textWidth(e.text) + 18 > cap) e.text = e.text.slice(0, e.text.endsWith("…") ? -2 : -1) + "…";
+          });
+        }
         m.r = Math.min(Math.ceil(widest()), cap);
       }
       var w = W - m.l - m.r, h = H - m.t - m.b;
@@ -265,8 +288,8 @@
           svg.append(s("path", { d: line, fill: "none", stroke: sr.color, "stroke-width": 2, "stroke-dasharray": sr.dash || "", "stroke-linejoin": "round", "stroke-linecap": "round" }));
         }
       }
-      // End labels in value order, pushed apart to LABEL_GAP and back inside the plot, each joined to
-      // its line by a short leader.
+      // End labels in value order, LABEL_GAP apart and inside the plot, each joined to its line or band
+      // by a short leader. Lines' are pushed apart downwards, then back inside; bands' are centred by run.
       if (ends.length) {
         ends.forEach(function (e) {
           var v = tops[e.k][n - 1] || 0;
@@ -274,12 +297,16 @@
           e.y0 = y(v); e.y = e.y0;
         });
         ends.sort(function (a, b) { return a.y0 - b.y0; });
-        for (var e1 = 1; e1 < ends.length; e1++) ends[e1].y = Math.max(ends[e1].y, ends[e1 - 1].y + LABEL_GAP);
-        ends[ends.length - 1].y = Math.min(ends[ends.length - 1].y, m.t + h);
-        for (var e2 = ends.length - 2; e2 >= 0; e2--) ends[e2].y = Math.min(ends[e2].y, ends[e2 + 1].y - LABEL_GAP);
+        if (opts.stacked) {
+          spreadLabels(ends.map(function (e) { return e.y0; }), m.t, m.t + h).forEach(function (yl, i) { ends[i].y = yl; });
+        } else {
+          for (var e1 = 1; e1 < ends.length; e1++) ends[e1].y = Math.max(ends[e1].y, ends[e1 - 1].y + LABEL_GAP);
+          ends[ends.length - 1].y = Math.min(ends[ends.length - 1].y, m.t + h);
+          for (var e2 = ends.length - 2; e2 >= 0; e2--) ends[e2].y = Math.min(ends[e2].y, ends[e2 + 1].y - LABEL_GAP);
+        }
         ends.forEach(function (e) {
           var col = series[e.k].color, x0 = x(n - 1);
-          svg.append(s("path", { d: "M" + (x0 + 2) + "," + e.y0.toFixed(1) + "L" + (x0 + 10) + "," + e.y.toFixed(1), fill: "none", stroke: col, "stroke-width": 1, opacity: 0.6 }));
+          svg.append(s("path", { d: "M" + (x0 + 2) + "," + e.y0.toFixed(1) + "L" + (x0 + 10) + "," + e.y.toFixed(1), fill: "none", stroke: col, "stroke-width": opts.stacked ? 1.5 : 1, opacity: opts.stacked ? 1 : 0.6 }));
           // a band's colour is already beside its label, so its name is in the text colour
           var et = s("text", { class: "label", x: x0 + 13, y: (e.y + 3.5).toFixed(1), fill: opts.stacked ? "var(--text-2)" : col });
           et.textContent = e.text;

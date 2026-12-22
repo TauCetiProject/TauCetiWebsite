@@ -40,11 +40,11 @@ document.addEventListener("DOMContentLoaded", function () {
   function draw(lib) {
     var x = lib.box[0], y = lib.box[1], w = lib.box[2], h = lib.box[3], mid = x + w / 2, look = SIZE[lib.size];
     var g = s("g", { "class": ["lib", lib.size, lib.state, lib.id].join(" "), tabindex: 0, role: "button", "aria-haspopup": "dialog", "data-id": lib.id,
-      "aria-label": [lib.name, lib.area, lib.count && lib.count + " libraries", lib.papers && count(lib), lib.toolchain, lib.feet && "on " + lib.feet.map(function (f) { return named(f[0]); }).join(" and ")].concat(lib.needs.map(function (n) { return KIND[n.kind]; })).filter(Boolean).join(", ") });
+      "aria-label": [lib.name, lib.area, lib.count && lib.count + " libraries", lib.papers && count(lib), lib.toolchain, lib.feet && "on " + lib.feet.map(function (f) { return named(f[0]); }).join(" and ")].concat(lib.outdated && !has(lib, "outdated") && KIND.outdated, lib.needs.map(function (n) { return KIND[n.kind]; })).filter(Boolean).join(", ") });
     g.append(s("rect", { "class": "box", x: x, y: y, width: w, height: h, rx: look.round }));
     var inset = 0, org = lib.group && data.orgs.filter(function (o) { return o.id === lib.group; })[0];
     OUTLINES.forEach(function (kind) {
-      if (!has(lib, kind) || (kind === "outdated" && org && org.all_outdated)) return;
+      if (!(kind === "outdated" ? lib.outdated : has(lib, kind)) || (kind === "outdated" && org && org.all_outdated)) return;
       g.append(s("rect", { "class": "edge " + kind, x: x + inset + look.edge / 2, y: y + inset + look.edge / 2, width: w - 2 * inset - look.edge, height: h - 2 * inset - look.edge, rx: Math.max(1, look.round - inset - look.edge / 2), "stroke-width": look.edge }));
       inset += look.edge;
     });
@@ -163,6 +163,7 @@ document.addEventListener("DOMContentLoaded", function () {
       lib.area ? TC.el("p", { text: lib.area }) : "",
       TC.el("p", { class: "small muted", text: facts.filter(Boolean).join(" · ") }));
     if (lib.missing) card.append(TC.el("p", { text: "This repository could not be read." }));
+    else if (lib.note) card.append(TC.el("p", { text: lib.note }));
     else if (!lib.needs.length) card.append(TC.el("p", { text: "Nothing to do here." }));
     lib.needs.forEach(function (n) {
       card.append(TC.el("div", { class: "need " + n.kind }, [

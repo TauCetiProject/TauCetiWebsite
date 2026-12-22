@@ -504,16 +504,20 @@ def build(config: dict, tok: str, cache: Path) -> dict:
     for o in config["orgs"]:
         inside[o["id"]] = own = [one(e, group=o["id"]) for e in members[o["id"]]]
         org = {"id": o["id"], "org": o["org"], "name": o["name"], "count": len(own), "lines": sum(l.get("lines", 0) for l in own), "needs": []}
-        late, without = (sum(any(n["kind"] == k for n in l["needs"]) for l in own) for k in ("outdated", "adopt"))
-        if late:
+        late, without = sum(bool(l.get("outdated")) for l in own), sum(not l.get("tauceti") for l in own)
+        if late and "note" not in o:
             org["needs"].append({"kind": "outdated", "text": f"{late} of {len(own)} libraries are on a toolchain older than the last two stable Lean releases.",
                                  "prompt": f"/goal Update the libraries of https://github.com/{o['org']} to the {ctx['target']} toolchain, "
                                            "starting from those the others require, and publish a tag of each."})
-        if without:
+        if without and "note" not in o:
             org["needs"].append({"kind": "adopt", "text": f"{without} of {len(own)} libraries do not depend on Tau Ceti yet.",
                                  "prompt": f"/goal Please add Tau Ceti as a dependency to the libraries of https://github.com/{o['org']}, starting "
                                            "from those the others require. After that's merged, prepare PRs refactoring them to use material from Tau Ceti."})
+        if "note" in o:  # someone is seeing to them
+            for l in [org, *own]:
+                l.update(note=o["note"], needs=[])
         # Outlined once, not once and again in every box.
+        org["outdated"] = late > 0
         org["all_outdated"] = bool(own) and late == len(own)
         org["state"] = "away" if without else "home"
         orgs.append(org)

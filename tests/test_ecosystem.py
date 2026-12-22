@@ -87,6 +87,36 @@ class Reports(unittest.TestCase):
         self.assertEqual(eco.parse_report(issue(body=issue()["body"].replace("2026-12-19", "2099-01-01")))[1]["date"], "2026-12-20")
 
 
+class Announcements(unittest.TestCase):
+    def message(self, content, sender=1, reactions=()):
+        return {"sender_id": sender, "sender_full_name": "Alice", "timestamp": 1797984000, "content": content,
+                "reactions": [{"user_id": u, "emoji_name": e} for u, e in reactions]}
+
+    def test_the_line_is_found_however_it_is_marked_up(self):
+        for text in ["Overlap report for org/Repo, 2026-12-20: https://example.org/r.md", "Hi!\n**Overlap report for `org/Repo`, 2026-12-20:** https://example.org/r.md.",
+                     "Overlap report for [org/Repo](https://github.com/org/Repo), 2026-12-20: [here](https://example.org/r.md)",
+                     "- overlap report for https://github.com/org/Repo, 2026-12-20: <https://example.org/r.md>"]:
+            self.assertEqual(eco.announced(self.message(text), {1}), [("org/repo", {"url": "https://example.org/r.md", "date": "2026-12-20"})], text)
+
+    def test_other_talk_is_not_a_report(self):
+        for text in ["Is there an overlap report for org/repo?", "Overlap report for org/repo: http://example.org", "see https://example.org/r.md"]:
+            self.assertEqual(eco.announced(self.message(text), {1}), [], text)
+
+    def test_date_defaults_to_the_message_and_is_never_later(self):
+        for date in ["", ", 2099-01-01", ", 2026-13-45"]:
+            self.assertEqual(eco.announced(self.message(f"Overlap report for o/r{date}: https://e.org/x"), {1})[0][1]["date"], "2026-12-23")
+
+    def test_someone_trusted_must_write_or_check_it(self):
+        text = "Overlap report for o/r: https://e.org/x"
+        self.assertEqual(eco.announced(self.message(text, 2), {1}), [])
+        self.assertEqual(eco.announced(self.message(text, 2, [(2, "check"), (1, "tada")]), {1}), [])
+        self.assertEqual(len(eco.announced(self.message(text, 2, [(1, "check")]), {1})), 1)
+
+    def test_a_report_in_both_places_is_listed_once(self):
+        merged = eco.merge_reports({"o/r": [{"url": "a", "date": "2026-12-01", "by": "x"}]}, [("o/r", {"url": "a", "date": "2026-12-02"}), ("o/r", {"url": "b", "date": "2026-12-03"})])
+        self.assertEqual([(r["url"], r.get("by")) for r in merged["o/r"]], [("b", None), ("a", "x")])
+
+
 class Graph(unittest.TestCase):
     BOX = [0, 0, 600, 300]
 

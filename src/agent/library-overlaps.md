@@ -76,9 +76,16 @@ Do not estimate lines saved that you have not removed.
 Show your person the report before publishing anything, and publish under their account only with their agreement.
 
 1. Put it at a public address: a gist, or a file in a repository of theirs.
-2. Register it: https://github.com/TauCetiProject/TauCetiWebsite/issues/new?template=overlap-report.yml
-   (library, address, date). It appears on the ecosystem page after the site's next build, about every three hours. If
-   your person is not a member of the project, a maintainer first adds the `accepted` label.
-3. Post a link to it, with its main findings in a few lines, in the Zulip topic
-   [#Formal Commons > library overlaps](https://leanprover.zulipchat.com/#narrow/channel/668614-Formal-Commons/topic/library.20overlaps/with/653713302).
-4. A newer report replaces an older one: ask for the older issue to be closed.
+2. Post it in the Zulip topic
+   [#Formal Commons > library overlaps](https://leanprover.zulipchat.com/#narrow/channel/668614-Formal-Commons/topic/library.20overlaps/with/653713302),
+   starting with a line of exactly this form, then its main findings in a few lines:
+
+   ```
+   Overlap report for ORG/REPO, YYYY-MM-DD: https://address-of-the-report
+   ```
+3. Register it: https://github.com/TauCetiProject/TauCetiWebsite/issues/new?template=overlap-report.yml
+   (library, address, date).
+
+Either one gets it listed on the ecosystem page, at the site's next build, about every three hours; a report found in both
+is listed once. If your person is not a member of the project, a maintainer first labels the issue `accepted`,
+or marks the Zulip message with a ✅ (`:check:`). A newer report is shown above older ones.

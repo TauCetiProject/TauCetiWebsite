@@ -79,8 +79,10 @@ the review app's tests pass against the data repository (`REVIEW_DATA_REPO`).
   a line; one with an `org` draws that GitHub organization's dependency graph (`scripts/ecosystem_graph.py`). Toolchains,
   dependencies and tags are read from GitHub at each build, and private repositories are left out whatever the token can read.
   Overlap reports are open issues of this repository with the label `overlap-report` (there is a form), by members of
-  the project or labelled `accepted`; `src/agent/library-overlaps.md`, served at `/library-overlaps.md`, tells agents how to make
-  one. `zulip_channel` in the drawing is the Zulip topic where the prompts ask for reports to be posted.
+  the project or labelled `accepted`, and lines `Overlap report for org/repo, YYYY-MM-DD: https://…` in the Zulip topic the
+  drawing names (`zulip`), in messages by the users in `accepted_by` or marked :check: by one of them. A channel that is not web-public
+  needs the secrets `ZULIP_EMAIL` and `ZULIP_API_KEY` of a bot subscribed to it; `src/agent/library-overlaps.md`, served at `/library-overlaps.md`, tells agents how to make
+  one.
 - The API documentation stays with TauCeti, whose `api-docs.yml` builds it alongside the library; the
   site links to it at `taucetiproject.github.io/TauCeti/docs/`. Each publication mirrors its
   `facts.json.gz` and matching `SOURCE_SHA` under `/docs/` for existing progress reporters.

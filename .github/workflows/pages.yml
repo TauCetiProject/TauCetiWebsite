@@ -138,6 +138,8 @@ jobs:
       - name: Read the state of the library ecosystem
         env:
           GH_TOKEN: ${{ github.token }}
+          ZULIP_EMAIL: ${{ secrets.ZULIP_EMAIL }}
+          ZULIP_API_KEY: ${{ secrets.ZULIP_API_KEY }}
         run: |
           python3 scripts/ecosystem.py \
             || echo "::warning::the library ecosystem could not be read; the previous file is kept"

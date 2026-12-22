@@ -3,7 +3,7 @@
 
 The drawing is ecosystem/libraries.json, made by hand. This reads each library's toolchain, Lake
 dependencies and tags from GitHub, and the overlap reports people registered (issues labelled
-overlap-report), and works out what each library needs, with a prompt for each need:
+overlap-report) or announced (in a Zulip topic), and works out what each library needs, with a prompt for each need:
 
   outdated   its toolchain is older than the last two stable Lean releases
   adopt      it does not depend on Tau Ceti, and could
@@ -11,11 +11,15 @@ overlap-report), and works out what each library needs, with a prompt for each n
 
 Private repositories are never written, whatever the token can read.
 
+The Zulip topic is read without a key when its channel is web-public, and otherwise as the bot
+$ZULIP_EMAIL with $ZULIP_API_KEY; with neither, only the issues are read.
+
 Usage: GH_TOKEN=... python3 scripts/ecosystem.py [--out data/ecosystem.json]
 """
 from __future__ import annotations
 
 import argparse
+import base64
 import datetime as dt
 import json
 import os
@@ -23,6 +27,8 @@ import re
 import subprocess
 import sys
 import tempfile
+import urllib.error
+import urllib.parse
 import urllib.request
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
@@ -221,6 +227,62 @@ def fetch_reports(repo: str, tok: str) -> dict[str, list[dict]]:
     for parsed in map(parse_report, nodes):
         if parsed:
             out.setdefault(parsed[0], []).append(parsed[1])
+    return out
+
+
+# "Overlap report for org/repo, 2026-12-22: https://...", with or without a date, Markdown links and emphasis.
+ANNOUNCED = re.compile(r"(?im)^\W*overlap report for \W*(?:https://github\.com/)?([\w.-]+/[\w.-]+?)(?:\]\([^)\s]*\))?[`*]*"
+                       r"(?:,? *(\d{4}-\d\d-\d\d))?[`*]*:[ *]*(?:\[[^\]\n]*\]\()?<?(https://[^\s<>\"')]+)")
+
+
+def announced(message: dict, accepted_by: set[int]) -> list[tuple[str, dict]]:
+    """The reports a Zulip message announces, if someone trusted wrote it or marked it with a check. Only the
+    library, address and date are kept: the channel may be private, and this is published."""
+    trusted = {message["sender_id"]} | {r["user_id"] for r in message["reactions"] if r["emoji_name"] in ("check", "check_mark")}
+    if not trusted & accepted_by:
+        return []
+    posted = dt.datetime.fromtimestamp(message["timestamp"], dt.timezone.utc).date().isoformat()
+    out = []
+    for library, date, url in ANNOUNCED.findall(message["content"]):
+        try:
+            date = min(dt.date.fromisoformat(date).isoformat(), posted)
+        except ValueError:
+            date = posted
+        out.append((library.lower(), {"url": url.rstrip(".,;"), "date": date}))
+    return out
+
+
+def fetch_announced(zulip: dict) -> list[tuple[str, dict]]:
+    """The reports announced in the topic. One that cannot be read for want of a key is skipped; any other
+    failure is an error, so that the page keeps the reports it had."""
+    narrow = [{"operator": "channel", "operand": zulip["channel_id"]}, {"operator": "topic", "operand": zulip["topic"]}]
+
+    def read(path, narrow, headers):
+        query = urllib.parse.urlencode({"anchor": "newest", "num_before": 1000, "num_after": 0, "apply_markdown": "false", "narrow": json.dumps(narrow)})
+        with urllib.request.urlopen(urllib.request.Request(f"{zulip['site']}/{path}?{query}", headers=headers), timeout=30) as r:
+            return json.load(r)["messages"]
+    agent = {"User-Agent": "tauceti-website"}
+    email, key = os.environ.get("ZULIP_EMAIL"), os.environ.get("ZULIP_API_KEY")
+    if email and key:
+        login = base64.b64encode(f"{email}:{key}".encode()).decode()
+        messages = read("api/v1/messages", narrow, agent | {"Authorization": f"Basic {login}"})
+    else:
+        try:
+            messages = read("json/messages", [{"operator": "channels", "operand": "web-public"}] + narrow, agent)
+        except urllib.error.HTTPError as e:
+            if e.code not in (400, 401, 403):
+                raise
+            print("::warning::the Zulip channel is not web-public and there is no ZULIP_API_KEY; only registered reports are listed", file=sys.stderr)
+            return []
+    return [r for m in messages for r in announced(m, set(zulip["accepted_by"]))]
+
+
+def merge_reports(registered: dict[str, list[dict]], others: list[tuple[str, dict]]) -> dict[str, list[dict]]:
+    """All reports by library, newest first, each address once; a registered one says more, so it wins."""
+    out = {k: list(v) for k, v in registered.items()}
+    for library, report in others:
+        if all(report["url"] != r["url"] for r in out.setdefault(library, [])):
+            out[library].append(report)
     return {k: sorted(v, key=lambda r: r["date"], reverse=True) for k, v in out.items()}
 
 
@@ -292,9 +354,9 @@ def build(config: dict, tok: str) -> dict:
         chains = list(chains)
     tags = lambda repo: [t["name"] for t in nodes[repo]["tags"]["nodes"]]
     max_age = config["report_max_age_days"]
-    ctx = {"oldest": oldest, "oldest_date": stable[oldest], "zulip": config["zulip_channel"], "max_age": max_age,
+    ctx = {"oldest": oldest, "oldest_date": stable[oldest], "zulip": config["zulip"]["link"], "max_age": max_age,
            "target": upgrade_target(tags("leanprover-community/mathlib4"), tags("TauCetiProject/TauCeti")),
-           "reports": fetch_reports(config["report_repo"], tok),
+           "reports": merge_reports(fetch_reports(config["report_repo"], tok), fetch_announced(config["zulip"])),
            "reports_since": (dt.date.today() - dt.timedelta(days=max_age)).isoformat()}
 
     one = lambda e, **k: describe(e, nodes.get(e["repo"]), ctx, **k)

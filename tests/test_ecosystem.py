@@ -1,6 +1,7 @@
 import importlib.util
 import json
 from pathlib import Path
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -8,6 +9,7 @@ spec = importlib.util.spec_from_file_location("ecosystem", ROOT / "scripts/ecosy
 eco = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(eco)
 import ecosystem_graph as graph  # noqa: E402  (on the path once ecosystem is loaded)
+import ecosystem_layout as place  # noqa: E402
 
 CTX = {"target": "v4.37.0", "oldest": "v4.36.0", "oldest_date": "2026-11-16", "zulip": None, "max_age": 30, "reports_since": "2026-11-21", "reports": {}}
 
@@ -43,9 +45,14 @@ class Needs(unittest.TestCase):
     def test_each_state(self):
         self.assertEqual(self.kinds(lib()), ["unreported"])
         self.assertEqual(self.kinds(lib(tauceti=False, outdated=True)), ["outdated", "adopt"])
+        self.assertEqual(self.kinds(lib(tauceti=False, move={"url": "u"})), ["moving"])
         self.assertEqual(self.kinds(lib(tauceti=False, exempt=True)), [])
         self.assertEqual(self.kinds(lib(reports=[{"date": "2026-12-01"}])), ["reported"])
         self.assertEqual(self.kinds(lib(reports=[{"date": "2026-10-01"}])), ["unreported"])
+
+    def test_the_state_decides_the_look(self):
+        for over, want in [({"exempt": True, "tauceti": False}, "foundation"), ({}, "home"), ({"tauceti": False}, "away"), ({"tauceti": False, "move": {"url": "u"}}, "moving")]:
+            self.assertEqual(eco.state(lib(**over)), want)
 
     def test_zulip_is_named_only_once_there_is_a_channel(self):
         prompt = lambda ctx: eco.needs(lib(), ctx)[0]["prompt"]
@@ -72,6 +79,34 @@ class Repositories(unittest.TestCase):
         self.assertEqual(eco.toolchains_used(past("leanprover/lean4:v4.36.0\n", "leanprover/lean4:v4.36.0", "leanprover/lean4:v4.36.0-rc1", "leanprover/lean4:nightly-2026-01-01")),
                          {"v4.36.0", "v4.36.0-rc1"})
         self.assertEqual(eco.toolchains_used({}), set())
+
+    def test_moving_is_a_live_pull_request_that_adds_tau_ceti(self):
+        pull = lambda n, title, day="2026-12-20": {"number": n, "title": title, "bodyText": "", "url": f"u{n}", "isDraft": False, "updatedAt": day + "T00:00:00Z"}
+        requires = {"toml": {"text": 'git = "https://github.com/TauCetiProject/TauCeti"'}}
+        asked = []
+
+        def graphql(q, t):
+            asked.append(q)
+            if "pullRequests" in q:
+                return {"r0": {"pullRequests": {"nodes": [pull(1, "port a lemma from Tau Ceti"), pull(2, "chore: move to TauCeti"), pull(3, "bump")]}},
+                        "r1": {"pullRequests": {"nodes": [pull(4, "use Tau Ceti", "2026-10-28")]}}, "r2": None}
+            return {"p0": {"toml": {"text": ""}}, "p1": requires}
+        real, eco.graphql = eco.graphql, graphql
+        self.addCleanup(setattr, eco, "graphql", real)
+        self.assertEqual(eco.moves(["o/a", "o/b", "o/c"], "2026-11-22", ""), {"o/a": {"url": "u2", "title": "chore: move to TauCeti", "draft": False}})
+        self.assertIn("refs/pull/2/head:lakefile.toml", asked[1])
+
+    def test_lines_are_sampled_once_and_the_sample_kept(self):
+        calls = []
+        real, eco.sample = eco.sample, lambda r: calls.append(r) or {"o/a": 40.0, "o/b": None}[r]
+        self.addCleanup(setattr, eco, "sample", real)
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp) / "cache/lines.json"
+            self.assertEqual(eco.bytes_per_line(["o/a", "o/b"], cache), {"o/a": 40.0})
+            self.assertEqual(eco.bytes_per_line(["o/a", "o/b"], cache), {"o/a": 40.0})
+            self.assertEqual(calls, ["o/a", "o/b", "o/b"], "one that failed is tried again")
+            self.assertEqual(eco.bytes_per_line(["o/a"], cache, days=-1), {"o/a": 40.0})
+            self.assertEqual(calls[3:], ["o/a"], "and an old sample is taken again")
 
     def test_requirements_carry_their_commits(self):
         rev = "a" * 40
@@ -146,16 +181,47 @@ class Graph(unittest.TestCase):
 
 
 class Drawing(unittest.TestCase):
-    def test_boxes_are_inside_the_drawing_and_apart(self):
+    def libraries(self, cells=12, away=20):
+        make = lambda i, size, *uses, **k: {"id": i, "size": size, "uses": list(uses)} | k
+        return ([make(i, "base") for i in ("mathlib", "cslib", "tauceti", "physlib")]
+                + [make("papers", "cell", "tauceti", papers_above=True), make("both", "large", "cslib", "tauceti"), make("physics", "cell", "tauceti", "physlib"),
+                   make("cs", "large", "cslib"), make("p", "large"), make("q", "large")]
+                + [make(f"c{i}", "cell", "tauceti") for i in range(cells)] + [make(f"o{i}", "cell") for i in range(away)] + [make(f"s{i}", "cell", "cslib") for i in range(3)]
+                + [make(str(y), "tiny", "tauceti", year=y) for y in [1499, 1500, 1900, 1910, *range(1920, 2000, 10), *range(2000, 2027)]])
+
+    def check(self, libs):
+        orgs = [{"id": "org"}]
+        d = place.arrange(libs, orgs)
+        for i, a in enumerate(libs + orgs):
+            x, y, w, h = a["box"]
+            self.assertTrue(-0.2 <= x and 0 <= y and x + w <= d["size"][0] + 0.2 and y + h <= d["size"][1] + 0.2 and w > 25 and h > 25, a)
+            for b in (libs + orgs)[:i]:
+                X, Y, W, H = b["box"]
+                self.assertFalse(x < X + W - 0.2 and X < x + w - 0.2 and y < Y + H - 0.2 and Y < y + h - 0.2, f"{a} overlaps {b}")
+        self.assertEqual(d["views"][-1] + d["view_width"], d["size"][0], "the last view ends where the drawing does")
+        return {l["id"]: l["box"] for l in libs}, d
+
+    def test_nothing_overlaps_as_libraries_come_and_go(self):
+        for cells, away in [(12, 20), (0, 0), (1, 1), (30, 45)]:
+            self.check(self.libraries(cells, away))
+        self.check([l for l in self.libraries() if l["id"] not in ("both", "physics", "cs", "p", "q", "s0", "s1", "s2")])
+        self.check(self.libraries() + [{"id": f"x{i}", "size": "cell", "uses": u} for i, u in enumerate([["physlib"], ["cslib", "tauceti"], ["tauceti", "physlib"]])]
+                   + [{"id": "moved", "size": "large", "uses": ["tauceti"]}])
+
+    def test_a_library_is_over_what_it_uses(self):
+        at, d = self.check(self.libraries())
+        over = lambda i, f: at[i][0] < at[f][0] + at[f][2] and at[f][0] < at[i][0] + at[i][2]
+        for i, want in [("cs", {"cslib"}), ("both", {"cslib", "tauceti"}), ("c0", {"tauceti"}), ("2026", {"tauceti"}), ("physics", {"tauceti", "physlib"}), ("p", set())]:
+            self.assertEqual({f for f in ("cslib", "tauceti", "physlib") if over(i, f)}, want, i)
+        self.assertGreater(at["p"][0], d["frontier_x"])
+
+    def test_the_file_names_each_library_once_and_places_none(self):
         c = json.loads((ROOT / "ecosystem/libraries.json").read_text())
-        boxes = [(e["id"], *e["box"]) for e in c["libraries"] + c["panels"] + [c["years"]]]
-        for i, (a, x, y, w, h) in enumerate(boxes):
-            self.assertTrue(0 <= x and 0 <= y and x + w <= c["size"][0] and y + h <= c["size"][1], a)
-            for b, X, Y, W, H in boxes[:i]:
-                self.assertFalse(x < X + W and X < x + w and y < Y + H and Y < y + h, f"{a} overlaps {b}")
-        self.assertEqual(c["views"][-1]["x"] + c["view_width"], c["size"][0], "the last view ends where the drawing does")
-        ids = [e["id"] for e in c["libraries"]] + [l["id"] for p in c["panels"] for l in p.get("libraries", [])]
-        self.assertEqual(len(ids), len(set(ids)))
+        libs = c["foundations"] + c["libraries"]
+        self.assertEqual(len(libs), len({l["id"] for l in libs}))
+        self.assertEqual(len(libs), len({l["repo"].lower() for l in libs}))
+        for l in libs:
+            self.assertLessEqual(set(l), {"id", "repo", "name", "area", "size", "path", "young"}, l["id"])
 
 
 if __name__ == "__main__":

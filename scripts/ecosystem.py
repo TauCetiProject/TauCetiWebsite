@@ -1,11 +1,20 @@
 #!/usr/bin/env python3
 """Generate data/ecosystem.json, the state of every library drawn on ecosystem.html.
 
-The drawing is ecosystem/libraries.json, made by hand. This reads each library's toolchain, Lake
-dependencies and tags from GitHub, and the overlap reports people registered (issues labelled
-overlap-report) or announced (in a Zulip topic), and works out what each library needs, with a prompt for each need:
+The libraries are named in ecosystem/libraries.json. This reads each one's toolchain, Lake dependencies,
+size and tags from GitHub, and the overlap reports people registered (issues labelled overlap-report) or
+announced (in a Zulip topic). From these come its place on the map (ecosystem_layout.py), its state, which
+decides how it looks (ecosystem.css):
+
+  foundation  Mathlib, CSLib, Tau Ceti, PhysLib
+  home        it depends on Tau Ceti
+  moving      it does not yet, and an open pull request, updated lately, adds the dependency
+  away        neither
+
+and what it needs, with a prompt for each need:
 
   outdated   its toolchain is older than the last two stable Lean releases
+  moving     that pull request, to be landed
   adopt      it does not depend on Tau Ceti, and could
   overlaps   it depends on Tau Ceti; the overlap reports known for it, or that there is no recent one
 
@@ -13,6 +22,9 @@ Private repositories are never written, whatever the token can read.
 
 The Zulip topic is read without a key when its channel is web-public, and otherwise as the bot
 $ZULIP_EMAIL with $ZULIP_API_KEY; with neither, only the issues are read.
+
+Lines of code are the bytes of Lean GitHub reports, at every run, over the bytes per line of a sample of the
+library's files, which is kept in data/cache and taken again after a month.
 
 Usage: GH_TOKEN=... python3 scripts/ecosystem.py [--out data/ecosystem.json]
 """
@@ -26,7 +38,9 @@ import os
 import re
 import subprocess
 import sys
+import tarfile
 import tempfile
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -36,10 +50,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ecosystem_graph import layout  # noqa: E402
+from ecosystem_layout import arrange  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 SITE = "https://taucetiproject.org/"
 BATCH = 12
+LAKE = (("toml", "lakefile.toml"), ("lean", "lakefile.lean"), ("manifest", "lake-manifest.json"))
 ACCEPTED = {"OWNER", "MEMBER", "COLLABORATOR"}
 YEAR_NAME = re.compile(r"(pre)?\d{4}s?")
 VERSION = re.compile(r"v(\d+)\.(\d+)\.(\d+)(?:-rc(\d+))?$")
@@ -97,10 +113,9 @@ def is_outdated(toolchain: str | None, oldest: str, oldest_date: str) -> bool | 
 def repo_query(repo: str, path: str = "") -> str:
     owner, name = repo.split("/")
     chain = json.dumps(path + "lean-toolchain")
-    files = " ".join(f'{k}: object(expression: {json.dumps(f"HEAD:{path}{f}")}) {{ ... on Blob {{ text }} }}' for k, f in
-                     (("toolchain", "lean-toolchain"), ("toml", "lakefile.toml"), ("lean", "lakefile.lean"), ("manifest", "lake-manifest.json")))
+    files = " ".join(f'{k}: object(expression: {json.dumps(f"HEAD:{path}{f}")}) {{ ... on Blob {{ text }} }}' for k, f in (("toolchain", "lean-toolchain"), *LAKE))
     return (f"repository(owner: {json.dumps(owner)}, name: {json.dumps(name)}) {{ nameWithOwner description isPrivate isArchived "
-            f"stargazerCount pushedAt tags: refs(refPrefix: \"refs/tags/\", query: \"v4.\", first: 100, "
+            f"stargazerCount pushedAt languages(first: 20, orderBy: {{field: SIZE, direction: DESC}}) {{ edges {{ size node {{ name }} }} }} tags: refs(refPrefix: \"refs/tags/\", query: \"v4.\", first: 100, "
             f"orderBy: {{field: TAG_COMMIT_DATE, direction: DESC}}) {{ nodes {{ name }} }} {files} "
             f"past: defaultBranchRef {{ target {{ ... on Commit {{ history(path: {chain}, first: 40) {{ nodes {{ file(path: {chain}) {{ object "
             f"{{ ... on Blob {{ text }} }} }} }} }} }} }} }} }}")
@@ -126,6 +141,68 @@ def toolchains_used(node: dict) -> set[str]:
     return {t.strip().split(":")[-1] for t in texts if version(t)}
 
 
+def lean_bytes(node: dict) -> int:
+    return sum(e["size"] for e in (node.get("languages") or {}).get("edges", []) if e["node"]["name"].startswith("Lean"))
+
+
+def moves(repos: list[str], since: str, tok: str) -> dict[str, dict]:
+    """The open pull request of each repository that adds Tau Ceti to its dependencies, where there is one:
+    of those that mention Tau Ceti and were updated since then, the latest whose own Lake files require it."""
+    named, out = [], {}
+    ask = lambda parts: graphql("query {" + " ".join(parts) + "}", tok)
+    of = lambda repo: "repository(owner: {}, name: {})".format(*map(json.dumps, repo.split("/")))
+    for i in range(0, len(repos), 25):
+        data = ask([f"r{j}: {of(r)} {{ pullRequests(states: OPEN, first: 40, orderBy: {{field: UPDATED_AT, direction: DESC}}) "
+                    "{ nodes { number title bodyText url isDraft updatedAt } } }" for j, r in enumerate(repos[i:i + 25])])
+        for j, r in enumerate(repos[i:i + 25]):
+            named += [(r, p) for p in ((data.get(f"r{j}") or {}).get("pullRequests") or {}).get("nodes", [])
+                      if p["updatedAt"][:10] >= since and re.search(r"(?i)\btau\s?ceti", p["title"] + "\n" + p["bodyText"])]
+    for i in range(0, len(named), 25):
+        part = named[i:i + 25]
+        data = ask([f"p{j}: {of(r)} {{ " + " ".join(f'{k}: object(expression: "refs/pull/{p["number"]}/head:{f}") {{ ... on Blob {{ text }} }}' for k, f in LAKE) + " }"
+                    for j, (r, p) in enumerate(part)])
+        for j, (r, p) in enumerate(part):
+            if r not in out and "tauceti" in packages(data.get(f"p{j}") or {}):
+                out[r] = {"url": p["url"], "title": p["title"], "draft": p["isDraft"]}
+    return out
+
+
+def sample(repo: str, enough: int = 20_000_000, seconds: float = 25) -> float | None:
+    """Bytes per line of a repository's Lean files, from the first of them in its archive."""
+    size = lines = 0
+    end = time.monotonic() + seconds
+    try:
+        with urllib.request.urlopen(f"https://codeload.github.com/{repo}/tar.gz/HEAD", timeout=20) as r, tarfile.open(fileobj=r, mode="r|gz") as tar:
+            for f in tar:
+                if f.isfile() and f.name.endswith(".lean"):
+                    text = tar.extractfile(f).read()
+                    size, lines = size + len(text), lines + text.count(b"\n")
+                if size >= enough or time.monotonic() > end:
+                    break
+    except (OSError, tarfile.TarError, EOFError) as e:
+        print(f"::warning::{repo} could not be sampled for its lines: {e}", file=sys.stderr)
+    return round(size / lines, 2) if lines else None
+
+
+def bytes_per_line(repos: list[str], cache: Path, seconds: float = 60, days: int = 30) -> dict[str, float]:
+    """From the cache, after sampling the libraries that are new or were sampled longest ago, for a limited
+    time; the others wait for the next run, a new one without its lines until then."""
+    try:
+        known = json.loads(cache.read_text())
+    except (OSError, ValueError):
+        known = {}
+    today, end = dt.date.today(), time.monotonic() + seconds
+    due = sorted((r for r in repos if r not in known or known[r]["date"] < (today - dt.timedelta(days=days)).isoformat()),
+                 key=lambda r: known.get(r, {}).get("date", ""))
+    with ThreadPoolExecutor(8) as ex:
+        for repo, ratio in zip(due, ex.map(lambda r: sample(r) if time.monotonic() < end else None, due)):
+            if ratio:
+                known[repo] = {"date": today.isoformat(), "bytes_per_line": ratio}
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    cache.write_text(json.dumps({r: known[r] for r in sorted(known) if r in repos}, indent=1) + "\n")
+    return {r: known[r]["bytes_per_line"] for r in repos if r in known}
+
+
 def requirements(node: dict, org: str) -> dict[str, str]:
     """The repositories of the same organization its lakefile requires, in lower case, with the commits."""
     text = lambda k: (node.get(k) or {}).get("text") or ""
@@ -149,15 +226,15 @@ def pin_dates(org: str, pins: dict[tuple[str, str], str], tok: str) -> dict[tupl
     return out
 
 
-def draw_org(panel: dict, nodes: dict[str, dict], tok: str) -> None:
-    """Place an organization's libraries as their dependency graph."""
-    libs = {l["id"]: l for l in panel["libraries"]}
+def draw_org(panel: dict, libraries: list[dict], nodes: dict[str, dict], tok: str) -> None:
+    """Place an organization's libraries, as their dependency graph, in its box."""
+    libs = {l["id"]: l for l in libraries}
     pins = {(i, d): rev for i, l in libs.items() for d, rev in requirements(nodes[l["repo"]], panel["org"]).items() if d in libs and d != i}
     deps = {i: {d for a, d in pins if a == i} for i in libs}
     x, y, w, h = panel["box"]
-    graph = layout(deps, pin_dates(panel["org"], pins, tok), [x + 14, y + 48, w - 28, h - 64])
+    graph = layout(deps, pin_dates(panel["org"], pins, tok), [x + 14, y + 44, w - 28, h - 60])
     for i, l in libs.items():
-        l["at"] = graph["at"][i]
+        l["box"] = graph["at"][i]
         l["name"] = l["name"].replace("-", " ").capitalize()
     panel["edges"] = graph["edges"]
 
@@ -308,6 +385,10 @@ def needs(lib: dict, ctx: dict) -> list[dict]:
                     "prompt": f"/goal Update {repo} to the {ctx['target']} toolchain, and publish a tag."})
     if lib.get("exempt") or lib.get("period"):
         return out
+    if lib.get("move"):
+        out.append({"kind": "moving", "text": "An open pull request moves it to Tau Ceti:",
+                    "prompt": f"/goal Please help land {lib['move']['url']}, which adds Tau Ceti as a dependency to {repo}: review it, and fix what its CI and reviewers find."})
+        return out
     if not lib["tauceti"]:
         out.append({"kind": "adopt", "text": "Does not depend on Tau Ceti yet.",
                     "prompt": f"/goal Please add Tau Ceti as a dependency to {repo}. After that's merged, prepare PRs refactoring "
@@ -325,88 +406,103 @@ def needs(lib: dict, ctx: dict) -> list[dict]:
     return out
 
 
+def state(lib: dict) -> str:
+    """Which of the four looks a library has; see the top of this file."""
+    return "foundation" if lib.get("exempt") else "home" if lib.get("tauceti") else "moving" if lib.get("move") else "away"
+
+
 def describe(entry: dict, node: dict | None, ctx: dict, **extra) -> dict:
-    """One library of the output, from its place on the page and what GitHub says of it."""
-    lib = {k: entry[k] for k in ("id", "repo", "name", "area", "box", "role", "style") if k in entry} | extra
-    if entry.get("tauceti") == "exempt":
-        lib["exempt"] = True
+    """One library of the output, but for its place, from its entry and what GitHub says of it."""
+    lib = {k: entry[k] for k in ("id", "repo", "name", "area", "size") if k in entry} | extra
     if node is None:
-        return lib | {"missing": True, "needs": []}
+        return lib | {"missing": True, "needs": [], "state": state(lib)}
     chain = extra.get("toolchain") or ((node.get("toolchain") or {}).get("text") or "").strip().split(":")[-1] or None
     used = packages(node)
     lib.update(toolchain=chain, outdated=bool(is_outdated(chain, ctx["oldest"], ctx["oldest_date"])),
                tauceti=extra.get("tauceti", "tauceti" in used), uses=sorted(used & {"mathlib", "tauceti", "cslib", "physlib"}),
                stars=node["stargazerCount"], pushed=node["pushedAt"][:10], description=node["description"],
                tagged=chain in {t["name"] for t in node["tags"]["nodes"]}, reports=ctx["reports"].get(entry["repo"].lower(), []))
-    lib["needs"] = needs(lib, ctx)
+    if entry["repo"] in ctx["moves"] and not lib["tauceti"] and not lib.get("exempt"):
+        lib["move"] = ctx["moves"][entry["repo"]]
+    if ratio := ctx["bytes_per_line"].get(entry["repo"]):
+        lib["lines"] = round(lean_bytes(node) / ratio)
+    lib["needs"], lib["state"] = needs(lib, ctx), state(lib)
     return lib
 
 
-def build(config: dict, tok: str) -> dict:
+def build(config: dict, tok: str, cache: Path) -> dict:
     lean = graphql('query { repository(owner: "leanprover", name: "lean4") { releases(first: 60, orderBy: {field: CREATED_AT, direction: DESC}) '
                    '{ nodes { tagName isPrerelease publishedAt } } } }', tok)["repository"]["releases"]["nodes"]
     stable = {r["tagName"]: r["publishedAt"][:10] for r in lean if not r["isPrerelease"]}
     oldest = oldest_supported(list(stable))
 
-    panels = []
-    for p in config["panels"]:
-        libs = p.get("libraries")
-        if "org" in p:
-            libs = [{"id": r["name"].lower(), "repo": r["nameWithOwner"], "name": r["name"]} for r in org_repos(p["org"], tok)
-                    if not any(r["name"].startswith(x) for x in p.get("exclude", []))]
-        panels.append(p | {"libraries": libs})
-    y = config["years"]
+    members = {o["id"]: [{"id": r["name"].lower(), "repo": r["nameWithOwner"], "name": r["name"].replace("-", " ").capitalize(), "size": "node"}
+                         for r in org_repos(o["org"], tok) if not any(r["name"].startswith(x) for x in o.get("exclude", []))] for o in config["orgs"]}
+    y = config["papers"]
     periods = [r for r in org_repos(y["org"], tok) if r["name"].startswith(y["prefix"]) and YEAR_NAME.fullmatch(r["name"].removeprefix(y["prefix"]))]
 
-    entries = config["libraries"] + [e for p in panels for e in p["libraries"]]
+    foundations = [e | {"size": "base"} for e in config["foundations"]]
+    named = [{"size": "cell"} | e for e in config["libraries"]]
+    entries = foundations + named + [e for m in members.values() for e in m]
     wanted = [(e["repo"], e.get("path", "")) for e in entries] + [(r["nameWithOwner"], "") for r in periods]
     with ThreadPoolExecutor(8) as ex:
         chains = ex.map(paper_toolchains, [r["nameWithOwner"] for r in periods])
         nodes = fetch_repos(wanted, tok)
-        chains = list(chains)
+        # An organization's libraries are its repositories with a Lean toolchain at the root.
+        members = {o: [e for e in m if (nodes.get(e["repo"]) or {}).get("toolchain")] for o, m in members.items()}
+        pulls = ex.submit(moves, [e["repo"] for e in named + [e for m in members.values() for e in m] if "tauceti" not in packages(nodes.get(e["repo"]) or {})],
+                          (dt.date.today() - dt.timedelta(days=config["move_max_age_days"])).isoformat(), tok)
+        ratios = ex.submit(bytes_per_line, [r for r in dict.fromkeys(w[0] for w in wanted) if r in nodes and lean_bytes(nodes[r])], cache)
+        chains, pulls, ratios = list(chains), pulls.result(), ratios.result()
     # A library belongs on the map once it has kept up with Lean for a while. This only warns: the drawing is made by hand.
-    for e in config["libraries"] + [e for p in config["panels"] for e in p.get("libraries", [])]:
+    for e in foundations + named:
         used = toolchains_used(nodes[e["repo"]]) if e["repo"] in nodes else None
         if used is not None and len(used) < config["min_toolchains"] and not e.get("young"):
             print(f"::warning::{e['repo']} has been on {len(used)} Lean toolchains, fewer than {config['min_toolchains']}", file=sys.stderr)
     tags = lambda repo: [t["name"] for t in nodes[repo]["tags"]["nodes"]]
     max_age = config["report_max_age_days"]
-    ctx = {"oldest": oldest, "oldest_date": stable[oldest], "zulip": config["zulip"]["link"], "max_age": max_age,
+    ctx = {"moves": pulls, "bytes_per_line": ratios, "oldest": oldest, "oldest_date": stable[oldest], "zulip": config["zulip"]["link"], "max_age": max_age,
            "target": upgrade_target(tags("leanprover-community/mathlib4"), tags("TauCetiProject/TauCeti")),
            "reports": merge_reports(fetch_reports(config["report_repo"], tok), fetch_announced(config["zulip"])),
            "reports_since": (dt.date.today() - dt.timedelta(days=max_age)).isoformat()}
 
     one = lambda e, **k: describe(e, nodes.get(e["repo"]), ctx, **k)
-    out_panels = []
-    for p in panels:
-        # An organization's libraries are its repositories with a Lean toolchain at the root.
-        libs = [one(e) for e in p["libraries"] if "org" not in p or (nodes.get(e["repo"]) or {}).get("toolchain")]
-        panel = {k: p[k] for k in ("id", "title", "box", "columns", "org") if k in p} | {"libraries": libs, "needs": []}
-        if "org" in p:
-            late, without = (sum(1 for l in libs if any(n["kind"] == k for n in l["needs"])) for k in ("outdated", "adopt"))
-            if late:
-                panel["needs"].append({"kind": "outdated", "text": f"{late} of {len(libs)} libraries are on a toolchain older than the last two stable Lean releases.",
-                                       "prompt": f"/goal Update the libraries of https://github.com/{p['org']} to the {ctx['target']} toolchain, "
-                                                 "starting from those the others require, and publish a tag of each."})
-            if without:
-                panel["needs"].append({"kind": "adopt", "text": f"{without} of {len(libs)} libraries do not depend on Tau Ceti yet.",
-                                       "prompt": f"/goal Please add Tau Ceti as a dependency to the libraries of https://github.com/{p['org']}, starting "
-                                                 "from those the others require. After that's merged, prepare PRs refactoring them to use material from Tau Ceti."})
-            draw_org(panel, nodes, tok)
-        out_panels.append(panel)
-    years = []
+    libs = [one(e, exempt=True) for e in foundations] + [one(e) for e in named]
+    for l in libs:
+        if l["id"] == y["library"]:
+            l["papers_above"] = True
     for r, chain in sorted(zip(periods, chains), key=lambda rc: period_order(rc[0]["name"].removeprefix(y["prefix"]))):
         if not chain:  # a year with no papers yet
             continue
         label = r["name"].removeprefix(y["prefix"])
-        entry = {"id": r["name"], "repo": r["nameWithOwner"], "name": label}
         # The oldest toolchain any of its papers is on: each paper is a package of its own.
-        oldest_chain = min(chain, key=lambda c: version(c) or (0,))
-        years.append(one(entry, toolchain=oldest_chain, tauceti=True, period=True, papers=sum(chain.values())))
+        libs.append(one({"id": r["name"], "repo": r["nameWithOwner"], "name": label, "size": "tiny"}, toolchain=min(chain, key=lambda c: version(c) or (0,)),
+                        tauceti=True, period=True, papers=sum(chain.values()), year=period_order(label)))
+    orgs, inside = [], {}
+    for o in config["orgs"]:
+        inside[o["id"]] = own = [one(e, group=o["id"]) for e in members[o["id"]]]
+        org = {"id": o["id"], "org": o["org"], "name": o["name"], "count": len(own), "lines": sum(l.get("lines", 0) for l in own), "needs": []}
+        late, without = (sum(any(n["kind"] == k for n in l["needs"]) for l in own) for k in ("outdated", "adopt"))
+        if late:
+            org["needs"].append({"kind": "outdated", "text": f"{late} of {len(own)} libraries are on a toolchain older than the last two stable Lean releases.",
+                                 "prompt": f"/goal Update the libraries of https://github.com/{o['org']} to the {ctx['target']} toolchain, "
+                                           "starting from those the others require, and publish a tag of each."})
+        if without:
+            org["needs"].append({"kind": "adopt", "text": f"{without} of {len(own)} libraries do not depend on Tau Ceti yet.",
+                                 "prompt": f"/goal Please add Tau Ceti as a dependency to the libraries of https://github.com/{o['org']}, starting "
+                                           "from those the others require. After that's merged, prepare PRs refactoring them to use material from Tau Ceti."})
+        # Outlined once, not once and again in every box.
+        org["all_outdated"] = bool(own) and late == len(own)
+        org["state"] = "away" if without else "home"
+        orgs.append(org)
+    drawing = arrange(libs, orgs)
+    for org in orgs:
+        draw_org(org, inside[org["id"]], nodes, tok)
+        libs += inside[org["id"]]
     return {"generated_at": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "lean": {"latest": max(stable, key=version), "oldest_supported": oldest, "target": ctx["target"]},
-            "report_max_age_days": max_age, **{k: config[k] for k in ("size", "views", "view_width", "frontier_x")},
-            "libraries": [one(e) for e in config["libraries"]], "panels": out_panels, "years": {"box": y["box"], "libraries": years}}
+            "report_max_age_days": max_age, **drawing, "views": [v | {"x": at} for v, at in zip(config["views"], drawing["views"])],
+            "libraries": libs, "orgs": orgs}
 
 
 def main() -> None:
@@ -414,8 +510,8 @@ def main() -> None:
     ap.add_argument("--out", type=Path, default=ROOT / "data/ecosystem.json")
     ap.add_argument("--config", type=Path, default=ROOT / "ecosystem/libraries.json")
     args = ap.parse_args()
-    data = build(json.loads(args.config.read_text()), token())
-    libs = data["libraries"] + [l for p in data["panels"] for l in p["libraries"]] + data["years"]["libraries"]
+    data = build(json.loads(args.config.read_text()), token(), args.out.parent / "cache/ecosystem-lines.json")
+    libs = data["libraries"]
     for l in libs:
         if l.get("missing"):
             print(f"::warning::{l['repo']} is gone or private; the map shows it without a state", file=sys.stderr)

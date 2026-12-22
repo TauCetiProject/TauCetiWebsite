@@ -13,18 +13,18 @@ const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'tauceti-ecosystem-'));
 const output = path.join(temp, 'site'), data = path.join(temp, 'data');
 fs.mkdirSync(data);
-const lib = (id, box, needs = [], over = {}) => ({ id, repo: 'org/' + id, name: id, area: 'Area of ' + id, box, toolchain: 'v4.37.0', stars: 5, pushed: '2026-12-01',
+const lib = (id, box, needs = [], over = {}) => ({ size: 'cell', state: needs.includes('adopt') ? 'away' : needs.includes('moving') ? 'moving' : 'home', lines: 1234567, id, repo: 'org/' + id, name: id, area: 'Area of ' + id, box, toolchain: 'v4.37.0', stars: 5, pushed: '2026-12-01',
   reports: [], needs: needs.map(kind => ({ kind, text: 'Text ' + kind, prompt: `/goal ${kind} org/${id}` })), ...over });
 fs.writeFileSync(path.join(data, 'ecosystem.json'), JSON.stringify({
   generated_at: new Date().toISOString(), lean: { latest: 'v4.37.1', oldest_supported: 'v4.36.0', target: 'v4.37.0' }, report_max_age_days: 30, size: [2400, 900], view_width: 1400, frontier_x: 1400,
-  views: [{ id: 'on', label: 'On', x: 0 }, { id: 'off', label: 'Off', x: 1000 }],
-  libraries: [lib('base', [0, 800, 2400, 90], [], { style: 'gold', role: 'foundation' }), lib('late', [20, 650, 280, 100], ['outdated', 'adopt']), lib('far', [2000, 650, 300, 100], ['adopt']),
-    lib('told', [320, 650, 300, 100], ['reported'], { reports: [{ url: 'https://example.org/report', date: '2026-12-10', by: 'alice' }] })],
-  panels: [{ id: 'p', title: 'Panel', box: [640, 500, 300, 200], columns: 2, libraries: [lib('cell', null, ['unreported'])] },
-    { id: 'o', title: 'Org', org: 'Org', box: [0, 40, 600, 300], needs: [{ kind: 'outdated', text: 'All', prompt: '/goal all' }],
-      edges: [{ from: 'n1', to: 'n2', points: [[100, 100], [100, 200]] }],
-      libraries: [lib('n1', null, ['outdated'], { at: [55, 200, 90, 27] }), lib('n2', null, ['outdated'], { at: [55, 90, 90, 27] })] }],
-  years: { box: [700, 40, 300, 160], libraries: [lib('2024', null), lib('pre1500', null)] },
+  signpost: [1200, 26], views: [{ id: 'on', label: 'On', x: 0 }, { id: 'off', label: 'Off', x: 1000 }],
+  libraries: [lib('base', [0, 800, 2400, 90], [], { size: 'base', state: 'foundation' }), lib('late', [20, 650, 280, 100], ['outdated', 'adopt'], { size: 'large' }), lib('far', [2000, 650, 300, 100], ['adopt'], { size: 'large' }),
+    lib('told', [320, 650, 300, 100], ['reported'], { size: 'large', reports: [{ url: 'https://example.org/report', date: '2026-12-10', by: 'alice' }] }),
+    lib('going', [700, 650, 200, 100], ['outdated', 'moving'], { move: { url: 'https://github.com/org/going/pull/7', title: 'move to Tau Ceti' } }), lib('cell', [640, 530, 140, 66], ['unreported']),
+    lib('n1', [55, 200, 90, 27], ['outdated'], { size: 'node', group: 'o' }), lib('n2', [55, 90, 90, 27], ['outdated'], { size: 'node', group: 'o' }),
+    lib('2024', [700, 40, 60, 40], [], { size: 'tiny', papers: 4084 }), lib('pre1500', [770, 40, 60, 40], [], { size: 'tiny', papers: 1 })],
+  orgs: [{ id: 'o', name: 'Org', org: 'Org', count: 2, state: 'away', all_outdated: true, box: [0, 40, 600, 300], needs: [{ kind: 'outdated', text: 'All', prompt: '/goal all' }],
+    edges: [{ from: 'n1', to: 'n2', points: [[100, 100], [100, 200]] }] }],
 }));
 const built = spawnSync('python3', ['scripts/build_site.py', '--out', output, '--data', data], { cwd: root, encoding: 'utf8' });
 assert.equal(built.status, 0, built.stderr);
@@ -53,14 +53,24 @@ try {
   assert.equal(await at('told').locator('.mark.reported').count(), 1);
   assert.equal(await at('o').locator('.edge').count(), 1, 'the organization is outlined');
   assert.equal(await at('n1').locator('.edge').count(), 0, 'and not each library, when all need the same');
+  assert.deepEqual(await at('going').locator('.edge').evaluateAll(es => es.map(e => e.getAttribute('class'))), ['edge outdated', 'edge moving'], 'both outlines, one inside the other');
+  assert.equal(await at('2024').locator('.area').textContent(), '4,084 papers');
+  assert.equal(await at('pre1500').locator('.area').textContent(), '1 paper');
   assert.match(await page.locator('.nav-menu a[aria-current=page]').textContent(), /Library Ecosystem/);
 
   await at('late').hover();
   await card.waitFor({ state: 'visible' });
   assert.deepEqual(await card.locator('pre code').allTextContents(), ['/goal outdated org/late', '/goal adopt org/late']);
+  assert.match(await card.textContent(), /1\.2MLOC/);
   await card.hover();
   await page.waitForTimeout(400);
   assert.ok(await card.isVisible(), 'the card stays while the pointer is on it, to copy from');
+  await page.mouse.move(1390, 5);
+  await card.waitFor({ state: 'hidden' });
+
+  await at('going').hover();
+  await card.waitFor({ state: 'visible' });
+  assert.equal(await card.locator('.need.moving a').getAttribute('href'), 'https://github.com/org/going/pull/7');
   await page.mouse.move(1390, 5);
   await card.waitFor({ state: 'hidden' });
 
@@ -75,7 +85,9 @@ try {
   assert.ok(!await inside('far'));
   assert.equal(await at('base').locator('.name').count(), 2, 'the foundation is named in both views');
   await page.locator('.eco-switch button', { hasText: 'Off' }).click();
-  await page.waitForTimeout(900);
+  const passed = new Set();
+  for (let i = 0; i < 12; i++) { passed.add(Math.round(await page.evaluate(() => new DOMMatrix(getComputedStyle(document.querySelector('.eco-slide')).transform).m41))); await page.waitForTimeout(90); }
+  assert.ok(passed.size >= 4, 'the map slides across: ' + [...passed]);
   assert.ok(await inside('far') && !await inside('late'), 'the switch moves to the other view');
   await page.locator('#eco-list button', { hasText: 'org/late' }).click();
   assert.ok(await inside('late'), 'and a library chosen from the list brings its own view');
@@ -94,12 +106,11 @@ try {
   const box = await card.boundingBox();
   assert.ok(box.x >= 0 && box.x + box.width <= 390, 'the card fits a phone: ' + JSON.stringify(box));
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'only the map scrolls sideways');
-  // The real drawing: what everything rests on is on a laptop's screen without scrolling, in both views.
-  const drawing = JSON.parse(fs.readFileSync(path.join(root, 'ecosystem', 'libraries.json'), 'utf8'));
-  const { size, views, view_width, frontier_x } = drawing;
-  fs.writeFileSync(path.join(output, 'data', 'ecosystem.json'), JSON.stringify({ ...JSON.parse(fs.readFileSync(path.join(data, 'ecosystem.json'), 'utf8')),
-    size, views, view_width, frontier_x, panels: [], years: { box: drawing.years.box, libraries: [lib('2024', null), lib('pre1500', null)] },
-    libraries: drawing.libraries.map(l => lib(l.id, l.box, [], { style: l.style, role: l.role })) }));
+  // What everything rests on is on a laptop's screen without scrolling, in both views, whatever the drawing's own height.
+  const drawn = JSON.parse(fs.readFileSync(path.join(data, 'ecosystem.json'), 'utf8'));
+  const foundation = (id, box) => lib(id, box, [], { size: 'base', state: 'foundation' });
+  fs.writeFileSync(path.join(output, 'data', 'ecosystem.json'), JSON.stringify({ ...drawn, size: [2536, 660], views: [drawn.views[0], { ...drawn.views[1], x: 1136 }],
+    orgs: [], libraries: [foundation('mathlib', [0, 592, 2536, 68]), foundation('tauceti', [362, 450, 828, 132])] }));
   await page.setViewportSize({ width: 1440, height: 800 });
   await page.goto('about:blank');
   await page.goto(url);

@@ -74,15 +74,30 @@ the review app's tests pass against the data repository (`REVIEW_DATA_REPO`).
   - `ci-current.json`: running and queued CI jobs, and the CI service's current chart URLs. The CI
     manifest's CORS policy admits only taucetiproject.org, so it is copied at build time.
 - `scripts/ecosystem.py` generates `data/ecosystem.json` for `ecosystem.html`, the map of libraries built on
-  Mathlib and Tau Ceti. `ecosystem/libraries.json` is the drawing, made by hand: each library's repository and
-  its box, where a library rests on what it depends on. It is wider than the page, which shows one of its `views` at a time: what is on
-  Tau Ceti, and what is not. A `panels` entry lays its libraries out by itself, so adding one there is
-  a line; one with an `org` draws that GitHub organization's dependency graph (`scripts/ecosystem_graph.py`). Toolchains,
-  dependencies and tags are read from GitHub at each build, and private repositories are left out whatever the token can read.
+  Mathlib and Tau Ceti. `ecosystem/libraries.json` names the libraries; adding one is a line, and nothing there says
+  where it goes or how it looks. Everything else is read from GitHub at each build:
+  - its place, from what it depends on (`scripts/ecosystem_layout.py`): over CSLib, Tau Ceti or PhysLib, across two of
+    them, or straight on Mathlib in the second view. An entry under `orgs` is drawn as that GitHub organization's
+    dependency graph (`scripts/ecosystem_graph.py`);
+  - its look, from its `size` (`large` in its entry, for a larger box) and its state. `static/ecosystem.css` styles these
+    and never a library by itself:
+
+    | State | When | Look |
+    | --- | --- | --- |
+    | `foundation` | Mathlib, CSLib, Tau Ceti, PhysLib | a colour of its own |
+    | `home` | depends on Tau Ceti | plain box |
+    | `moving` | does not yet; an open pull request updated in the last `move_max_age_days` adds it | plain box, green outline |
+    | `away` | neither | drab, ragged and tilted |
+
+    An outdated toolchain adds a red outline to any of them, and overlap reports a mark;
+  - its lines of code: the bytes of Lean GitHub reports, over the bytes per line of a sample of its files, taken again
+    each month and kept in `data/cache`; and for each yearly formal-papers repository, its number of papers.
+
+  Private repositories are left out whatever the token can read.
   A library should have been on `min_toolchains` Lean releases or candidates before it is added; the script warns of one that has
   not, unless it is marked `young`. Overlap reports are open issues of this repository with the label `overlap-report` (there is a form), by members of
-  the project or labelled `accepted`, and lines `Overlap report for org/repo, YYYY-MM-DD: https://…` in the Zulip topic the
-  drawing names (`zulip`), in messages by the users in `accepted_by` or marked :check: by one of them. A channel that is not web-public
+  the project or labelled `accepted`, and lines `Overlap report for org/repo, YYYY-MM-DD: https://…` in the Zulip topic
+  that file names (`zulip`), in messages by the users in `accepted_by` or marked :check: by one of them. A channel that is not web-public
   needs the secrets `ZULIP_EMAIL` and `ZULIP_API_KEY` of a bot subscribed to it; `src/agent/library-overlaps.md`, served at `/library-overlaps.md`, tells agents how to make
   one.
 - The API documentation stays with TauCeti, whose `api-docs.yml` builds it alongside the library; the

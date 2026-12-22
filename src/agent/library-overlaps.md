@@ -77,7 +77,7 @@ Show your person the report before publishing anything, and publish under their 
 
 1. Put it at a public address: a gist, or a file in a repository of theirs.
 2. Post it in the Zulip topic
-   [#Formal Commons > library overlaps](https://leanprover.zulipchat.com/#narrow/channel/668614-Formal-Commons/topic/library.20overlaps/with/653713302),
+   [#Formal Commons > library ecosystem](https://leanprover.zulipchat.com/#narrow/channel/668614-Formal-Commons/topic/library.20ecosystem/with/653713302),
    starting with a line of exactly this form, then its main findings in a few lines:
 
    ```

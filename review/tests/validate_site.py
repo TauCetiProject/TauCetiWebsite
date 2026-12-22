@@ -1513,6 +1513,16 @@ def carried_by(name: str, carried: dict, extra: dict | None = None):
     return edited(("**/data/m/*.json.gz", in_module(name, carry)))
 
 
+def held_up_to(name: str, up_to: dict):
+    """A `before` for `visit`: the first review of ``name`` with a carry through a structure's bridge that the site
+    does not count (`carries.up_to` at `skip` or `show`; scripts/site_data.py gives it as `upTo`): still stale
+    underneath."""
+    def hold(e):
+        first = next(v for v in e["records"] if v["kind"] == "review")
+        first.update({"status": "stale-underneath", "applies": False, "carried": None, "upTo": up_to})
+    return edited(("**/data/m/*.json.gz", in_module(name, hold)))
+
+
 @check
 def carried_review(browser, url, errors):
     """A review carried to this version by bridges: its mark stands and says `carried`, and says how on hover; one
@@ -1548,6 +1558,26 @@ def carried_review(browser, url, errors):
     expect(mark.locator(".note").all_inner_texts() == ["carried"]
            and "proved equal to its old version by the bridge Fixture.double." in mark.get_attribute("title"),
            "a review of the rewritten definition itself: carried by its own bridge")
+    # Through a structure's bridge (relation up-to), when the settings count it (carries.up_to `count`).
+    doubler = "Fixture.Bridges.FromA2.bridge.Fixture.Doubler"
+    page = visit(browser, url, "#/d/Fixture.double_triple", errors,
+                 before=carried_by("Fixture.double_triple", {"relation": "up-to", "via": {"bridges": [doubler]}}))
+    mark = page.locator(".review .reviews-list .mark.person")
+    expect(mark.locator(".note").all_inner_texts() == ["carried up to"]
+           and "carried to this one up to a repackaging: a structure Mathlib rewrote underneath has the same data as its "
+               "old version and equivalent axioms, as 1 bridge (Fixture.Doubler) proves. That is weaker than an equation."
+           in mark.get_attribute("title"), "an up-to carry, counted: its mark says carried up to, and what that means")
+    # Not counted (`skip` or `show`): the review stays greyed, and says a structure bridge would carry it.
+    page = visit(browser, url, "#/d/Fixture.double_triple", errors,
+                 before=held_up_to("Fixture.double_triple", {"relation": "up-to", "via": {"bridges": [doubler]},
+                                                             "counted": False}))
+    box = page.locator(".review")
+    mark = box.locator(".reviews-list .mark.person.stale")
+    expect(mark.count() == 1 and mark.locator(".note").all_inner_texts() == ["what it rests on has changed",
+                                                                            "up to: not counted"]
+           and "A structure bridge would carry it to this version up to a repackaging" in mark.get_attribute("title")
+           and "The site does not count such carries." in mark.get_attribute("title"),
+           "an up-to carry not counted: greyed as before, and saying what would carry it")
 
 
 def main(argv: list[str]) -> int:

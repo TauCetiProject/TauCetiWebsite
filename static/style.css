@@ -70,8 +70,8 @@ body {
 a { color: var(--link); text-decoration: none; }
 a:hover { text-decoration: underline; }
 /* Links in running text are underlined: their colour alone is too close to the text's. */
-main :is(p, li, dd, td, figcaption, summary) a:not(.cta), .site-footer p a { text-decoration: underline; text-decoration-color: var(--link-line); text-decoration-thickness: 1px; text-underline-offset: 0.18em; }
-main :is(p, li, dd, td, figcaption, summary) a:not(.cta):hover, .site-footer p a:hover { text-decoration-color: currentColor; }
+main :is(p, li, dd, td, figcaption, summary) a:not(.cta), main :where(.callout) a:not(.cta), .site-footer p a { text-decoration: underline; text-decoration-color: var(--link-line); text-decoration-thickness: 1px; text-underline-offset: 0.18em; }
+main :is(p, li, dd, td, figcaption, summary) a:not(.cta):hover, main :where(.callout) a:not(.cta):hover, .site-footer p a:hover { text-decoration-color: currentColor; }
 .skip-link { position: absolute; left: 16px; top: -100px; z-index: 100; padding: 0.5rem 0.9rem; border-radius: 8px; background: var(--link); color: var(--on-link); font-weight: 600; }
 .skip-link:focus { top: 8px; }
 main:focus { outline: none; }

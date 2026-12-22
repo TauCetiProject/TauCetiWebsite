@@ -11,7 +11,7 @@ body[data-page="ci"] figcaption { color: var(--muted); font-size: .85rem; margin
 .ci-live-counts > div[data-runner="namespace"] { border-color: #fb7185; }
 .ci-live-counts > div[data-runner="eastanglia"] { border-color: #fde047; }
 .ci-live-counts > div[data-runner="leanfro"] { border-color: #22d3ee; }
-.ci-live-counts > div[data-runner="self-hosted"] { border-color: #f472b6; }
+.ci-live-counts > div[data-runner="self-hosted"] { border-color: #a78bfa; }
 .ci-live-counts dt { color: var(--muted); font-size: .8rem; }
 .ci-live-counts dd { display: flex; align-items: baseline; flex-wrap: wrap; gap: .25rem .45rem; margin: .2rem 0 0; font-size: .85rem; }
 .ci-live-counts strong { font-size: 1.5rem; line-height: 1.2; font-weight: 600; font-variant-numeric: tabular-nums; }

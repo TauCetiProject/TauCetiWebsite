@@ -80,7 +80,7 @@ the review app's tests pass against the data repository (`REVIEW_DATA_REPO`).
   dependencies and tags are read from GitHub at each build, and private repositories are left out whatever the token can read.
   Overlap reports are open issues of this repository with the label `overlap-report` (there is a form), by members of
   the project or labelled `accepted`; `src/agent/library-overlaps.md`, served at `/library-overlaps.md`, tells agents how to make
-  one. `zulip_channel` in the drawing, once set to a Markdown link, is where the prompts ask for reports to be posted.
+  one. `zulip_channel` in the drawing is the Zulip topic where the prompts ask for reports to be posted.
 - The API documentation stays with TauCeti, whose `api-docs.yml` builds it alongside the library; the
   site links to it at `taucetiproject.github.io/TauCeti/docs/`. Each publication mirrors its
   `facts.json.gz` and matching `SOURCE_SHA` under `/docs/` for existing progress reporters.

@@ -1,7 +1,7 @@
 {
  "_comment": "The hand-made part of ecosystem.html. box = [x, y, width, height] in the drawing (size); libraries rest on what they depend on. A panel lays its libraries out by itself, so a library is added by naming it there. A panel with an org draws the dependency graph of that GitHub organization's public Lean libraries. tauceti: \"exempt\" is never asked to depend on Tau Ceti. See README.md.",
  "size": [1400, 1230],
- "zulip_channel": null,
+ "zulip_channel": "[#Formal Commons > library overlaps](https://leanprover.zulipchat.com/#narrow/channel/668614-Formal-Commons/topic/library.20overlaps/with/653713302)",
  "report_repo": "TauCetiProject/TauCetiWebsite",
  "report_max_age_days": 30,
  "bands": [{"text": "Not yet on Tau Ceti", "x": 0, "y": 26}, {"text": "Built on the foundations", "x": 0, "y": 676}],

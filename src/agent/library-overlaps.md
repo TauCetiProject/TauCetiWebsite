@@ -79,4 +79,6 @@ Show your person the report before publishing anything, and publish under their 
 2. Register it: https://github.com/TauCetiProject/TauCetiWebsite/issues/new?template=overlap-report.yml
    (library, address, date). It appears on the ecosystem page after the site's next build, about every three hours. If
    your person is not a member of the project, a maintainer first adds the `accepted` label.
-3. A newer report replaces an older one: ask for the older issue to be closed.
+3. Post a link to it, with its main findings in a few lines, in the Zulip topic
+   [#Formal Commons > library overlaps](https://leanprover.zulipchat.com/#narrow/channel/668614-Formal-Commons/topic/library.20overlaps/with/653713302).
+4. A newer report replaces an older one: ask for the older issue to be closed.

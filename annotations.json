@@ -115,6 +115,11 @@
       "group": "docs",
       "note": "Stock Lake now restores the cache; the bulk-unpack workaround is gone"
     },
+    "TauCeti#65715": {
+      "group": "goals",
+      "note": "The export that section assessments read has never been served: the parser ended a tag at the > of a binder's =>",
+      "rank": 20
+    },
     "TauCetiFleet#166": {
       "group": "fleet-config",
       "rank": 1
@@ -131,10 +136,6 @@
       "group": "hosts",
       "rank": 5
     },
-    "TauCetiFleet#173": {
-      "group": "fleet-config",
-      "rank": 3
-    },
     "TauCetiFleet#174": {
       "group": "fleet-config",
       "rank": 7
@@ -142,6 +143,15 @@
     "TauCetiFleet#316": {
       "group": "fleet-config",
       "note": "Per-host ci_busy_max_workers: admission was open for only 5 of 32 samples during a nightly on tauchonki"
+    },
+    "TauCetiFleet#338": {
+      "group": "fleet-config",
+      "note": "Per-host ci_priority_max: 13 of chungus5's 15 PR slots were priority-only and ordinary PR builds waited over 6 hours"
+    },
+    "TauCetiProgress#83": {
+      "group": "goals",
+      "note": "A section finished over several PRs was judged on the last one alone; a trial audit wrongly answered rejects",
+      "rank": 21
     },
     "TauCetiReview#163": {
       "group": "review-quality",
@@ -207,33 +217,61 @@
       "group": "roadmap-process",
       "note": "Dividing a README anew renumbers its sections and every roadmap citing them has to follow; adds the tool and its check"
     },
-    "TauCetiRoadmap#6060": {
+    "TauCetiRoadmap#5469": {
       "hidden": true,
-      "why": "Fourteen roadmaps in enumerative combinatorics with their fingerprint-change records"
+      "why": "A roadmap revision (HopfBraidingAndDoubles) with its fingerprint-change record"
     },
     "TauCetiRoadmap#6617": {
       "hidden": true,
       "why": "A roadmap layer (AnalysisOnTheSierpinskiGasket) with its fingerprint-change record"
     },
-    "TauCetiRoadmap#6684": {
+    "TauCetiRoadmap#6634": {
+      "group": "goals",
+      "note": "Adds the assignable KatoEulerSystem goal, rooted at KatoEulerSystems 7.3a, with a generated list of 6,099 items"
+    },
+    "TauCetiRoadmap#6715": {
       "hidden": true,
-      "why": "A roadmap (DecompositionGroupsOfNumberFields) with its fingerprint-change record"
+      "why": "A roadmap (CrossedModuleHomotopyStateSums); the branch also commits compiled .pyc files of the scripts"
+    },
+    "TauCetiRoadmap#6759": {
+      "hidden": true,
+      "why": "A roadmap (CubicBraidAlgebrasAndPathRigidity) with its fingerprint-change record"
+    },
+    "TauCetiRoadmap#6769": {
+      "hidden": true,
+      "why": "A roadmap revision (InductionRestriction 5.4) with its fingerprint-change record"
+    },
+    "TauCetiRoadmap#6771": {
+      "hidden": true,
+      "why": "A roadmap (CanonicalTensorDeformationsOfLocalSystems) with its fingerprint-change record"
+    },
+    "TauCetiRoadmap#6778": {
+      "hidden": true,
+      "why": "A roadmap (FiniteTypeAVOARealization) with its fingerprint-change record"
     },
     "TauCetiRoadmap#6785": {
       "hidden": true,
       "why": "A roadmap (AccessibleTensorTowersAndCompactReconstruction) with its fingerprint-change record"
     },
+    "TauCetiRoadmap#6798": {
+      "hidden": true,
+      "why": "A roadmap (TopologicalQuantumOrderAndSpectralStability) with its fingerprint-change record"
+    },
     "TauCetiRoadmap#6828": {
       "hidden": true,
       "why": "Roadmaps (Deligne envelopes, bounded tensor homotopy) with their fingerprint-change record"
     },
-    "TauCetiRoadmap#6839": {
+    "TauCetiRoadmap#6845": {
       "hidden": true,
-      "why": "A roadmap (NeukirchUchida), stacked on TauCetiRoadmap#6684, with its fingerprint-change record"
+      "why": "A roadmap (HopfCentralQuotients) and a layer of BraidedFusionAndModularData, with their fingerprint-change record"
     },
     "TauCetiRoadmap#6847": {
       "hidden": true,
       "why": "A roadmap (FiniteGroupDoubleSubcategories) with its fingerprint-change record"
+    },
+    "TauCetiRoadmap#6860": {
+      "hidden": true,
+      "why": "A roadmap revision (FusionExtensionsAndBrauerPicard) with its fingerprint-change record"
     },
     "TauCetiRoadmap#6879": {
       "hidden": true,
@@ -259,6 +297,10 @@
       "hidden": true,
       "why": "A roadmap (SphereSystemsInThreeManifolds) with its fingerprint-change record"
     },
+    "TauCetiRoadmap#7206": {
+      "hidden": true,
+      "why": "A roadmap (WindingQuotientsAndUniformTorsionBounds) with its fingerprint-change record"
+    },
     "TauCetiRoadmap#7211": {
       "hidden": true,
       "why": "Norm residue isomorphism roadmaps and their consumers, with their fingerprint-change record"
@@ -270,10 +312,6 @@
     "TauCetiRoadmap#7217": {
       "hidden": true,
       "why": "A roadmap (LatticesInLieGroups) with its fingerprint-change record"
-    },
-    "TauCetiRoadmap#7218": {
-      "hidden": true,
-      "why": "A roadmap revision (EllipticCurveModularity) with its fingerprint-change record"
     },
     "TauCetiRoadmap#7219": {
       "hidden": true,
@@ -313,6 +351,10 @@
       "hidden": true,
       "why": "Roadmaps (FiniteStratifications, RegularCellComplexes); the branch also commits compiled .pyc files of the scripts"
     },
+    "TauCetiRoadmap#7654": {
+      "hidden": true,
+      "why": "A roadmap (PlanarPricesInPositiveCharacteristic) with its fingerprint-change record"
+    },
     "TauCetiRoadmap#7658": {
       "hidden": true,
       "why": "A roadmap revision (GeometricTopology) with its fingerprint-change record; it also commits compiled .pyc files of the scripts"
@@ -341,6 +383,10 @@
       "hidden": true,
       "why": "A roadmap correction (QuantumEnvelopingAlgebras 3.2) with its fingerprint-change record"
     },
+    "TauCetiRoadmap#7719": {
+      "hidden": true,
+      "why": "A roadmap (ArithmeticTensorProductFormula) with its fingerprint-change record"
+    },
     "TauCetiRoadmap#7725": {
       "hidden": true,
       "why": "A roadmap revision (ShortGRH) with its fingerprint-change record"
@@ -357,6 +403,79 @@
       "group": "goals",
       "note": "Gate side of TauCetiWorker#1241's Progress pin: the old pin refused assessments citing target markers on Forgejo-landed PRs",
       "rank": 26.5
+    },
+    "TauCetiRoadmap#7824": {
+      "group": "goals",
+      "note": "Format 2 saves no completion, so a list cannot contradict an assessment that reopens a section",
+      "rank": 22
+    },
+    "TauCetiRoadmap#7831": {
+      "group": "goals",
+      "note": "Nine sections the goals need were held over missing, unresolvable or route-choice needs; eight now state them"
+    },
+    "TauCetiRoadmap#7833": {
+      "hidden": true,
+      "why": "A roadmap (ArithmeticTensorProductFormulaPartIII) with its fingerprint-change record"
+    },
+    "TauCetiRoadmap#7840": {
+      "hidden": true,
+      "why": "A roadmap correction (KacMoodyPartII 3.3) with its fingerprint-change record"
+    },
+    "TauCetiRoadmap#7890": {
+      "hidden": true,
+      "why": "Roadmap sections (PresentationsOfMonoidalCategories) with their fingerprint-change record"
+    },
+    "TauCetiRoadmap#7892": {
+      "hidden": true,
+      "why": "Roadmap sections (QuantumGroupsAtRootsOfUnity) with their fingerprint-change record"
+    },
+    "TauCetiRoadmap#7907": {
+      "hidden": true,
+      "why": "A roadmap revision (PadicPeriodRings, PadicHodgeTheory) with its fingerprint-change records"
+    },
+    "TauCetiRoadmap#7930": {
+      "hidden": true,
+      "why": "Roadmap sections (PresentationsOfMonoidalCategories 3.5-3.8) with their fingerprint-change record"
+    },
+    "TauCetiRoadmap#7931": {
+      "hidden": true,
+      "why": "A roadmap layer (TensorGroupActionsAndEquivariantization) with its fingerprint-change record"
+    },
+    "TauCetiRoadmap#7972": {
+      "hidden": true,
+      "why": "A roadmap correction (QuantumGroupsAtRootsOfUnity 0.3) with its fingerprint-change record"
+    },
+    "TauCetiRoadmap#8000": {
+      "hidden": true,
+      "why": "A roadmap correction (KacMoodyPartII 1.1 and 1.5) with its fingerprint-change record"
+    },
+    "TauCetiRoadmap#8001": {
+      "hidden": true,
+      "why": "A roadmap correction (QuantumGroupsAtRootsOfUnity 1.7) with its fingerprint-change record"
+    },
+    "TauCetiRoadmap#8019": {
+      "hidden": true,
+      "why": "A roadmap citation revision (DecoratedRadoGroups) with its fingerprint-change record"
+    },
+    "TauCetiRoadmap#8021": {
+      "hidden": true,
+      "why": "A roadmap correction (TemperleyLieb Layer 8) with its fingerprint-change record"
+    },
+    "TauCetiRoadmap#8023": {
+      "hidden": true,
+      "why": "Citation revisions in four roadmaps (KacMoodyPartII and its consumers) with their fingerprint-change record"
+    },
+    "TauCetiRoadmap#8038": {
+      "hidden": true,
+      "why": "Roadmap sections (PivotalSpherical, CategoricalOperatorAlgebras) with their fingerprint-change records"
+    },
+    "TauCetiRoadmap#8040": {
+      "hidden": true,
+      "why": "A roadmap correction (QuantumEnvelopingAlgebras 5.4) with its fingerprint-change record"
+    },
+    "TauCetiRoadmap#8083": {
+      "hidden": true,
+      "why": "A roadmap correction (QuantumEnvelopingAlgebras 5.3) with its fingerprint-change record"
     },
     "TauCetiRoadmapWorker#143": {
       "group": "roadmap-process",
@@ -379,24 +498,19 @@
       "group": "speed",
       "note": "The no-stacking checker stopped before inspecting a PR once main passed 64,000 commits; ancestry probes grew quadratically with PR bases"
     },
-    "TauCetiTools#489": {
-      "group": "pr-status",
-      "note": "After any policy change a fresh review or push waited behind every open PR (0 with own activity against ~2,000)",
-      "rank": 1
-    },
     "TauCetiTools#490": {
       "group": "pr-status",
       "note": "Logs per-batch wait-time percentiles and the reason each PR was queued; no label decision changes",
       "rank": 3
     },
-    "TauCetiTools#491": {
-      "group": "pr-status",
-      "note": "A missed main-ref read deferred a whole batch; UNKNOWN mergeability made conflicted PRs' labels flip back and forth",
-      "rank": 2
-    },
     "TauCetiTools#505": {
       "group": "speed",
       "note": "Five API-docs runs stopped at 255 min inside the 37-minute page render; docs fell 36 h behind main"
+    },
+    "TauCetiTools#516": {
+      "group": "pr-status",
+      "note": "Replaying the merge bases of 249 open PRs: 175 s to 18 s, 249 fetches to 3",
+      "rank": 2
     },
     "TauCetiWebsite#63": {
       "group": "carried-up-to",
@@ -433,6 +547,10 @@
     "TauCetiWebsite#75": {
       "group": "goals",
       "note": "Goals were published only as generated lists of up to 4,449 lines; adds an index of goals and a page for each"
+    },
+    "TauCetiWebsite#82": {
+      "group": "docs",
+      "note": "The CI page's border used var(--teal), which its stylesheets never define; the colour shown stays the same"
     },
     "TauCetiWorker#1071": {
       "group": "hosts",
@@ -522,16 +640,6 @@
       "group": "hosts",
       "note": "Lake re-saved shared Mathlib into each worker's store: about three copies of Mathlib on one host"
     },
-    "TauCetiWorker#1357": {
-      "group": "speed",
-      "note": "Companion of TauCetiWorker#1206: a pass whose last file was deferred counted as complete and dropped the unshared checkout",
-      "rank": 5.5
-    },
-    "TauCetiWorker#1360": {
-      "group": "review-quality",
-      "note": "Worker's vendored price table for the Grok Build reviewer of TauCetiReview#213",
-      "rank": 4.5
-    },
     "TauCetiWorker#1369": {
       "group": "agent-logins",
       "note": "agy 1.6's Google sign-in stores its token under keyring username antigravity-unified, which seeding never read",
@@ -560,6 +668,19 @@
     "TauCetiWorker#1384": {
       "group": "authoring-agents",
       "note": "PR footers and Co-Authored-By trailers named only the harness, not the model that wrote the change"
+    },
+    "TauCetiWorker#1387": {
+      "group": "goals",
+      "note": "Worker side of TauCetiRoadmap#7824: a landing that an assessment rejected kept unlocking the sections that need it",
+      "rank": 23
+    },
+    "TauCetiWorker#1392": {
+      "group": "authoring-agents",
+      "note": "Accounts or clients that cannot use the new Claude default failed every authoring round"
+    },
+    "TauCetiWorker#1396": {
+      "group": "repair",
+      "note": "Workers off the allowlist claimed fix, fix-ci and rebase rounds, then stopped about 30 s later before any agent ran"
     },
     "TauCetiWorker#670": {
       "group": "fleet-config",

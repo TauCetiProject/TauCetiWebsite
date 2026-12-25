@@ -111,10 +111,18 @@
       "group": "docs",
       "rank": 5
     },
+    "TauCeti#59248": {
+      "hidden": true,
+      "why": "Mathematics: level-one weak modular forms; it changes only library files"
+    },
     "TauCeti#65715": {
       "group": "goals",
       "note": "The export that section assessments read has never been served: the parser ended a tag at the > of a binder's =>",
       "rank": 20
+    },
+    "TauCeti#65926": {
+      "hidden": true,
+      "why": "Mathematics: filled hulls and regular level sets; outside the library it only updates a path in a lint baseline"
     },
     "TauCetiFleet#166": {
       "group": "fleet-config",
@@ -205,6 +213,11 @@
       "note": "Moves to upstream extractor 0.20 and evidence-core 0.22, which read up-to bridges; carries.up_to is set to skip, so none count yet",
       "rank": 1
     },
+    "TauCetiReviewSite#1380": {
+      "group": "reviewsite-bulk",
+      "note": "Reading about a thousand data files for a 3,500-declaration run made GitHub Pages answer 429; use one 600 MB download instead",
+      "rank": 2
+    },
     "TauCetiRoadmap#1813": {
       "hidden": true,
       "why": "Roadmaps on higher local class field theory with their fingerprint-change record"
@@ -261,9 +274,17 @@
       "hidden": true,
       "why": "A roadmap (TopologicalQuantumOrderAndSpectralStability) with its fingerprint-change record"
     },
+    "TauCetiRoadmap#6810": {
+      "hidden": true,
+      "why": "Roadmaps (topological quantum computation, circuit fault tolerance); its branch also carries main's own commits, hence the script files"
+    },
     "TauCetiRoadmap#6828": {
       "hidden": true,
       "why": "Roadmaps (Deligne envelopes, bounded tensor homotopy) with their fingerprint-change record"
+    },
+    "TauCetiRoadmap#6841": {
+      "hidden": true,
+      "why": "A roadmap (ArithmeticNicholsRigidity) and a revision of HochschildHomologyAndHKR, with their fingerprint-change record"
     },
     "TauCetiRoadmap#6845": {
       "hidden": true,
@@ -481,6 +502,10 @@
       "hidden": true,
       "why": "A roadmap section (OneStepMethodsForODEs 6.4) with its Lean source file and fingerprint-change record"
     },
+    "TauCetiRoadmap#8092": {
+      "hidden": true,
+      "why": "A roadmap (ArithmeticTensorProductFormulaPartVIII) and revisions of its neighbours, with their fingerprint-change record"
+    },
     "TauCetiRoadmap#8202": {
       "hidden": true,
       "why": "A roadmap correction (EtaleDualityAndPerverseSheavesPartII 0.1) with its fingerprint-change record"
@@ -488,14 +513,6 @@
     "TauCetiRoadmap#8219": {
       "hidden": true,
       "why": "A roadmap revision (QDifferenceIsomonodromy) with its fingerprint-change record"
-    },
-    "TauCetiRoadmap#8221": {
-      "hidden": true,
-      "why": "A roadmap correction (SchemeAndStackFoundations 1.8) with its fingerprint-change record"
-    },
-    "TauCetiRoadmap#8323": {
-      "hidden": true,
-      "why": "A roadmap correction (RelativeFarguesFontaine 0.12) with its fingerprint-change record"
     },
     "TauCetiRoadmap#8327": {
       "hidden": true,
@@ -505,9 +522,25 @@
       "hidden": true,
       "why": "A completed roadmap (CombinatoricsOfWords) moved to Completed/, with its fingerprint-change record"
     },
+    "TauCetiRoadmap#8409": {
+      "hidden": true,
+      "why": "A roadmap (ArithmeticTensorProductFormulaPartV) and a revision of CATZeroSpaces, with their fingerprint-change record"
+    },
     "TauCetiRoadmap#8424": {
       "hidden": true,
       "why": "A roadmap (HomogeneousBorelWeilBott) and revisions of two neighbours, with their fingerprint-change record"
+    },
+    "TauCetiRoadmap#8428": {
+      "hidden": true,
+      "why": "A roadmap (FluidMechanicsAndKineticTheoryDictionary) and revisions of its neighbours, with their fingerprint-change record"
+    },
+    "TauCetiRoadmap#8458": {
+      "hidden": true,
+      "why": "A roadmap correction (KTheoryLowDegrees 10.2) with its fingerprint-change record"
+    },
+    "TauCetiRoadmap#8589": {
+      "hidden": true,
+      "why": "A roadmap (DivisorClassesOnSurfacesOverFiniteFieldsPartII) and revisions of its neighbours, with their fingerprint-change record"
     },
     "TauCetiRoadmapWorker#143": {
       "group": "roadmap-process",

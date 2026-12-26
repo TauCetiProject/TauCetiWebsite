@@ -16,6 +16,11 @@
       "scope": "Setting up and running worker hosts: where their data lives, what doctor checks, and macOS as a host."
     },
     {
+      "id": "memory-stalls",
+      "title": "Lean builds and workers stall waiting for memory that is not freed",
+      "scope": "Memory checks and CI guest sizes that leave a host's workers or Lean compilers waiting for hours on memory nothing will free."
+    },
+    {
       "id": "agent-logins",
       "title": "Isolated agent homes get no login or the wrong one",
       "scope": "Worker and reviewer clean-room homes that are seeded with no agent login, or keep following one that is no longer selected."
@@ -111,18 +116,10 @@
       "group": "docs",
       "rank": 5
     },
-    "TauCeti#59248": {
-      "hidden": true,
-      "why": "Mathematics: level-one weak modular forms; it changes only library files"
-    },
     "TauCeti#65715": {
       "group": "goals",
       "note": "The export that section assessments read has never been served: the parser ended a tag at the > of a binder's =>",
       "rank": 20
-    },
-    "TauCeti#65926": {
-      "hidden": true,
-      "why": "Mathematics: filled hulls and regular level sets; outside the library it only updates a path in a lint baseline"
     },
     "TauCetiFleet#166": {
       "group": "fleet-config",
@@ -151,6 +148,16 @@
     "TauCetiFleet#338": {
       "group": "fleet-config",
       "note": "Per-host ci_priority_max: 13 of chungus5's 15 PR slots were priority-only and ordinary PR builds waited over 6 hours"
+    },
+    "TauCetiFleet#343": {
+      "group": "memory-stalls",
+      "note": "Relief held back for workers that could not start either: a CI guest's build and all 60 workers on tauchonki stalled for hours",
+      "rank": 1
+    },
+    "TauCetiFleet#344": {
+      "group": "memory-stalls",
+      "note": "A 112 GiB PR guest kept free memory under the worker reserve for its 5 h job, so 0 of 60 workers were admitted",
+      "rank": 2
     },
     "TauCetiProgress#83": {
       "group": "goals",
@@ -269,6 +276,10 @@
     "TauCetiRoadmap#6792": {
       "hidden": true,
       "why": "A roadmap (UnipotentCharacterSheavesOverFiniteFields) and revisions of two suppliers, with their fingerprint-change record"
+    },
+    "TauCetiRoadmap#6794": {
+      "hidden": true,
+      "why": "A roadmap (ModularFunctorsAndAnomalyReconstruction) and revisions of two neighbours, with their fingerprint-change record"
     },
     "TauCetiRoadmap#6798": {
       "hidden": true,
@@ -396,9 +407,9 @@
       "hidden": true,
       "why": "A roadmap revision (AbelianSchemesAndArithmeticModuli) with its fingerprint-change record"
     },
-    "TauCetiRoadmap#7683": {
+    "TauCetiRoadmap#7685": {
       "hidden": true,
-      "why": "A roadmap revision (AlgebraicWeakFactorizationSystems, WeakFactorizationSystems) with its fingerprint-change record"
+      "why": "A roadmap (RankGapsOnThickCrosses) and revisions of its neighbours, with their fingerprint-change record"
     },
     "TauCetiRoadmap#7706": {
       "hidden": true,
@@ -462,6 +473,10 @@
       "hidden": true,
       "why": "A roadmap layer (TensorGroupActionsAndEquivariantization) with its fingerprint-change record"
     },
+    "TauCetiRoadmap#7944": {
+      "hidden": true,
+      "why": "A roadmap (NoPatchRuleByDiagonalizationPartII) and a revision of PlanarMaps, with their fingerprint-change record"
+    },
     "TauCetiRoadmap#7972": {
       "hidden": true,
       "why": "A roadmap correction (QuantumGroupsAtRootsOfUnity 0.3) with its fingerprint-change record"
@@ -473,6 +488,10 @@
     "TauCetiRoadmap#8001": {
       "hidden": true,
       "why": "A roadmap correction (QuantumGroupsAtRootsOfUnity 1.7) with its fingerprint-change record"
+    },
+    "TauCetiRoadmap#8013": {
+      "hidden": true,
+      "why": "A roadmap (NoPatchRuleByDiagonalizationPartVI) and revisions of two neighbours, with their fingerprint-change record"
     },
     "TauCetiRoadmap#8019": {
       "hidden": true,
@@ -505,6 +524,10 @@
     "TauCetiRoadmap#8092": {
       "hidden": true,
       "why": "A roadmap (ArithmeticTensorProductFormulaPartVIII) and revisions of its neighbours, with their fingerprint-change record"
+    },
+    "TauCetiRoadmap#8113": {
+      "hidden": true,
+      "why": "A roadmap (TwistedBundlesAndHermitianPencilsPartIII) and revisions of its neighbours, with their fingerprint-change record"
     },
     "TauCetiRoadmap#8202": {
       "hidden": true,
@@ -541,6 +564,18 @@
     "TauCetiRoadmap#8589": {
       "hidden": true,
       "why": "A roadmap (DivisorClassesOnSurfacesOverFiniteFieldsPartII) and revisions of its neighbours, with their fingerprint-change record"
+    },
+    "TauCetiRoadmap#9029": {
+      "hidden": true,
+      "why": "A roadmap correction (VectorBundlesAndIsocrystals, Layer 0) with its fingerprint-change record"
+    },
+    "TauCetiRoadmap#9035": {
+      "hidden": true,
+      "why": "A roadmap (RicciFlatManifoldsAndSpecialHolonomyDictionary) and revisions of its neighbours, with their fingerprint-change record"
+    },
+    "TauCetiRoadmap#9115": {
+      "hidden": true,
+      "why": "A roadmap (NearbyCyclesAndCentralSheaves) and revisions of its neighbours, with their fingerprint-change record"
     },
     "TauCetiRoadmapWorker#143": {
       "group": "roadmap-process",
@@ -748,6 +783,11 @@
       "group": "authoring-agents",
       "note": "PR footers and Co-Authored-By trailers named only the harness, not the model that wrote the change"
     },
+    "TauCetiWorker#1385": {
+      "group": "memory-stalls",
+      "note": "6.9 GiB of reclaimable slab counted as used kept all 5 lean processes from starting in an idle 14 GiB cgroup",
+      "rank": 3
+    },
     "TauCetiWorker#1387": {
       "group": "goals",
       "note": "Worker side of TauCetiRoadmap#7824: a landing that an assessment rejected kept unlocking the sections that need it",
@@ -760,6 +800,16 @@
     "TauCetiWorker#1396": {
       "group": "repair",
       "note": "Workers off the allowlist claimed fix, fix-ci and rebase rounds, then stopped about 30 s later before any agent ran"
+    },
+    "TauCetiWorker#1421": {
+      "group": "repair",
+      "note": "One cleanup run on chungus2 deleted every pool entry; refilling costs about 58 GiB on the next round",
+      "rank": 12
+    },
+    "TauCetiWorker#1422": {
+      "group": "repair",
+      "note": "Frees the pool of about 58 GiB that TauCetiWorker#1421 keeps while workers are stopped; refuses while a round runs",
+      "rank": 13
     },
     "TauCetiWorker#670": {
       "group": "fleet-config",

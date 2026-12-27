@@ -281,10 +281,6 @@
       "hidden": true,
       "why": "A roadmap (ModularFunctorsAndAnomalyReconstruction) and revisions of two neighbours, with their fingerprint-change record"
     },
-    "TauCetiRoadmap#6798": {
-      "hidden": true,
-      "why": "A roadmap (TopologicalQuantumOrderAndSpectralStability) with its fingerprint-change record"
-    },
     "TauCetiRoadmap#6810": {
       "hidden": true,
       "why": "Roadmaps (topological quantum computation, circuit fault tolerance); its branch also carries main's own commits, hence the script files"
@@ -577,6 +573,30 @@
       "hidden": true,
       "why": "A roadmap (NearbyCyclesAndCentralSheaves) and revisions of its neighbours, with their fingerprint-change record"
     },
+    "TauCetiRoadmap#9149": {
+      "hidden": true,
+      "why": "A roadmap correction (TensorTriangularGeometryDictionary 3.1) with its fingerprint-change record"
+    },
+    "TauCetiRoadmap#9181": {
+      "hidden": true,
+      "why": "A roadmap (ResolutionInPositiveCharacteristicPartII) and revisions of its neighbours, with their fingerprint-change record"
+    },
+    "TauCetiRoadmap#9232": {
+      "hidden": true,
+      "why": "A roadmap correction (ShimuraCompactifications 0.22) with its fingerprint-change record"
+    },
+    "TauCetiRoadmap#9236": {
+      "hidden": true,
+      "why": "A roadmap (FDivergencesAndStatisticalInformation) and a revision of RenyiDivergenceAndPrivacy, with their fingerprint-change record"
+    },
+    "TauCetiRoadmap#9237": {
+      "hidden": true,
+      "why": "A roadmap (EValues), stacked on the roadmaps of TauCetiRoadmap#9236, with their fingerprint-change record"
+    },
+    "TauCetiRoadmap#9240": {
+      "hidden": true,
+      "why": "A roadmap correction (TensorProductCombinatorics 1.5) with its fingerprint-change record"
+    },
     "TauCetiRoadmapWorker#143": {
       "group": "roadmap-process",
       "rank": 6
@@ -625,6 +645,10 @@
       "group": "pr-status",
       "note": "28% of 33,029 checks stopped on missing data and a batch could ask for only 5 resources; asks for up to 150, several per check",
       "rank": 4
+    },
+    "TauCetiTools#525": {
+      "group": "speed",
+      "note": "Deleting or renaming one library module made the local style and dot-notation lints run on the whole library"
     },
     "TauCetiWebsite#63": {
       "group": "carried-up-to",

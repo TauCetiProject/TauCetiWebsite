@@ -729,6 +729,7 @@
     drawLanded() {
       const layer = this.layers.landed;
       layer.selectAll('*').remove();
+      this.landedOwners = new Map();  // drawLive shapes the clouds by it: with no counts, none are left from earlier ones
       if (!this.universe || this.destroyed || !this.landedCounts.size) return;
       const byId = this.universe.byId, children = this.umbrellaChildren(), owners = new Map();
       this.landedCounts.forEach((count, id) => {
@@ -891,7 +892,7 @@
       if (guides) {
         const inner = state === 'open' ? Math.max(guides.inner, disk.outer) : guides.inner;
         const rules = this.layers.field.selectAll('line.tau-sector-rule');
-        (still ? rules : rules.transition().duration(DISK_TIMES[state])).attr('x1', d => Math.cos(d.angle) * inner).attr('y1', d => Math.sin(d.angle) * inner);
+        (still ? rules.interrupt() : rules.transition().duration(DISK_TIMES[state])).attr('x1', d => Math.cos(d.angle) * inner).attr('y1', d => Math.sin(d.angle) * inner);
       }
       this.labelCore();
       this.svg.classed('tau-disk-open', state === 'open');
@@ -2592,7 +2593,8 @@
       if (node.level === 'mathlib') {
         if (!drawn(visible.disk) || !this.diskGroup || (this.diskState === 'closed' && !this.diskAnimating)) return null;
         const written = /scale\(([-\d.e]+)/.exec(this.diskGroup.attr('transform') || ''), scale = written ? +written[1] : this.diskState === 'open' ? 1 : DISK_PEEK;
-        return at(node.x * scale, node.y * scale, diskCoreWidth(node, this.diskGrow(k), this.activeId()) / 2);
+        // The dot is a non-scaling stroke: its width is in the box's pixels at any fit, only its place is fitted.
+        return { ...at(node.x * scale, node.y * scale, 0), r: diskCoreWidth(node, this.diskGrow(k), this.activeId()) / 2 };
       }
       return null;
     }
@@ -2631,7 +2633,7 @@
     captureState() {
       const now = this.now(), stars = {};
       for (const star of this.layers.live.node().children) { const d = star.__data__; if (d) stars[d.key] = { state: star.__state, age: now - star.__since, born: now - star.__born }; }
-      return JSON.parse(JSON.stringify({ camera: this.captureCamera(), selectedId: this.selectedId, selectedLinkId: this.selectedLinkId, hoveredId: this.hoveredId,
+      return JSON.parse(JSON.stringify({ camera: this.captureCamera(), selectedId: this.selectedId, selectedLinkId: this.selectedLinkId, hoveredId: this.hoveredId, hoveredLinkId: this.hoveredLinkId,
         showReferences: !!this.showReferences, diskState: this.diskState || null, landed: Object.fromEntries(this.landedCounts), live: this.liveItems, stars }));
     }
     // Applies a captured state at once, with no animation, and draws it. A star in the same state goes on from its age:
@@ -2645,9 +2647,9 @@
       this.selectedId = this.universe.byId.has(state.selectedId) ? state.selectedId : null;
       // A link's id is its edge's place in its list (renderLinks); an id this universe does not have is dropped.
       const lists = { star: u => u.starEdges, roadmap: u => u.constellationEdges, related: u => u.relatedEdges, paper: u => u.artefactEdges };
-      const link = /^(\w+):(\d+)$/.exec(state.selectedLinkId || ''), edges = link && lists[link[1]] && lists[link[1]](this.universe);
-      this.hoveredId = this.universe.byId.has(state.hoveredId) ? state.hoveredId : null; this.hoveredLinkId = null;
-      this.selectedLinkId = edges && +link[2] < edges.length ? state.selectedLinkId : null;
+      const linkOf = id => { const link = /^(\w+):(\d+)$/.exec(id || ''), edges = link && lists[link[1]] && lists[link[1]](this.universe); return edges && +link[2] < edges.length ? id : null; };
+      this.hoveredId = this.universe.byId.has(state.hoveredId) ? state.hoveredId : null; this.hoveredLinkId = linkOf(state.hoveredLinkId);
+      this.selectedLinkId = linkOf(state.selectedLinkId);
       this.setLive(state.live || []);
       // The CSS animations run on the document's timeline, whose time is the frame's (it lags performance.now() while a
       // script runs): their start is set on that clock.

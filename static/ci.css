@@ -7,7 +7,7 @@ body[data-page="ci"] figcaption { color: var(--muted); font-size: .85rem; margin
 .ci-chart-source [data-ci-status] { color: var(--muted); font-size: .8rem; }
 .ci-live-counts { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: 1rem; margin: 1rem 0 0; }
 .ci-live-counts > div { padding-left: 1rem; border-left: 2px solid var(--line); }
-.ci-live-counts > div[data-runner="github"] { border-color: var(--teal); }
+.ci-live-counts > div[data-runner="github"] { border-color: var(--text); }
 .ci-live-counts > div[data-runner="namespace"] { border-color: #fb7185; }
 .ci-live-counts > div[data-runner="eastanglia"] { border-color: #fde047; }
 .ci-live-counts > div[data-runner="leanfro"] { border-color: #22d3ee; }

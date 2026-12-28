@@ -394,7 +394,7 @@ def center_on(page,node_id):
 # each time, while another mark is what lies at its point's centre, for as long as no roadmap resolves into its layers.
 # True when the point is on top there, and still a point.
 POINT_IN_REACH="""async id => { const g=TauExplorer.graph,n=TauExplorer.getUniverse().byId.get(id),settle=()=>new Promise(done=>setTimeout(done,400));
- const on_top=()=>{const hit=document.querySelector('.tau-constellation[data-node-id="'+CSS.escape(id)+'"] .tau-hit');if(!hit)return false;
+ const on_top=()=>{const hit=document.querySelector('[data-node-id="'+CSS.escape(id)+'"] .tau-hit');if(!hit)return false;
   const b=hit.getBoundingClientRect(),top=document.elementFromPoint(b.left+b.width/2,b.top+b.height/2);return !!top&&top.closest('[data-node-id]')?.getAttribute('data-node-id')===id;};
  for(let k=g.overviewTransform().k,i=0;i<8;i++,k*=1.5){
   g.svg.interrupt();g.svg.call(g.zoom.transform,d3.zoomIdentity.translate(g.width/2-n.x*k,g.height/2-n.y*k).scale(k));await settle();
@@ -1077,7 +1077,7 @@ with sync_playwright() as p:
  record('A stage without status data shows no badge and keeps its raw status',page.evaluate("TauExplorer.progress.stage(window.__blankStage).status==='unknown' && TauExplorer.graph.debugState().stars.find(n=>n.id===window.__blankStage).progress===null") and page.locator('#inspector .status-chip').count()==0)
  page.get_by_label('Layer status',exact=True).select_option('complete');page.get_by_label('Progress note',exact=True).fill('Browser test evidence')
  page.get_by_role('button',name='Save status',exact=True).click();page.wait_for_timeout(400)
- record('Local update persists and makes the star green',page.evaluate("TauExplorer.progress.stage(window.__blankStage).manual && TauExplorer.progress.stage(window.__blankStage).status==='complete'") and page.locator('#inspector .status-chip').inner_text().endswith('Complete') and page.locator('[data-node-id="'+S+'"]').get_attribute('data-progress')=='100')
+ record('Local update persists and makes the star green',page.evaluate("TauExplorer.progress.stage(window.__blankStage).manual && TauExplorer.progress.stage(window.__blankStage).status==='complete'") and page.locator('#inspector .status-chip').inner_text().endswith('Complete') and page.locator('.tau-star[data-node-id="'+S+'"]').get_attribute('data-progress')=='100')
  page.reload(wait_until='load');page.wait_for_function('!!window.TauExplorer');page.evaluate('() => TauExplorer.lazy.all()');page.wait_for_timeout(500)
  page.evaluate("id => { window.__blankStage=id; }",S)
  record('Progress survives reload',page.evaluate("TauExplorer.progress.stage(window.__blankStage).status==='complete'"))

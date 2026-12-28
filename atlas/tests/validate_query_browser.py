@@ -36,14 +36,14 @@ READ = """const LEVEL = { constellation: 'roadmap', star: 'star', planet: 'plane
     if ((n = e.closest('g.tau-label'))) return { id: n.getAttribute('data-label-for'), kind: [...n.classList].find(c => c.startsWith('tau-label-')).slice(10), tier: 'name' };
     if ((n = e.closest('.tau-link-card [data-end]'))) return { id: n.getAttribute('data-node-id'), kind: 'card', tier: 'card' };
     if (e.closest('.tau-link-card')) return { id: null, kind: 'card', tier: 'card' };
-    if ((n = e.closest('g.tau-live'))) return { id: n.__data__.key, kind: 'live', tier: 'live' };
+    if ((n = e.closest('.tau-live-hit, .tau-live'))) return { id: n.__data__.key, kind: 'live', tier: 'live' };
     if (e.matches('.tau-link-hit')) return { id: e.__data__.id, kind: 'link', tier: 'link' };
     if (e.matches('.tau-core-hit')) return { id: e.closest('[data-node-id]').getAttribute('data-node-id'), kind: 'core', tier: 'core' };
-    if ((n = e.closest('.tau-node'))) return { id: n.getAttribute('data-node-id'), kind: n.getAttribute('data-level'), tier: LEVEL[n.getAttribute('data-level')] };
+    if ((n = e.closest('.tau-node, .tau-proxy'))) return { id: n.getAttribute('data-node-id'), kind: n.getAttribute('data-level'), tier: LEVEL[n.getAttribute('data-level')] };
     return { id: '?', kind: '?', tier: e.localName + '.' + e.getAttribute('class') }; };
   // An open pull request's star that has faded to nothing (its group's or its circles' computed opacity 0) acts on
   // nothing, as the guides do.
-  const faded = e => { const star = e.closest('g.tau-live'); return !!star && (+getComputedStyle(star).opacity <= 0 || +getComputedStyle(star.querySelector('.tau-live-halo')).opacity <= 0); };
+  const faded = e => { const hit = e.closest('.tau-live-hit, .tau-live'), star = hit && [...TauExplorer.graph.layers.live.node().children].find(s => s.__data__ && s.__data__.key === hit.__data__.key); return !!star && (+getComputedStyle(star).opacity <= 0 || +getComputedStyle(star.querySelector('.tau-live-halo')).opacity <= 0); };
   const inert = e => e.matches('.tau-distance-ring, .tau-sector-rule, .tau-system-link') || faded(e);"""
 
 # pick on a grid of points against the topmost element there (under the 1-pixel guides and faded stars that act on

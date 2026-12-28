@@ -2371,6 +2371,17 @@
       return this;
     }
 
+    // After the chart lost its lower part (it was `height` px high; a panel opened below it): a mark whose middle was in
+    // sight and is now past the lower edge, or within 24 px of it, is brought a quarter of the chart's height above that
+    // edge (at least 48 px, at most half the height), at the same scale. Any other stays where it is. Not on the open
+    // Mathlib disk, where the reader's place is kept another way (keepCentreFrom).
+    keepInSight(node, height) {
+      const t = this.transform, y = node.y * t.k + t.y;
+      if (!Number.isFinite(y) || this.diskState === 'open' || y > height || y <= this.height - 24) return this;
+      const above = Math.min(this.height / 2, Math.max(48, this.height / 4));
+      return this.travel(d3.zoomIdentity.translate(t.x, t.y + this.height - above - y).scale(t.k), true);
+    }
+
     // Headings and names live in screen pixels, so the room kept for them
     // above a frame is converted from pixels at the scale the frame will get.
     transformWithHeadroom(rect, topPx, bottomPx) {

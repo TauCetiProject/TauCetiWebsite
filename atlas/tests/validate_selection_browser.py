@@ -382,6 +382,15 @@ UPPER = """() => { const g = TauExplorer.graph, u = g.universe, b = g.container.
     .slice(0, 1).map(c => ({ id: c.id, label: c.label, links: count.get(c.id) || 0 })); }"""
 
 
+# The same in the lower part, which that panel takes.
+LOWER = """() => { const g = TauExplorer.graph, u = g.universe, b = g.container.getBoundingClientRect(), t = g.transform, count = new Map();
+  (u.constellationEdges || []).forEach(e => [e.source, e.target].forEach(id => count.set(id, (count.get(id) || 0) + 1)));
+  const reach = c => { const x = c.x * t.k + t.x, y = c.y * t.k + t.y; if (x < 30 || y < 30 || x > b.width - 30 || y < b.height * .65) return false;
+    const e = document.elementFromPoint(b.left + x, b.top + y), o = e && e.closest('[data-node-id]'); return !!o && o.getAttribute('data-node-id') === c.id; };
+  return (g.visible.constellations || []).filter(c => !c.resolved && !c.unmapped && reach(c)).sort((p, q) => (count.get(q.id) || 0) - (count.get(p.id) || 0))
+    .slice(0, 1).map(c => ({ id: c.id, label: c.label, links: count.get(c.id) || 0 })); }"""
+
+
 def search(page, title):
     page.fill('#search', title)
     hit = page.locator('.search-hit', has_text=title).first
@@ -566,6 +575,28 @@ def check_selection(browser):
     else:
         record('Phone: a busy roadmap is drawn as a point (the case is met)', False)
     context.close()
+
+    # A roadmap in the lower part, which the panel takes: slid back into sight at the same scale, with and without motion.
+    for reduced in (True, False):
+        how = 'without motion' if reduced else 'with motion'
+        context, page = open_page(browser, touch=True, reduced=reduced)
+        busy = page.evaluate(LOWER)
+        at = busy and page.evaluate(AT, [busy[0]['id'], 20])
+        if at:
+            before = page.evaluate('() => ({ height: TauExplorer.graph.height, k: TauExplorer.graph.transform.k, x: TauExplorer.graph.transform.x })')
+            click(page, at, touch=True)
+            page.wait_for_timeout(900)
+            after = page.evaluate('''id => { const g = TauExplorer.graph, t = g.transform, n = g.universe.byId.get(id), b = g.container.getBoundingClientRect();
+              const e = document.elementFromPoint(b.left + n.x * t.k + t.x, b.top + n.y * t.k + t.y), o = e && e.closest('[data-node-id]');
+              return { height: g.height, k: t.k, x: t.x, y: n.y * t.k + t.y, reached: o && o.getAttribute('data-node-id') }; }''', busy[0]['id'])
+            s1 = state(page)
+            covered = at[1] - page.evaluate('() => TauExplorer.graph.container.getBoundingClientRect().top') > after['height'] - 24
+            record(f'Phone, {how}: a roadmap tapped where the panel opens is slid above it, at the same scale',
+                   covered and s1['sel'] == busy[0]['id'] and after['k'] == before['k'] and after['x'] == before['x'] and 24 <= after['y'] <= after['height'] - 40 and after['reached'] == busy[0]['id'],
+                   {'before': before, 'after': after, 'covered': covered, 'state': s1})
+        else:
+            record(f'Phone, {how}: a busy roadmap is drawn in the lower part (the case is met)', False)
+        context.close()
 
 
 with sync_playwright() as p:

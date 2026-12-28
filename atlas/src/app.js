@@ -263,7 +263,8 @@ const graph=new TauGraph($('graph'),{
  },
  // A click on the map selects an object where the camera is (onPick); a click on the one already selected opens it
  // (onSelect: the camera travels), as do the search, the breadcrumbs, the panel's links and the link card's ends.
- onPick:node=>{if(!node)return;keepCamera();select(node.id);},
+ // On a phone the panel this opens takes the lower part of the chart: a mark that was there is brought back into sight.
+ onPick:node=>{if(!node)return;const height=graph.height;keepCamera();select(node.id);if($('graph').getBoundingClientRect().height<height-1){graph.resize();graph.keepInSight(node,height);}},
  // (With the Mathlib disk open the reader's place is kept anyway, and the sun's click that closes it travels on purpose.)
  onClear:()=>{if(state.selected){if(graph.diskState!=='open')keepCamera();state.selected=null;try{history.replaceState(null,'',routeHash(state));}catch{}renderInspector();renderCatalogue();}},
  onFocus:focus=>{

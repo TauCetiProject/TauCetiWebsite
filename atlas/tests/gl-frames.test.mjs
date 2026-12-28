@@ -1,5 +1,6 @@
 // The GL renderer's frame loop (atlas/src/gl/context.js, FrameLoop) in plain Node, with a stub
-// requestAnimationFrame: two kinds of request, a top-only frame never losing a pending map request.
+// requestAnimationFrame: two kinds of request, a top-only frame never losing a pending map request. Then the map copy, and
+// the renderer's state given back (graph-gl.js, captureState and restoreState).
 //   node --test atlas/tests/gl-frames.test.mjs
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
@@ -120,4 +121,39 @@ test('the map copy: the blit when a check asks for it; a refused blit reported, 
   assert.equal(copy.copy(target, 'blit'), 'refused');
   assert.ok(!calls.includes('blitFramebuffer') && !calls.includes('drawArrays'));
   assert.equal(copy.copy(target), 'quad');
+});
+
+// The renderer's state (graph-gl.js, captureState, restoreState) on a graph with no canvas: its own methods over the few
+// fields they read, drawing nothing.
+function stateful() {
+  const c = vm.createContext({performance: {now: () => 1000}}), diskAt = [];
+  c.window = c;
+  for (const file of ['context', 'camera', 'disk', 'graph-gl']) vm.runInContext(readFileSync(join(ROOT, `atlas/src/gl/${file}.js`), 'utf8'), c);
+  const g = Object.create(c.TauGraphGL.prototype);
+  Object.assign(g, {
+    universe: {byId: new Map([['a', {}]]), starEdges: [{}, {}], constellationEdges: [{}], disk: {outer: 50}, guides: {inner: 20}},
+    selectedId: 'a', selectedLinkId: 'star:1', hoveredId: 'a', hoveredLinkId: 'roadmap:0', diskState: 'closed', ruleInner: 20,
+    landedCounts: new Map(), liveItems: [], liveClocks: new Map(), testClock: 1000,
+    captureCamera: () => ({k: 1}), restoreCamera() {}, scheduleRender() {}, render() { diskAt.push(this.ruleInnerAt(this.now())); }
+  });
+  return {g, diskAt};
+}
+
+test('restoreState gives back the hovered and the selected link; a link this universe lacks is dropped', () => {
+  const {g} = stateful(), held = JSON.parse(JSON.stringify(g.captureState()));
+  assert.equal(held.hoveredLinkId, 'roadmap:0');
+  g.hoveredLinkId = null; g.selectedLinkId = null;
+  g.restoreState(held);
+  assert.equal(g.hoveredLinkId, 'roadmap:0'); assert.equal(g.selectedLinkId, 'star:1');
+  g.restoreState({...held, hoveredLinkId: 'roadmap:1', selectedLinkId: 'star:2'});
+  assert.equal(g.hoveredLinkId, null); assert.equal(g.selectedLinkId, null);
+});
+
+test('a closed disk restored while it opens is closed at once and stays closed, its sector rules too', () => {
+  const {g, diskAt} = stateful(), held = JSON.parse(JSON.stringify(g.captureState()));
+  g.setDisk('open', true); g.testClock = 1200;
+  assert.ok(g.ruleInnerAt(g.now()) > 20 && g.diskTween && g.diskAnimating, 'under way');
+  g.restoreState(held);
+  assert.deepEqual(diskAt, [20]); assert.equal(g.diskState, 'closed'); assert.ok(!g.diskTween && !g.ruleTween && !g.diskAnimating);
+  g.testClock = 9000; assert.equal(g.ruleInnerAt(g.now()), 20);
 });

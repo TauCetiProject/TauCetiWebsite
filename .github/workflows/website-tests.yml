@@ -16,6 +16,11 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx playwright install --with-deps chromium
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      # Pillow for tests/test_atlas_hero.py, at the version the Pages build uses for the home page's picture.
+      - run: python3 -m pip install -q -c scripts/requirements-hero.txt pillow
       - run: python3 -m unittest discover -s tests
       - name: Install elan
         run: |

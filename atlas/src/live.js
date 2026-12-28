@@ -77,6 +77,18 @@
       .map(([number]) => number);
   }
 
+  // A roadmap's label key, the part of its `roadmap/` label after the prefix. GitHub allows 50 characters in a
+  // label, so a name over 42 becomes its first 33, "-" and 8 hex digits of the 32-bit FNV-1a hash of its UTF-8
+  // bytes, as TauCetiTools' tauceti_tools/roadmap_labels.py writes it.
+  const SHORTENED = /^.{33}-[0-9a-f]{8}$/u;
+  function labelKey(name) {
+    const chars = Array.from(name);
+    if (chars.length <= 42) return name;
+    let hash = 0x811c9dc5;
+    for (const byte of new TextEncoder().encode(name)) hash = Math.imul(hash ^ byte, 0x01000193) >>> 0;
+    return chars.slice(0, 33).join('') + '-' + hash.toString(16).padStart(8, '0');
+  }
+
   function create(options) {
     const repo = options.repo, labelPrefix = options.labelPrefix || 'roadmap/', idPrefix = options.idPrefix || '';
     const branch = options.branch || 'main';
@@ -111,13 +123,26 @@
     const closedAt = new Map();        // number -> when search saw it closed, so an older snapshot cannot bring it back
     const seenAt = new Map();          // number -> the update search last saw, which an older snapshot does not undo
 
+    // A roadmap name too long for a GitHub label is labelled by a shortened key (labelKey), so a label whose id
+    // is unknown is looked up among the keys of the known roadmaps, recomputed when that set grows.
+    let byKey = new Map(), keyed = -1;
+    function idOfKey(key) {
+      if (keyed !== known.size) {
+        byKey = new Map();
+        for (const id of known) if (id.startsWith(idPrefix)) byKey.set(labelKey(id.slice(idPrefix.length)), id);
+        keyed = known.size;
+      }
+      return byKey.get(key);
+    }
+
     function roadmapsOf(item) {
       const ids = [];
       for (const label of item.labels || []) {
         const name = typeof label === 'string' ? label : label.name;
         if (!name || !name.startsWith(labelPrefix)) continue;
-        const id = idPrefix + name.slice(labelPrefix.length);
-        if (known.has(id) && !ids.includes(id)) ids.push(id);
+        const key = name.slice(labelPrefix.length);
+        const id = known.has(idPrefix + key) ? idPrefix + key : SHORTENED.test(key) ? idOfKey(key) : undefined;
+        if (id && !ids.includes(id)) ids.push(id);
       }
       return ids;
     }
@@ -601,5 +626,5 @@
     return api;
   }
 
-  window.TauLive = Object.freeze({ create, goneFrom });
+  window.TauLive = Object.freeze({ create, goneFrom, labelKey });
 }());

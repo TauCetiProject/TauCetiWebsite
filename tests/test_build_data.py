@@ -10,6 +10,22 @@ build_data = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(build_data)
 
 
+class RoadmapLabelTests(unittest.TestCase):
+    LONG = "PadicHodgeParametersInLocallyAnalyticRepresentations"
+
+    def test_a_long_roadmap_is_labelled_as_tauceti_tools_labels_it(self):
+        self.assertEqual(build_data.roadmap_label("PDE"), "roadmap/PDE")
+        self.assertEqual(build_data.roadmap_label(self.LONG), "roadmap/PadicHodgeParametersInLocallyAnal-bfc80791")
+
+    def test_lines_of_a_long_roadmap_count_for_it_by_name(self):
+        label = build_data.roadmap_label(self.LONG)
+        prs = [{"number": 1, "mergedAt": "2026-01-02T00:00:00Z", "labels": [label], "additions": 7, "deletions": 2}]
+        progress = {"rows": [{"name": self.LONG, "arxiv": "math.NT", "topic": "Number Theory"}]}
+        out = build_data.loc_by_topic(prs, progress, {}, None)
+        self.assertEqual(out["unattributed"]["prs"], 0)
+        self.assertEqual([t["net_lines"] for t in out["topics"]], [5])
+
+
 class MathlibBaselineTests(unittest.TestCase):
     def test_counts_pinned_source_without_build_or_network(self):
         with tempfile.TemporaryDirectory() as directory:

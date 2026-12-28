@@ -75,13 +75,13 @@ TIMING = """(() => {
 
 # The chart sized to 600 by 90 px (the view is then 600 by 160, fitted into it 131.25 px from either side); the camera
 # far in (k=100) on a star, then out (k=1) with that star at (-200, 80) in the view, in its left margin. Returns the
-# stars whose centre is in the box, those of them in the margins, and those whose circle is not at the scale's size.
+# stars (each its circles and its hit) whose centre is in the box, those of them in the margins, and those whose circle is not at the scale's size.
 FIT_ZOOM = """async () => {
   const g = TauExplorer.graph, c = g.container, frame = () => new Promise(r => requestAnimationFrame(r));
   const settle = async () => { for (let i = 0; i < 120; i++) { await frame(); if (!g.renderScheduled) { await frame(); if (!g.renderScheduled) return; } } };
   for (const [name, value] of [['width', '600px'], ['height', '90px'], ['min-height', '0'], ['flex', 'none']]) c.style.setProperty(name, value, 'important');
   await settle();
-  const stars = [...g.layers.live.node().children].filter(s => s.__data__), d0 = stars[0].__data__;
+  const stars = [...g.layers.live.node().children, ...g.layers.liveHit.node().children].filter(s => s.__data__), d0 = stars[0].__data__;
   g.restoreCamera({ k: 100, x: g.width / 2 - d0.x * 100, y: g.height / 2 - d0.y * 100 }); await settle();
   g.restoreCamera({ k: 1, x: -200 - d0.x, y: 80 - d0.y }); await settle(); await settle();
   const box = c.getBoundingClientRect(), t = g.transform, want = g.liveGrow(t.k) / t.k;
@@ -99,11 +99,11 @@ FIT_ZOOM = """async () => {
 
 # An animated camera (a travel out to the whole map, then the zoom-out button) from far in on a star, read at every step
 # of the transition: after the chart's own zoom handler, before the render it queued. For each, the steps with that
-# render still to come, the stars that came into view on the way, and those in view whose circle was not at the step's scale.
+# render still to come, the stars (circles and hits) that came into view on the way, and those in view whose circle was not at the step's scale.
 TRAVEL_ZOOM = """async () => {
   const g = TauExplorer.graph, frame = () => new Promise(r => requestAnimationFrame(r)), out = {};
   const settle = async () => { for (let i = 0, still = 0; i < 300 && still < 3; i++) { await frame(); still = g.renderScheduled || g.busy ? 0 : still + 1; } };
-  const stars = [...g.layers.live.node().children].filter(s => s.__data__), d0 = stars[0].__data__;
+  const stars = [...g.layers.live.node().children, ...g.layers.liveHit.node().children].filter(s => s.__data__), d0 = stars[0].__data__;
   const inView = (d, t) => { const x = d.x * t.k + t.x, y = d.y * t.k + t.y; return x >= 0 && y >= 0 && x <= g.width && y <= g.height; };
   for (const [name, from, move] of [['travel', 100, () => g.travel(g.overviewTransform(), true)], ['zoomOut', 5, () => g.zoomOut()]]) {
     g.fitAll(false); await settle();

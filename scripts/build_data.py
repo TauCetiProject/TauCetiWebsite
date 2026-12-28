@@ -174,6 +174,20 @@ def pr_net(pr: dict, lean: dict[int, int] | None) -> int:
     return lean.get(pr["number"], 0) if lean is not None else pr["additions"] - pr["deletions"]
 
 
+def roadmap_label(name: str) -> str:
+    """A roadmap's label on Tau Ceti's pull requests, as TauCetiTools' tauceti_tools/roadmap_labels.py writes it.
+
+    GitHub allows 50 characters in a label, so a name over 42 is labelled by its first 33, "-" and 8 hex digits of
+    the 32-bit FNV-1a hash of its UTF-8 bytes; static/js/common.js and atlas/src/live.js do the same.
+    """
+    if len(name) <= 42:
+        return f"roadmap/{name}"
+    value = 0x811C9DC5
+    for byte in name.encode("utf-8"):
+        value = ((value ^ byte) * 0x01000193) & 0xFFFFFFFF
+    return f"roadmap/{name[:33]}-{value:08x}"
+
+
 def loc_by_topic(prs: list[dict], progress: dict, pr_stats: dict, lean: dict[int, int] | None) -> dict:
     """Net lines of Lean per roadmap label, by merge day.
 
@@ -187,8 +201,10 @@ def loc_by_topic(prs: list[dict], progress: dict, pr_stats: dict, lean: dict[int
         if row.get("arxiv") and row.get("topic"):
             code_to_name[row["arxiv"]] = row["topic"]
     label_to_code = dict(pr_stats.get("by_roadmap_and_contributor", {}).get("roadmap_categories", {}))
+    label_to_name = {}
     for row in progress.get("rows", []):
-        label_to_code.setdefault(f"roadmap/{row['name']}", row.get("arxiv"))
+        label_to_code.setdefault(roadmap_label(row["name"]), row.get("arxiv"))
+        label_to_name.setdefault(roadmap_label(row["name"]), row["name"])
 
     end = last_full_day()
     per_label_day: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
@@ -226,7 +242,7 @@ def loc_by_topic(prs: list[dict], progress: dict, pr_stats: dict, lean: dict[int
         acc = topic_series.setdefault(code, [0] * len(dates))
         for i, v in enumerate(series):
             acc[i] += v
-        roadmaps.append({"label": label, "roadmap": label.removeprefix("roadmap/"),
+        roadmaps.append({"label": label, "roadmap": label_to_name.get(label, label.removeprefix("roadmap/")),
                          "arxiv": code, "net_lines": running, "merged_prs": per_label_prs[label]})
     topics = [{"arxiv": code, "name": code_to_name.get(code, code), "series": series,
                "net_lines": series[-1] if series else 0,

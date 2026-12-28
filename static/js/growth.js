@@ -61,7 +61,7 @@ document.addEventListener("DOMContentLoaded", function () {
       var other = d.dates.map(function (_, i) { return rest.reduce(function (a, t) { return a + t.series[i]; }, 0); });
       series.push({ name: "Other areas (" + rest.length + ")", values: other, color: TC.OTHER });
     }
-    TC.timeChart("#topics", { dates: d.dates, updated: d.generated_at, series: series, stacked: true, label: "Net lines of Lean by area" });
+    TC.timeChart("#topics", { dates: d.dates, updated: d.generated_at, series: series, stacked: true, endLabels: true, label: "Net lines of Lean by area" });
   }).catch(function (e) { TC.fail("#topics", e); });
 
   TC.local("dependents.json").then(function (d) {

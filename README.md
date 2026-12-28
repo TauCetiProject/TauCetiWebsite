@@ -73,6 +73,34 @@ the review app's tests pass against the data repository (`REVIEW_DATA_REPO`).
   - `examples.json`: the showcase theorems from TauCeti's `web/examples/Examples.lean`.
   - `ci-current.json`: running and queued CI jobs, and the CI service's current chart URLs. The CI
     manifest's CORS policy admits only taucetiproject.org, so it is copied at build time.
+- `scripts/ecosystem.py` generates `data/ecosystem.json` for `ecosystem.html`, the map of libraries built on
+  Mathlib and Tau Ceti. `ecosystem/libraries.json` names the libraries; adding one is a line, and nothing there says
+  where it goes or how it looks. Everything else is read from GitHub at each build:
+  - its place, from what it depends on (`scripts/ecosystem_layout.py`): over Tau Ceti, CSLib or PhysLib, with
+    a strip in the colours of each when it is more than one, or straight on Mathlib in the second view. In a
+    stack, larger libraries are lower, except that a library is above those it builds on. An entry under `orgs` is drawn as that GitHub organization's
+    dependency graph (`scripts/ecosystem_graph.py`); its `note`, if any, takes the place of what its libraries need;
+  - its look, from its `size` (`large` in its entry, for a larger box) and its state. `static/ecosystem.css` styles these
+    and never a library by itself:
+
+    | State | When | Look |
+    | --- | --- | --- |
+    | `foundation` | Mathlib, CSLib, Tau Ceti, PhysLib | a colour of its own |
+    | `home` | depends on Tau Ceti | plain box |
+    | `moving` | does not yet; an open pull request without conflicts, updated in the last `move_max_age_days`, adds it | plain box, green outline |
+    | `away` | neither | drab and tilted |
+
+    An outdated toolchain adds a red outline to any of them, and overlap reports a mark;
+  - its lines of code: the bytes of Lean GitHub reports, over the bytes per line of a sample of its files, taken again
+    each month and kept in `data/cache`; and for each yearly formal-papers repository, its number of papers.
+
+  Private repositories are left out whatever the token can read.
+  A library should have been on `min_toolchains` Lean releases or candidates before it is added; the script warns of one that has
+  not, unless it is marked `young`. Overlap reports are open issues of this repository with the label `overlap-report` (there is a form), by members of
+  the project or labelled `accepted`, and lines `Overlap report for org/repo, YYYY-MM-DD: https://…` in the Zulip topic
+  that file names (`zulip`), in messages by the users in `accepted_by` or marked :check: by one of them. A channel that is not web-public
+  needs the secrets `ZULIP_EMAIL` and `ZULIP_API_KEY` of a bot subscribed to it; `src/agent/library-overlaps.md`, served at `/library-overlaps.md`, tells agents how to make
+  one.
 - The API documentation stays with TauCeti, whose `api-docs.yml` builds it alongside the library; the
   site links to it at `taucetiproject.github.io/TauCeti/docs/`. Each publication mirrors its
   `facts.json.gz` and matching `SOURCE_SHA` under `/docs/` for existing progress reporters.
@@ -85,8 +113,13 @@ the review app's tests pass against the data repository (`REVIEW_DATA_REPO`).
   snapshot ages are reported separately. The migrated scripts and browser fixture come from
   [TauCeti #29477](https://github.com/TauCetiProject/TauCeti/pull/29477) and
   [#30562](https://github.com/TauCetiProject/TauCeti/pull/30562).
-- `.github/workflows/pages.yml` regenerates `data/` and deploys every three hours. Both walks are
-  cached between runs, with `data/`.
+- `.github/workflows/pages.yml` ("Pages") publishes each merge in a few minutes, with the newest data and Atlas
+  made already. It builds the Atlas itself, in about a quarter of an hour, only when the Atlas's code has changed.
+  Start it by hand on another branch to try everything but the deploy.
+- `.github/workflows/site-data.yml` ("Site data") regenerates `data/` and the Atlas every three hours, or when a
+  script that makes the data changes, and then starts "Pages". Both workflows pass them on through the Actions
+  cache, under `site-data-*` and `atlas-build-*`. A page that needs a new data file shows it after the next run
+  (`gh workflow run site-data.yml`).
 - The home page's Atlas picture, `static/img/atlas-mathlib.webp`, is made again once a day from the
   Atlas just built: `scripts/atlas_hero.py` opens it in headless Chromium with the Mathlib disk open,
   hides everything but the map and writes a transparent WebP. The first Pages run of a UTC day makes it
@@ -96,11 +129,6 @@ the review app's tests pass against the data repository (`REVIEW_DATA_REPO`).
   the script fails rather than make a picture without them, and the next run tries again;
   `--allow-no-live` takes the picture without them, for local use. The framing (where the sun goes,
   the disk's size) is set at the top of the script.
-- `Publish with retained data` can publish page changes using the `site` and `atlas` artifacts from
-  an explicitly selected successful main-branch Pages run. It preserves the data timestamps,
-  generated charts and Atlas, refreshes the small CI snapshot and fixed Mathlib comparison,
-  and rebuilds the pages and Review shell. Both selected artifacts must still be available;
-  they are retained for seven days, independently of the shorter-lived Pages deployment artifact.
 
 Charts are plain SVG drawn by `static/js/common.js`; there are no dependencies.
 

@@ -541,7 +541,7 @@
       });
       const join = this.layers.live.selectAll('g.tau-live').data(placed, d => d.key);
       join.exit().remove();
-      // A star's circles are drawn on the canvas (drawStars) and stay here unseen, where they take the pointer as they did;
+      // A star's circles are drawn on the canvas (drawStars) and stay here unseen (liveHit, below, takes the pointer for them);
       // in forced colours and in print they are seen. Each star flickers at its own slow rhythm and phase, like starlight,
       // from when it appeared.
       const enter = join.enter().append('g').property('__born', () => performance.now());

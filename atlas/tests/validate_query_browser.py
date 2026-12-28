@@ -432,10 +432,12 @@ RESTORE_OVER = """async (roadmap) => { const g = TauExplorer.graph, wait = ms =>
   const disk = () => ({ group: ['transform', 'display', 'opacity'].map(name => g.diskGroup.attr(name)), rules: g.layers.field.selectAll('line.tau-sector-rule').nodes().map(e => [e.getAttribute('x1'), e.getAttribute('y1')]) });
   g.setDisk('closed', false); await wait(100);
   const closed = JSON.parse(JSON.stringify(g.captureState())), at = disk();
-  g.setDisk('open', true); await wait(150);
-  const opening = disk(); g.restoreState(closed);
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  g.setDisk('open', true);
+  let opening = at; for (let i = 0; i < 300 && (same(opening.rules, at.rules) || same(opening.group, at.group)); i++) { await new Promise(requestAnimationFrame); opening = disk(); }  // under way
+  g.restoreState(closed);
   const now = disk(); await wait(1500);
-  const later = disk(), same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const later = disk();
   out.disk = { rules: at.rules.length, moved: !same(opening.rules, at.rules), now: same(now, at), later: same(later, at), state: g.diskState };
   g.restoreState(JSON.parse(JSON.stringify(original)));
   return out; }"""

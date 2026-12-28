@@ -275,6 +275,10 @@ jobs:
         if: ${{ !cancelled() && steps.compare.outcome != 'skipped' }}
         working-directory: ${{ runner.temp }}/atlas-data
         run: python tests/validate_tauceti_browser.py
+      - name: Live stars
+        if: ${{ !cancelled() && steps.compare.outcome != 'skipped' }}
+        working-directory: ${{ runner.temp }}/atlas-data
+        run: python tests/validate_live_snapshot_browser.py
       - name: Mathlib items
         if: ${{ !cancelled() && steps.compare.outcome != 'skipped' }}
         working-directory: ${{ runner.temp }}/atlas-data

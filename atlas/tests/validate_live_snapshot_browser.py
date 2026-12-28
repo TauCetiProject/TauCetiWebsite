@@ -97,6 +97,35 @@ FIT_ZOOM = """async () => {
   return { box: [box.width, box.height], k: t.k, fitX, seen, inMargins, staleCount: stale.length, stale: stale.slice(0, 5) };
 }"""
 
+# An animated camera (a travel out to the whole map, then the zoom-out button) from far in on a star, read at every step
+# of the transition: after the chart's own zoom handler, before the render it queued. For each, the steps with that
+# render still to come, the stars that came into view on the way, and those in view whose circle was not at the step's scale.
+TRAVEL_ZOOM = """async () => {
+  const g = TauExplorer.graph, frame = () => new Promise(r => requestAnimationFrame(r)), out = {};
+  const settle = async () => { for (let i = 0, still = 0; i < 300 && still < 3; i++) { await frame(); still = g.renderScheduled || g.busy ? 0 : still + 1; } };
+  const stars = [...g.layers.live.node().children].filter(s => s.__data__), d0 = stars[0].__data__;
+  const inView = (d, t) => { const x = d.x * t.k + t.x, y = d.y * t.k + t.y; return x >= 0 && y >= 0 && x <= g.width && y <= g.height; };
+  for (const [name, from, move] of [['travel', 100, () => g.travel(g.overviewTransform(), true)], ['zoomOut', 5, () => g.zoomOut()]]) {
+    g.fitAll(false); await settle();
+    g.restoreCamera({ k: from, x: g.width / 2 - d0.x * from, y: g.height / 2 - d0.y * from }); await settle();
+    const before = new Set(stars.filter(s => inView(s.__data__, g.transform))), came = new Set(), stale = [];
+    let steps = 0, pending = 0, staleCount = 0;
+    g.zoom.on('zoom.check', () => {
+      const t = g.transform, want = g.liveGrow(t.k) / t.k; steps++; if (g.renderScheduled) pending++;
+      for (const s of stars) {
+        if (!inView(s.__data__, t)) continue;
+        if (!before.has(s)) came.add(s);
+        const m = /scale\\(([-\\d.e]+)\\)/.exec(s.getAttribute('transform') || ''), scale = m ? +m[1] : NaN;
+        if (!(Math.abs(scale / want - 1) < 1e-9)) { staleCount++; if (stale.length < 5) stale.push({ step: steps, k: t.k, scale, want }); }
+      }
+    });
+    move(); for (let i = 0; i < 40; i++) await frame();
+    await settle(); g.zoom.on('zoom.check', null);
+    out[name] = { steps, pending, came: came.size, staleCount, stale };
+  }
+  return out;
+}"""
+
 with sync_playwright() as p:
     browser = p.chromium.launch()
     try:
@@ -161,6 +190,11 @@ with sync_playwright() as p:
                    len(asked['search']) == 5 and all('updated%3A%3E%3D' in u and 'is%3Aopen' not in u for u in asked['search']),
                    asked['search'])
             timings[mode].update(snapshotReads=asked['snapshot'], searches=len(asked['search']))
+            # An animated camera moves the view in one frame and renders in the next: the circles are at each step's scale.
+            for name, seen in page.evaluate(TRAVEL_ZOOM).items():
+                record(f'{mode}: {name}: the camera steps before its render, and stars come into view',
+                       seen['pending'] > 0 and seen['came'] > 0, seen)
+                record(f'{mode}: {name}: at every step, every star in view has its circle at that scale', not seen['stale'], seen)
             # A chart box under 160 px one way shows the map fitted into it, centred, with margins beyond the view: a zoom
             # from far in to far out writes the circle (the pointer's target) of every star seen there at the new scale,
             # as an unculled write would, also beyond the view's cull (15% of it).

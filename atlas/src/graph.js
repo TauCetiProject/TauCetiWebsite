@@ -318,7 +318,10 @@
           if (this.slideTo(this.transform, source)) { this.scheduleFocus(); this.queueStars(); return; }
           this.rebase(source); this.scheduleRender(); this.scheduleFocus();
           // The stars move with the map in the same frame: a gesture's event comes before the frame's callbacks, and a travel's step is one of them.
-          if (d3.event.sourceEvent) this.queueStars(); else this.paintStars(); });
+          if (d3.event.sourceEvent) this.queueStars(); else this.paintStars();
+          // Their circles too, those the new camera reaches: a travel's render comes a frame after its step, and a star
+          // coming into view may hold the size of a much earlier scale. The render then finds them written.
+          this.positionLive(true); });
       // A drag holds the names lying over points in their spots (renderLabels) from its first move (above: a mouse's or a
       // finger's, a pinch's too) until the gesture ends, by any way: a release, a wheel's or a travel's end, the window
       // losing focus (letGo). Then, if any frame placed the names while they were held, they are placed afresh once,
@@ -542,10 +545,10 @@
     liveGrow(k) { return Math.max(1, Math.min(3, Math.sqrt(k / .5))); }
 
     // The stars' unseen circles (they take the pointer; forced colours, print and the export show them) at the scale's size.
-    // All of them (drawLive, print, exportSVG), or in a render (culled) only those whose circle, at the size it was written
-    // for or at the new one, reaches the part of the map the marks are culled with (cullRect): the rest keep the size of
-    // an earlier scale, out of sight, and are written when a render's cull reaches them. The canvas draws the stars from
-    // their data (drawStars), never from these.
+    // All of them (drawLive, print, exportSVG), or (culled: a step of the camera, a render) only those whose circle, at the
+    // size it was written for or at the new one, reaches the part of the map the marks are culled with (cullRect): the rest
+    // keep the size of an earlier scale, out of sight, and are written when a later cull reaches them. The canvas draws the
+    // stars from their data (drawStars), never from these.
     positionLive(culled) {
       const k = this.transform.k, scale = this.liveGrow(k) / k, stars = this.layers.live.node().children;
       let rect = culled ? this.cullRect() : null;

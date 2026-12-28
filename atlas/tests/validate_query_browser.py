@@ -389,9 +389,10 @@ def round_trip(page, scope):
     result = page.evaluate(ROUND_TRIP)
     before, after, first, again = drawn_only(result['before'], result['drawn']), drawn_only(result['after'], result['drawn']), result['first'], result['again']
     # debugState().live holds the stars' looks at the time read, which run on between the two reads (700 ms): the
-    # stars drawn are compared by key, state and place.
+    # stars drawn are compared by key, state and place; a closed or merged one can fade out between the reads, and is
+    # checked by its state and its clock below.
     for d in (before, after):
-        d['live'] = [[s['key'], s['state'], round(s['x'], 3), round(s['y'], 3)] for s in d.get('live') or []]
+        d['live'] = [[s['key'], s['state'], round(s['x'], 3), round(s['y'], 3)] for s in d.get('live') or [] if s['state'] not in ('closed', 'merged')]
     differs = sorted(key for key in set(before) | set(after) if before.get(key) != after.get(key))
     record(scope + ': restoreState after a move gives back the captured picture (debugState)', result['moved'] and not differs,
            {'moved': result['moved'], 'differs': differs, 'before': {k: before.get(k) for k in differs}, 'after': {k: after.get(k) for k in differs}})
@@ -408,7 +409,7 @@ def round_trip(page, scope):
     copy = result['copy']
     copied, source = drawn_only(copy['debug'], result['drawn']), drawn_only(copy['source'], result['drawn'])
     for d in (copied, source):  # the stars' looks run on between the two reads: by key, state and place
-        d['live'] = [[s['key'], s['state'], round(s['x'], 3), round(s['y'], 3)] for s in d.get('live') or []]
+        d['live'] = [[s['key'], s['state'], round(s['x'], 3), round(s['y'], 3)] for s in d.get('live') or [] if s['state'] not in ('closed', 'merged')]
     differs = sorted(key for key in set(copied) | set(source) if copied.get(key) != source.get(key))
     record(scope + ': a fresh TauGraph given the state draws the same (debugState, marks) and holds the same state', copy['samePlace'] and not differs
            and copy['marks'] == copy['sourceMarks'] and same_but_clocks(copy['state'], copy['sourceState']),
@@ -444,6 +445,7 @@ RESTORE_OVER = """async (roadmap) => { const g = TauExplorer.graph, wait = ms =>
 
 
 def restore_over(page, roadmap):
+    stars_beside(page, [roadmap])  # the page's own updates may have replaced those put there before
     out = page.evaluate(RESTORE_OVER, roadmap)
     landed, disk = out['landed'], out['disk']
     record('Restore: with no landed counts, after counts came in, the stars are where they were', landed['stars'] > 0 and landed['clouds'] > 0 and landed['moved'] and landed['back'] and landed['left'] == 0, landed)

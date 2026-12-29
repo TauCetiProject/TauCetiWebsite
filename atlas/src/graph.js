@@ -336,7 +336,7 @@
       this.linkPin = null; this.focusHover = false;
       // A ride along a link under way (rideLink), and the roadmap an open pull request's star under the mouse rings.
       this.riding = null; this.liveRingId = null; this.liveRingKey = null;
-      // The ride under way at the last press, and the last ride stopped: the click of a press that stopped one does no more.
+      // The ride under way at the last press, and the last ride stopped: a press that stops one does no more (stopsRide).
       this.ridePressed = null; this.rideStopped = null;
       this.slide = null; this.slid = false; this.layer = false; this.wide = false; this.written = null; this.highlightDeferred = false;  // sliding pan (slideTo)
       this.released = false; this.cover = null; this.idleTimer = 0; this.releaseDue = false; this.settleDue = false; this.pressAt = null;  // a released drag's wide scene (releasePan)
@@ -398,10 +398,11 @@
       this.boxListeners = {
         // Pointer events: the zoom behaviour stops a mouseup before it gets here.
         pointerdown: event => { this.ridePressed = this.riding; this.pressedOn = event.target; this.releasedOn = null; selectable(event.pointerType === 'touch' || event.button); },
+        mousedown: event => { if (this.stopsRide()) event.preventDefault(); },  // the focus stays where it is
         pointerup: event => { this.releasedOn = event.target; }, pointercancel: () => { this.pressedOn = this.releasedOn = null; },
         click: event => {
           const pressed = this.pressedOn, released = this.releasedOn; this.pressedOn = this.releasedOn = null;
-          if (event.detail && this.ridePressed && this.ridePressed === this.rideStopped) { this.ridePressed = null; event.stopPropagation(); return; }
+          if (event.detail && this.stopsRide()) { this.ridePressed = null; event.stopPropagation(); return; }
           if (event.target !== container && event.target !== this.above.node()) return;
           if (pressed || released ? !(underCamera(pressed) && underCamera(released)) : event.target !== container) this.select(null, true);
         }
@@ -2296,13 +2297,16 @@
       this.linkList = links;
     }
 
+    // The last press was on a map riding a link: it stops that ride (at a touch, before its mouse events).
+    stopsRide() { const ride = this.ridePressed; return !!ride && (ride === this.riding || ride === this.rideStopped); }
+
     // A ride along a link: the camera eases out a little, moves to the link's far end (rideEnd) and eases back in to the
     // scale it had (ridePath, as d3-zoom's interpolator for this one travel), centred on it; there the far end is selected
     // where the camera is (the page's onPick) and the link stays selected: it is in the far end's list too, but for a
     // paper's link, whose list is the paper's and stays pinned to it. A wheel, a press or a touch (the zoom gesture
     // interrupts it) or any key (not a held one's repeats) stops it where it is, the selection unchanged. What stops it does
-    // no more than that: not the press's click, an Escape, or an Enter or a Space on the map. With reduced motion it is done
-    // at once. Returns false when there is no such link.
+    // no more than that: not the press's focus or click, an Escape, or an Enter, a Space or a Tab on the map (another
+    // object's focus would let the link go). With reduced motion it is done at once. Returns false when there is no such link.
     rideLink(id) {
       const link = (this.linkList || []).find(l => l.id === id), u = this.universe, A = link && u.byId.get(link.source), B = link && u.byId.get(link.target);
       if (!A || !B || !Number.isFinite(A.x) || !Number.isFinite(B.x)) return false;
@@ -2322,7 +2326,7 @@
       const path = TauGraph.ridePath(centre, [end.x, end.y], k, Math.min(w, h)), kept = this.zoom.interpolate();
       const onKey = event => {
         if (event.repeat) return;
-        if (event.key === 'Escape' || (event.key === 'Enter' || event.key === ' ') && this.container.contains(event.target)) { event.stopPropagation(); event.preventDefault(); }
+        if (event.key === 'Escape' || ['Enter', ' ', 'Tab'].includes(event.key) && (event.target === document.body || this.container.contains(event.target))) { event.stopPropagation(); event.preventDefault(); }
         this.zoomHost.interrupt();
       }, done = () => { document.removeEventListener('keydown', onKey, true); this.zoom.interpolate(kept); this.busy = false; this.riding = null; };
       document.addEventListener('keydown', onKey, true);
@@ -2427,6 +2431,7 @@
     bindProxy(selection, markLayer) {
       this.bindPointer(selection);
       selection.on('mousedown', d => {
+        if (this.stopsRide()) return;
         const mark = markLayer.selectAll('g.tau-node').filter(m => m.id === d.id).node();
         if (!mark) return;
         d3.event.preventDefault(); mark.focus({ preventScroll: true });

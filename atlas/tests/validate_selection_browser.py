@@ -813,14 +813,25 @@ def check_ride(browser):
     page.keyboard.press('Escape')
     after = page.evaluate(RIDE)
     record('Escape stops the ride where it is, the selection unchanged', bool(mid['riding']) and not after['busy'] and after['sel'] == before['sel'] and after['selLink'] == before['selLink'], [before, mid, after])
-    # Started by Enter on the focused link, a ride is stopped by Enter or Space there, and by a press on the chart; none of
-    # them starts another, or chooses. A held Enter's repeats neither stop it nor start one.
+    # Started by Enter on the focused link, a ride is stopped by Enter, Space or Tab there, and by a press on the chart, the
+    # link or another roadmap; none of them starts another, or chooses, or lets the link go. A held Enter's repeats neither stop it nor start one.
     FOCUS = "id => { const e = Array.from(TauExplorer.graph.layers.link.node().querySelectorAll('path.tau-link-hit')).find(h => h.__data__.id === id); if (e) e.focus(); return !!e && document.activeElement === e; }"
+    # A press on a roadmap that is not an end of the link, by the events a browser sends for one, in the frame it is found
+    # (the camera moves between a look at the page and a press from outside it).
+    PRESS_OTHER = """async id => { const g = TauExplorer.graph, link = g.linkList.find(l => l.id === id); if (!g.riding || !link) return null; const b = g.container.getBoundingClientRect(), t = g.transform;
+      for (const c of g.visible.constellations || []) { if (c.id === link.source || c.id === link.target) continue; const x = b.left + c.x * t.k + t.x, y = b.top + c.y * t.k + t.y;
+        if (x < b.left + 20 || y < b.top + 20 || x > b.right - 20 || y > b.bottom - 20) continue; const e = document.elementFromPoint(x, y); if (!e || !e.closest('.tau-layer-roadmap-dot') || e.__data__.id !== c.id) continue;
+        const at = { bubbles: true, cancelable: true, composed: true, view: window, clientX: x, clientY: y, button: 0, detail: 1 };
+        e.dispatchEvent(new PointerEvent('pointerdown', { ...at, buttons: 1, pointerType: 'mouse' })); e.dispatchEvent(new MouseEvent('mousedown', { ...at, buttons: 1 }));
+        e.dispatchEvent(new PointerEvent('pointerup', { ...at, pointerType: 'mouse' })); e.dispatchEvent(new MouseEvent('mouseup', at)); e.dispatchEvent(new MouseEvent('click', at)); return c.id; }
+      await new Promise(r => requestAnimationFrame(r)); return null; }"""
     link_id = page.evaluate("() => TauExplorer.graph.selectedLinkId || (TauExplorer.graph.linkList[0] || {}).id")
     page.evaluate("id => TauExplorer.graph.chooseLink(id)", link_id)
     settle(page)
     page.evaluate("() => { window.__at = TauExplorer.graph.captureCamera(); }")
-    for how in ('Enter', 'Space', 'press', 'press on the link'):
+    for how in ('Enter', 'Space', 'Tab', 'press', 'press on the link', 'press on another roadmap'):
+        if how == 'press on another roadmap':  # from the whole map, its roadmaps dots
+            page.evaluate("() => { TauExplorer.graph.fitAll(false); window.__at = TauExplorer.graph.captureCamera(); }")
         page.evaluate("() => TauExplorer.graph.restoreCamera(window.__at)")
         settle(page)
         page.mouse.move(2, 2)
@@ -831,7 +842,18 @@ def check_ride(browser):
         page.wait_for_timeout(200)
         mid = page.evaluate(RIDE)
         page.keyboard.up('Enter')
-        if how.startswith('press'):
+        met = True
+        if how == 'press on another roadmap':
+            for _ in range(90):  # until the camera brings one clear of the rest; the ride again where it ends first
+                met = page.evaluate(PRESS_OTHER, link_id)
+                if met:
+                    break
+                if not page.evaluate("() => !!TauExplorer.graph.riding"):
+                    page.evaluate("() => TauExplorer.graph.restoreCamera(window.__at)")
+                    page.evaluate("([sel, id]) => { const g = TauExplorer.graph; if (g.selectedId !== sel) g.select(sel); g.selectedLinkId = id; }", [before['sel'], link_id])
+                    settle(page)
+                    page.evaluate("id => TauExplorer.graph.rideLink(id)", link_id)
+        elif how.startswith('press'):
             at = page.evaluate(LINK_HERE, link_id) if how == 'press on the link' else page.evaluate(EMPTY)
             page.mouse.click(*(at or page.evaluate(EMPTY))[:2])
         else:
@@ -840,7 +862,7 @@ def check_ride(browser):
         page.wait_for_timeout(1500)
         later = page.evaluate(RIDE)
         brief = lambda s: {key: s[key] for key in ('sel', 'selLink', 'busy', 'riding', 'cam')}
-        record(f'{how[0].upper() + how[1:]} stops a ride started by Enter, and does no more', focused and bool(mid['riding']) and not after['riding'] and not later['riding'] and not later['busy']
+        record(f'{how[0].upper() + how[1:]} stops a ride started by Enter, and does no more', bool(met) and focused and bool(mid['riding']) and not after['riding'] and not later['riding'] and not later['busy']
                and later['cam'] == after['cam'] and all((s['sel'], s['selLink']) == (before['sel'], before['selLink']) for s in (after, later)), [brief(s) for s in (before, mid, after, later)])
     before = page.evaluate(RIDE)
     page.evaluate(RIDE_NOW)

@@ -11,7 +11,9 @@
       "name": "TauCetiRoadmap",
       "outside": [
         "TauCetiRoadmap/",
-        "Completed/"
+        "Completed/",
+        "goals/",
+        "umbrellas/"
       ],
       "skip_titles": [
         "^progress: "

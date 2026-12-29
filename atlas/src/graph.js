@@ -210,7 +210,7 @@
       this.showReferences = false; this.lastFocus = null; this.renderScheduled = false; this.busy = false; this.widthCache = new Map();
       this.svg = d3.select(container).append('svg').attr('class', 'tau-graph').attr('xmlns', SVG_NS)
         .attr('width', '100%').attr('height', '100%').attr('role', 'group')
-        .attr('aria-label', 'Interactive mathematics universe. Tab to an object and press Enter to open it.')
+        .attr('aria-label', 'Interactive mathematics universe. Tab to an object and press Enter to select it, and Enter again to open it.')
         .style('display', 'block').style('width', '100%').style('height', '100%').style('background', BACKGROUND).style('touch-action', 'none');
       this.svg.append('style').text(`
         .tau-graph text, .tau-above text { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif; pointer-events: none; paint-order: stroke fill; stroke: ${BACKGROUND}; stroke-linejoin: round; }
@@ -333,6 +333,10 @@
       this.layers.label = this.aboveViewport.append('g').attr('class', 'tau-layer-label');
       this.overlay = this.above.append('g').attr('class', 'tau-overlay').style('pointer-events', 'auto');
       this.selectedLinkId = null; this.hoveredLinkId = null;
+      // The links drawn are those of the object selected (linkOwnerId): the pointer passing over others does not swap them.
+      // A link chosen from the list of an object only hovered keeps that list (linkPin) while it is selected. focusHover:
+      // the hover was set by a keyboard stop's focus, whose own links are then drawn, so that Tab reaches them.
+      this.linkPin = null; this.focusHover = false;
       this.slide = null; this.slid = false; this.layer = false; this.wide = false; this.written = null; this.highlightDeferred = false;  // sliding pan (slideTo)
       this.released = false; this.cover = null; this.idleTimer = 0; this.releaseDue = false; this.settleDue = false; this.pressAt = null;  // a released drag's wide scene (releasePan)
       this.panStats = { slides: 0, rebases: 0, maxOffset: 0, wide: 0, released: 0, idle: 0 };
@@ -351,7 +355,10 @@
           if (this.slideTo(this.transform, source)) { this.scheduleFocus(); this.queueStars(); return; }
           this.rebase(source); this.scheduleRender(); this.scheduleFocus();
           // The stars move with the map in the same frame: a gesture's event comes before the frame's callbacks, and a travel's step is one of them.
-          if (d3.event.sourceEvent) this.queueStars(); else this.paintStars(); });
+          if (d3.event.sourceEvent) this.queueStars(); else this.paintStars();
+          // Their circles too, those the new camera reaches: a travel's render comes a frame after its step, and a star
+          // coming into view may hold the size of a much earlier scale. The render then finds them written.
+          this.positionLive(true); });
       // A drag holds the names lying over points in their spots (renderLabels) from its first move (above: a mouse's or a
       // finger's, a pinch's too) until the gesture ends, by any way: a release, a wheel's or a travel's end, the window
       // losing focus (letGo). Then, if any frame placed the names while they were held, they are placed afresh once,
@@ -433,7 +440,8 @@
         else { container.createSVGPoint = () => map.createSVGPoint(); container.getScreenCTM = () => map.getScreenCTM(); }
         this.zoom.extent([[0, 0], [this.width, this.height]]);
         // Drawn at once: this runs after layout and before the frame is painted, which then shows the stars at the new size.
-        this.paintStars();
+        // Their circles too, where a larger box now reaches (the render that culls with it comes a frame later).
+        this.paintStars(); this.positionLive(true);
         if (this.awaitingFit && box.width > 0 && box.height > 0) { this.awaitingFit = false; this.fitAll(false); return; }
         const aspectBefore = previousWidth / previousHeight, aspectAfter = this.width / this.height;
         if (this.universe && Math.abs(aspectAfter / aspectBefore - 1) > .25 && this.options.onAspectChange) this.options.onAspectChange({ width: previousWidth, height: previousHeight });
@@ -448,9 +456,9 @@
       const listen = (query, handler, on) => query && (query.addEventListener ? query[on ? 'addEventListener' : 'removeEventListener']('change', handler) : query[on ? 'addListener' : 'removeListener'](handler));
       this.reducedMotion = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
       this.plainStars = window.matchMedia ? window.matchMedia('(forced-colors: active), print') : null;
-      this.plainChanged = () => { this.settlePan(true); this.alignTwinkles(); this.starsChanged(); };
+      this.plainChanged = () => { this.settlePan(true); this.positionLive(); this.alignTwinkles(); this.starsChanged(); };
       this.layers.live.node().addEventListener('animationend', () => this.hideFadedHits());
-      this.beforePrint = () => this.settlePan(true); window.addEventListener('beforeprint', this.beforePrint);
+      this.beforePrint = () => { this.settlePan(true); this.positionLive(); }; window.addEventListener('beforeprint', this.beforePrint);
       listen(this.reducedMotion, this.starsChanged, true); listen(this.plainStars, this.plainChanged, true); document.addEventListener('visibilitychange', this.starsChanged);
       // A tab hidden or a window left in the middle of a drag may never see its release: the slide ends there (settlePan),
       // and the names held for the drag are let go and placed afresh, as at a release (letGo; a blur calls it too).
@@ -459,7 +467,10 @@
       // Tab, anywhere on the page, moves the focus through the map's marks in the order of the settled scene: a released
       // drag's wide scene (which has the margins' marks too), or one still held, is drawn narrow first, before the browser
       // picks the next one. A drag still held goes on from there, and goes wide again at its next move.
-      this.tabKey = event => { if (event.key === 'Tab' && this.wide) this.settlePan(true); };
+      // Escape lets go of a selected link when no object is selected (the page's Escape clears a selected object, and its
+      // link with it).
+      this.tabKey = event => { if (event.key === 'Tab' && this.wide) this.settlePan(true);
+        if (event.key === 'Escape' && this.selectedLinkId && !this.selectedId && !document.querySelector('dialog[open]')) { this.selectedLinkId = null; this.linkPin = null; this.scheduleHighlight(); } };
       document.addEventListener('keydown', this.tabKey, true);
       // A range round the present ratio: an exact one can fail to match a fractional ratio, and then never changes.
       const watchRatio = () => {
@@ -543,7 +554,7 @@
       });
       const join = this.layers.live.selectAll('g.tau-live').data(placed, d => d.key);
       join.exit().remove();
-      // A star's circles are drawn on the canvas (drawStars) and stay here unseen, where they take the pointer as they did;
+      // A star's circles are drawn on the canvas (drawStars) and stay here unseen (liveHit, below, takes the pointer for them);
       // in forced colours and in print they are seen. Each star flickers at its own slow rhythm and phase, like starlight,
       // from when it appeared.
       const enter = join.enter().append('g').property('__born', () => this.now());
@@ -590,12 +601,45 @@
     // An open pull request grows a little closer in, as the landed ones round it do (render).
     liveGrow(k) { return Math.max(1, Math.min(3, Math.sqrt(k / .5))); }
 
-    positionLive() {
-      const k = this.transform.k, grow = this.liveGrow(k);
-      (this.drawn || (this.drawn = {})).live = k;
-      // Each star's circles and its hit (liveHit) are written with the same transform, where it changed.
-      const place = function (d) { writeAttr(this, 'transform', `translate(${d.x},${d.y}) scale(${grow / k})`); };
-      this.layers.live.selectAll('g.tau-live').each(place); this.layers.liveHit.selectAll('g.tau-live-hit').each(place);
+    // The stars' unseen circles (forced colours, print and the export show them) and their hits (liveHit: they take the
+    // pointer), at the scale's size. All of them (drawLive, print, exportSVG), or (culled: a step of the camera, a render)
+    // only those whose circle, at the size it was written for or at the new one, reaches the part of the map the marks are
+    // culled with (cullRect) or the SVG shows: the rest keep the size of an earlier scale, out of sight, and are written when a later cull
+    // reaches them. The canvas draws the stars from their data (drawStars), never from these.
+    positionLive(culled) {
+      const k = this.transform.k, scale = this.liveGrow(k) / k;
+      let rect = culled ? this.cullRect() : null;
+      // A released drag's marks keep the cull of the drag (cover), which a last slide may have left: the SVG as the release
+      // placed it (sceneRect) shows stars beyond it, so both.
+      if (rect && this.released && this.cover) {
+        const s = this.sceneRect(), x0 = Math.min(rect.x, s.x), y0 = Math.min(rect.y, s.y);
+        rect = { x: x0, y: y0, w: Math.max(rect.x + rect.w, s.x + s.w) - x0, h: Math.max(rect.y + rect.h, s.y + s.h) - y0 };
+      }
+      // A box under 160 pixels either way shows the view with margins beyond it (fitView), where the canvas draws stars too:
+      // the cull reaches them as well. A larger box has none, and its cull is cullRect's.
+      const view = rect && this.fitView();
+      if (view && view.fit > 0 && (view.x > 0 || view.y > 0)) {
+        const t = this.transform, mx = view.x / view.fit, my = view.y / view.fit, x0 = Math.min(rect.x, (-mx - t.x) / k), y0 = Math.min(rect.y, (-my - t.y) / k);
+        rect = { x: x0, y: y0, w: Math.max(rect.x + rect.w, (this.width + mx - t.x) / k) - x0, h: Math.max(rect.y + rect.h, (this.height + my - t.y) / k) - y0 };
+      }
+      const x1 = rect && rect.x + rect.w, y1 = rect && rect.y + rect.h, reach = LIVE_HALO * 2.3;  // 2.3: a merged star's largest
+      for (const layer of [this.layers.live, this.layers.liveHit]) for (let star = layer.node().firstElementChild; star; star = star.nextElementSibling) {
+        const d = star.__data__;
+        if (!d) continue;
+        if (rect) {
+          if (star.__liveScale === scale) continue;
+          const r = reach * Math.max(scale, star.__liveScale || 0);
+          if (d.x + r < rect.x || d.x - r > x1 || d.y + r < rect.y || d.y - r > y1) continue;
+        }
+        writeAttr(star, 'transform', `translate(${d.x},${d.y}) scale(${scale})`); star.__liveScale = scale;
+      }
+    }
+
+    // How the SVGs fit their view (this.width by this.height, at least 160 a side) into the box, centred: the scale, and the
+    // margins it leaves left and right (x) and above and below (y), in the box's pixels. A box at least 160 a side: 1, 0, 0.
+    fitView() {
+      const [boxWidth, boxHeight] = this.box, fit = Math.min(boxWidth / this.width, boxHeight / this.height);
+      return { fit, x: (boxWidth - this.width * fit) / 2, y: (boxHeight - this.height * fit) / 2 };
     }
 
     // What a star looks like now, written into `look`: its circles' opacity and scale, the opacity of its group as a whole,
@@ -636,8 +680,8 @@
       if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; }
       if (canvas.style.display) canvas.style.display = '';
       context.setTransform(1, 0, 0, 1, 0, 0); context.globalAlpha = 1; context.clearRect(0, 0, width, height); context.fillStyle = LIVE_CORE_FILL;
-      // The SVGs fit their view (this.width by this.height, at least 160 a side) into the box, centred: so do the stars.
-      const fit = Math.min(boxWidth / this.width, boxHeight / this.height), fitX = (boxWidth - this.width * fit) / 2, fitY = (boxHeight - this.height * fit) / 2;
+      // The SVGs fit their view into the box, centred (fitView): so do the stars.
+      const { fit, x: fitX, y: fitY } = this.fitView();
       const t = this.transform, k = t.k, grow = this.liveGrow(k), now = this.now(), still = !!(this.reducedMotion && this.reducedMotion.matches), look = this.liveLook;
       const reach = (LIVE_HALO * grow * 2.3 * fit + 2) * scale;  // 2.3: a merged star's largest
       let change = 0;
@@ -1315,6 +1359,13 @@
     // What is highlighted: the object pointed at or focused (or, on a touch screen, the one selected), whose name comes
     // first, whose links are drawn and whose ring shows.
     activeId() { return this.isCoarse ? (this.selectedId || this.hoveredId) : (this.hoveredId || this.selectedId); }
+    // The object whose links are drawn: the pinned list's while a link chosen from it is selected, else the selected
+    // object's, else the hovered one's; while the hover is a keyboard stop's focus, the active object's (activeId).
+    linkOwnerId() {
+      if (this.focusHover) return this.activeId();
+      if (this.selectedLinkId && this.linkPin != null) return this.linkPin;
+      return this.selectedId || this.hoveredId;
+    }
 
     visibleRect(margin) {
       const k = this.transform.k, t = this.transform;
@@ -1356,7 +1407,7 @@
       this.renderPlanets(scene.planets, k, active);
       this.renderArtefacts(scene.artefacts, k, active);
       this.renderLabels(scene.labels, k);
-      this.renderLinks(activeNode, k);
+      this.renderLinks(universe.byId.get(this.linkOwnerId()) || null, k);
       // The routes and the areas' rings follow only the object highlighted (paintHighlight keeps them up to date too).
       if (!('routes' in drawn) || drawn.routes !== activeNode) { drawn.routes = activeNode; this.paintRoutes(activeNode); }
       const galaxySelection = this.layers.galaxy.selectAll('g.tau-galaxy');
@@ -1398,8 +1449,9 @@
         this.landedGrow = grow;
         this.layers.landed.selectAll('path').attr('stroke-width', function () { return Number(this.getAttribute('data-width')) * grow; });
       }
-      // The open pull requests' stars follow the scale only (drawLive places them again when they change).
-      if (drawn.live !== k) this.positionLive();
+      // The open pull requests' stars follow the scale only (drawLive places them again when they change): those the cull
+      // reaches that were written for another scale.
+      this.positionLive(true);
       this.painted = this.paintedState(active);
     }
 
@@ -1407,7 +1459,7 @@
     // scene when any of that has changed since).
     paintedState(active) {
       const t = this.transform;
-      return { active, hoveredId: this.hoveredId, hoveredLinkId: this.hoveredLinkId, selectedLinkId: this.selectedLinkId,
+      return { active, owner: this.linkOwnerId(), hoveredId: this.hoveredId, hoveredLinkId: this.hoveredLinkId, selectedLinkId: this.selectedLinkId,
         scene: [this.universe, t.x, t.y, t.k, this.width, this.height, this.selectedId, this.showReferences, this.diskState, this.diskAnimating] };
     }
 
@@ -1422,7 +1474,7 @@
       if (!scene || scene.some((value, index) => value !== now[index])) { this.render(); return; }
       const active = this.activeId(), hovered = this.hoveredId, k = t.k, labels = this.labelsDue;
       const activeChanged = active !== was.active, hoverChanged = hovered !== was.hoveredId;
-      if (!activeChanged && !hoverChanged && !labels && this.hoveredLinkId === was.hoveredLinkId && this.selectedLinkId === was.selectedLinkId) return;
+      if (!activeChanged && !hoverChanged && !labels && this.hoveredLinkId === was.hoveredLinkId && this.selectedLinkId === was.selectedLinkId && this.linkOwnerId() === was.owner) return;
       this.labelsDue = false;
       const activeNode = this.universe.byId.get(active) || null;
       let diskDrawn = false;
@@ -1450,7 +1502,7 @@
         this.paintArtefactHighlight(artefacts, active);
         if (!diskDrawn && this.diskGroup) this.paintDiskItems(this.diskGroup.select('g.tau-disk-items').selectAll('g.tau-disk-item').filter(mine), k, active);
       }
-      this.renderLinks(activeNode, k);
+      this.renderLinks(this.universe.byId.get(this.linkOwnerId()) || null, k);
       if (activeChanged) {
         const before = this.universe.byId.get(was.active) || null;
         this.paintRoutes(activeNode, before);
@@ -2102,11 +2154,11 @@
       enter.append('text');
       const graph = this;
       enter.filter(d => d.kind === 'field').on('click', d => { d3.event.stopPropagation(); if (Date.now() < graph.suppressClicksUntil) return; graph.zoomTo(d.nodeId); })
-        .on('mouseenter', d => { if (!graph.isCoarse && !graph.pointerResting(d3.event)) { graph.hoveredId = d.nodeId; graph.scheduleHighlight(); } }).on('mouseleave', () => { if (!graph.isCoarse) { graph.hoveredId = null; graph.scheduleHighlight(); } });
-      enter.filter(d => d.kind === 'mathlib').on('click', d => { d3.event.stopPropagation(); if (Date.now() < graph.suppressClicksUntil) return; graph.options.onSelect?.(graph.universe.byId.get(d.nodeId)); })
-        .on('mouseenter', d => { if (!graph.isCoarse && !graph.pointerResting(d3.event)) { graph.hoveredId = d.nodeId; graph.scheduleHighlight(); } }).on('mouseleave', () => { if (!graph.isCoarse) { graph.hoveredId = null; graph.scheduleHighlight(); } });
-      enter.filter(d => d.kind === 'galaxy').on('click', d => { d3.event.stopPropagation(); if (Date.now() < graph.suppressClicksUntil) return; graph.options.onSelect?.(graph.universe.byId.get(d.nodeId)); })
-        .on('mouseenter', d => { if (!graph.isCoarse && !graph.pointerResting(d3.event)) { graph.hoveredId = d.nodeId; graph.scheduleHighlight(); } }).on('mouseleave', () => { if (!graph.isCoarse) { graph.hoveredId = null; graph.scheduleHighlight(); } });
+        .on('mouseenter', d => { if (!graph.isCoarse && !graph.pointerResting(d3.event)) { graph.hoveredId = d.nodeId; graph.focusHover = false; graph.scheduleHighlight(); } }).on('mouseleave', () => { if (!graph.isCoarse) { graph.hoveredId = null; graph.focusHover = false; graph.scheduleHighlight(); } });
+      enter.filter(d => d.kind === 'mathlib').on('click', d => { d3.event.stopPropagation(); if (Date.now() < graph.suppressClicksUntil) return; graph.choose(graph.universe.byId.get(d.nodeId)); })
+        .on('mouseenter', d => { if (!graph.isCoarse && !graph.pointerResting(d3.event)) { graph.hoveredId = d.nodeId; graph.focusHover = false; graph.scheduleHighlight(); } }).on('mouseleave', () => { if (!graph.isCoarse) { graph.hoveredId = null; graph.focusHover = false; graph.scheduleHighlight(); } });
+      enter.filter(d => d.kind === 'galaxy').on('click', d => { d3.event.stopPropagation(); if (Date.now() < graph.suppressClicksUntil) return; graph.choose(graph.universe.byId.get(d.nodeId)); })
+        .on('mouseenter', d => { if (!graph.isCoarse && !graph.pointerResting(d3.event)) { graph.hoveredId = d.nodeId; graph.focusHover = false; graph.scheduleHighlight(); } }).on('mouseleave', () => { if (!graph.isCoarse) { graph.hoveredId = null; graph.focusHover = false; graph.scheduleHighlight(); } });
       const all = enter.merge(join);
       const cache = this.widthCache, key = (d, line, index) => d.font + (d.kind === 'card' && index === 0 ? 'u' : 'n') + '|' + line;
       // A name is written only when what it shows differs from what was last written to it (or a line of it is still to
@@ -2162,6 +2214,7 @@
 
     renderLinks(activeNode, k) {
       const links = [];
+      this.linksFor = activeNode ? activeNode.id : null;
       if (activeNode) {
         const universe = this.universe;
         // A gentle quadratic curve from a to b, and the point halfway along it.
@@ -2212,7 +2265,7 @@
         link.hit = `M${blossom(s, s, x0, x1, x2)},${blossom(s, s, y0, y1, y2)}Q${blossom(s, t, x0, x1, x2)},${blossom(s, t, y0, y1, y2)} `
           + `${blossom(t, t, x0, x1, x2)},${blossom(t, t, y0, y1, y2)}`;
       });
-      if (this.selectedLinkId && !links.some(link => link.id === this.selectedLinkId)) this.selectedLinkId = null;
+      if (this.selectedLinkId && !links.some(link => link.id === this.selectedLinkId)) { this.selectedLinkId = null; this.linkPin = null; }
       const chosen = this.selectedLinkId, near = this.hoveredLinkId;
       const join = this.layers.link.selectAll('path.tau-link').data(links, d => d.id);
       join.exit().remove();
@@ -2227,18 +2280,21 @@
       const hits = this.layers.link.selectAll('path.tau-link-hit').data(links, d => d.id);
       hits.exit().remove();
       hits.enter().append('path').attr('class', 'tau-link-hit').attr('vector-effect', 'non-scaling-stroke').attr('stroke-width', 14).attr('tabindex', 0).attr('role', 'button')
-        .on('click', d => { d3.event.stopPropagation(); if (Date.now() < graph.suppressClicksUntil) return; graph.selectedLinkId = graph.selectedLinkId === d.id ? null : d.id; graph.scheduleHighlight(); })
-        .on('keydown', d => { if (d3.event.key !== 'Enter' && d3.event.key !== ' ') return; d3.event.preventDefault(); graph.selectedLinkId = d.id; graph.scheduleHighlight(); })
+        .on('click', d => { d3.event.stopPropagation(); if (Date.now() < graph.suppressClicksUntil) return; graph.chooseLink(graph.selectedLinkId === d.id ? null : d.id); })
+        .on('keydown', d => { if (d3.event.key !== 'Enter' && d3.event.key !== ' ') return; d3.event.preventDefault(); graph.chooseLink(d.id); })
         // A link is picked out wherever the pointer is on it: the dots it passes take the pointer over it.
         .on('mousemove', d => {
           if (graph.isCoarse || graph.pointerResting(d3.event)) return;
           if (d.id !== graph.hoveredLinkId) { graph.hoveredLinkId = d.id; graph.scheduleHighlight(); }
         })
-        .on('mouseleave', () => { if (!graph.isCoarse) { graph.hoveredLinkId = null; if (!graph.keepsHover(d3.event)) graph.hoveredId = null; graph.scheduleHighlight(); } })
+        .on('mouseleave', () => { if (!graph.isCoarse) { graph.hoveredLinkId = null; if (!graph.keepsHover(d3.event)) { graph.hoveredId = null; graph.focusHover = false; } graph.scheduleHighlight(); } })
         .merge(hits).attr('d', d => d.hit).attr('data-source', d => d.source).attr('data-target', d => d.target)
         .attr('aria-label', d => `${d.reference ? 'Related plans' : d.level === 'artefact' ? 'Needed by the paper' : 'Prerequisite'}: ${name(d.source)} to ${name(d.target)}`);
       this.renderLinkCard(links.find(link => link.id === chosen), name, k);
     }
+
+    // A link selected (a click, Enter) or let go (null): its list is pinned to the object it was drawn for.
+    chooseLink(id) { this.selectedLinkId = id; this.linkPin = id ? this.linksFor : null; this.scheduleHighlight(); }
 
     // The card of a selected link: what kind of link it is, and its two ends,
     // prerequisite first; either name travels to its end.
@@ -2260,7 +2316,7 @@
       ends.forEach(([id, prefix], index) => {
         const label = prefix + name(id), y = pad + 14 + (index + 1) * line - 6;
         const end = g.append('g').attr('data-end', index ? 'target' : 'source').attr('data-node-id', id)
-          .on('click', () => { d3.event.stopPropagation(); graph.selectedLinkId = null; const node = graph.universe.byId.get(id); if (node) graph.options.onSelect?.(node); });
+          .on('click', () => { d3.event.stopPropagation(); graph.selectedLinkId = null; graph.linkPin = null; const node = graph.universe.byId.get(id); if (node) graph.options.onSelect?.(node); });
         const hit = end.append('rect').attr('x', pad - 3).attr('y', y - font).attr('height', line);
         const text = end.append('text').attr('x', pad).attr('y', y).attr('font-size', font).text(label);
         let measured = label.length * font * .6;
@@ -2308,16 +2364,24 @@
 
     bindPointer(selection) {
       const graph = this;
-      return selection.on('click', d => { d3.event.stopPropagation(); if (Date.now() < graph.suppressClicksUntil) return; graph.options.onSelect?.(d); })
-        .on('mouseenter', d => { if (!graph.isCoarse && !graph.pointerResting(d3.event)) { graph.hoveredId = d.id; graph.scheduleHighlight(); } })
-        .on('mouseleave', () => { if (!graph.isCoarse && !graph.keepsHover(d3.event)) { graph.hoveredId = null; graph.scheduleHighlight(); } });
+      return selection.on('click', d => { d3.event.stopPropagation(); if (Date.now() < graph.suppressClicksUntil) return; graph.choose(d); })
+        .on('mouseenter', d => { if (!graph.isCoarse && !graph.pointerResting(d3.event)) { graph.hoveredId = d.id; graph.focusHover = false; graph.scheduleHighlight(); } })
+        .on('mouseleave', () => { if (!graph.isCoarse && !graph.keepsHover(d3.event)) { graph.hoveredId = null; graph.focusHover = false; graph.scheduleHighlight(); } });
     }
 
     bindInteractions(selection) {
       const graph = this;
       this.bindPointer(selection)
-        .on('focus', d => { graph.hoveredId = d.id; graph.scheduleHighlight(); }).on('blur', () => { graph.hoveredId = null; graph.scheduleHighlight(); })
-        .on('keydown', d => { if (d3.event.key !== 'Enter' && d3.event.key !== ' ') return; d3.event.preventDefault(); d3.event.stopPropagation(); graph.options.onSelect?.(d); });
+        .on('focus', d => { graph.hoveredId = d.id; graph.focusHover = true; graph.scheduleHighlight(); }).on('blur', () => { graph.hoveredId = null; graph.focusHover = false; graph.scheduleHighlight(); })
+        .on('keydown', d => { if (d3.event.key !== 'Enter' && d3.event.key !== ' ') return; d3.event.preventDefault(); d3.event.stopPropagation(); graph.choose(d); });
+    }
+
+    // An object chosen on the map (a click, a tap, Enter on its mark; not the link card's ends, which open theirs at once):
+    // one not selected is only selected, where the camera is (the page's onPick); the selected one is opened (onSelect:
+    // the page travels to it).
+    choose(node) {
+      if (!node) return;
+      if (this.options.onPick && node.id !== this.selectedId) this.options.onPick(node); else this.options.onSelect?.(node);
     }
 
     // ----- selection ----------------------------------------------------------
@@ -2325,7 +2389,7 @@
       this.selectedId = this.universe && this.universe.byId.has(id) ? id : null;
       // A Mathlib item is on the disk: selecting one (from the address, say) opens it.
       if (this.selectedId && this.universe.byId.get(this.selectedId).level === 'mathlib' && this.diskState !== 'open') this.setDisk('open', false);
-      this.selectedLinkId = null;
+      this.selectedLinkId = null; this.linkPin = null;
       this.scheduleRender();
       if (fromBackground && this.options.onClear) this.options.onClear();
       return this;
@@ -2355,12 +2419,23 @@
     travel(transform, animate) {
       this.zoomHost.interrupt();
       this.pointerAtTravel = this.pointer ? this.pointer.slice() : null;
-      if (!this.isCoarse) this.hoveredId = null;
+      if (!this.isCoarse) { this.hoveredId = null; this.focusHover = false; }
       if (!animate || (matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches)) { this.zoomHost.call(this.zoom.transform, transform); return this; }
       this.busy = true;
       this.zoomHost.transition().duration(240).ease(d3.easeCubicOut).call(this.zoom.transform, transform)
         .on('end.travel', () => { this.busy = false; this.scheduleFocus(); }).on('interrupt.travel cancel.travel', () => { this.busy = false; });  // cancel: stopped before its first step
       return this;
+    }
+
+    // After the chart lost its lower part (it was `height` px high; a panel opened below it): a mark whose middle was in
+    // sight and is now past the lower edge, or within 24 px of it, is brought a quarter of the chart's height above that
+    // edge (at least 48 px, at most half the height), at the same scale. Any other stays where it is. Not on the open
+    // Mathlib disk, where the reader's place is kept another way (keepCentreFrom).
+    keepInSight(node, height) {
+      const t = this.transform, y = node.y * t.k + t.y;
+      if (!Number.isFinite(y) || this.diskState === 'open' || y > height || y <= this.height - 24) return this;
+      const above = Math.min(this.height / 2, Math.max(48, this.height / 4));
+      return this.travel(d3.zoomIdentity.translate(t.x, t.y + this.height - above - y).scale(t.k), true);
     }
 
     // Headings and names live in screen pixels, so the room kept for them
@@ -2469,7 +2544,7 @@
 
     // ----- export and diagnostics ------------------------------------------------
     exportSVG() {
-      this.settlePan(true);
+      this.settlePan(true); this.positionLive();  // every star's circle, as the file holds them all
       const source = this.svg.node(), clone = source.cloneNode(true), names = this.layers.label.node(), card = this.overlay.node();
       // The file is one drawing: the names go back to the top of the map, and the link card after it (the constructor draws
       // them above it). Each is copied on its own, its elements paired with their copies, and laid into the map's copy after.

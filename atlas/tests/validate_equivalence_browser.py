@@ -1633,7 +1633,7 @@ def seq_disk(r):
 
 
 def seq_phone(r):
-    """A phone: a roadmap tapped (selected), its link tapped twice, another roadmap tapped. The link taps are required
+    """A phone: a roadmap tapped (selected; opened where no link is in reach), its link tapped twice, another roadmap tapped. The link taps are required
     (the minimum of 4 steps counts them: without them the sequence takes at most 3). The tap on another roadmap runs
     only where one is left in the finger's reach beside the open panel (on today's pages none is): when it does not
     run, the output says "tap on another roadmap skipped", so that it is seen."""
@@ -1643,6 +1643,12 @@ def seq_phone(r):
     o = picks[0]
     r.page.touchscreen.tap(o['x'], o['y']); r.snap(f'tap roadmap {o["id"]} (selected)', 1800, export=True)
     link = r.ev(LINK, [o['id'], [.5, .4, .3, .2, .12, .08, .6], 0])
+    if not link:  # a first tap selects where the camera is, so its links can be too short to reach: opened with a second tap
+        p = r.ev(POINT, o['id'])
+        if p: r.page.touchscreen.tap(p['x'], p['y'])
+        else: r.do("id => TauExplorer.openItem(id)", o['id'])  # under the panel the first tap opened: as a search result opens it
+        r.snap(f'{o["id"]} opened (%s)' % ('a second tap' if p else 'by the page: it lies under the panel'), 1800, export=True)
+        link = r.ev(LINK, [o['id'], [.5, .4, .3, .2, .12, .08, .6], 0])
     need(link, f'no link of {o["id"]} in reach after the tap')
     r.page.touchscreen.tap(*link['points'][0]); r.snap(f'tap its link {link["source"]} -> {link["target"]} (card)', 600, export=True)
     r.page.touchscreen.tap(*link['points'][0]); r.snap('tap the link again', 600)

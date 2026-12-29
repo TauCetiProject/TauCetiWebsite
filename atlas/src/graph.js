@@ -335,7 +335,7 @@
       // the hover was set by a keyboard stop's focus, whose own links are then drawn, so that Tab reaches them.
       this.linkPin = null; this.focusHover = false;
       // A ride along a link under way (rideLink), and the roadmap an open pull request's star under the mouse rings.
-      this.riding = null; this.liveRingId = null;
+      this.riding = null; this.liveRingId = null; this.liveRingKey = null;
       this.slide = null; this.slid = false; this.layer = false; this.wide = false; this.written = null; this.highlightDeferred = false;  // sliding pan (slideTo)
       this.released = false; this.cover = null; this.idleTimer = 0; this.releaseDue = false; this.settleDue = false; this.pressAt = null;  // a released drag's wide scene (releasePan)
       this.panStats = { slides: 0, rebases: 0, maxOffset: 0, wide: 0, released: 0, idle: 0 };
@@ -469,7 +469,7 @@
       // Escape lets go of a selected link when no object is selected (the page's Escape clears a selected object, and its
       // link with it).
       this.tabKey = event => { if (event.key === 'Tab' && this.wide) this.settlePan(true);
-        if (event.key === 'Escape' && this.selectedLinkId && !this.selectedId && !document.querySelector('dialog[open]')) { this.selectedLinkId = null; this.linkPin = null; this.scheduleHighlight(); } };
+        if (event.key === 'Escape' && !this.riding && this.selectedLinkId && !this.selectedId && !document.querySelector('dialog[open]')) { this.selectedLinkId = null; this.linkPin = null; this.scheduleHighlight(); } };
       document.addEventListener('keydown', this.tabKey, true);
       // A range round the present ratio: an exact one can fail to match a fractional ratio, and then never changes.
       const watchRatio = () => {
@@ -489,6 +489,8 @@
     // ----- data -----------------------------------------------------------
     setUniverse(universe, settings) {
       settings = settings || {};
+      if (this.riding) this.zoomHost.interrupt();  // a ride ends where it is: its far end is the last universe's
+      this.liveRingId = null; this.liveRingKey = null;
       this.universe = universe; this.busy = false; this.fallbackSpots = null;
       this.selectedId = universe.byId.has(settings.selectedId) ? settings.selectedId : null;
       this.showReferences = !!settings.showReferences;
@@ -574,16 +576,19 @@
         '\nClick to open it on GitHub';
       all.select('title').text(title);
       // The stars take the pointer in their own layer (liveHit), under the dots and over the links: each its halo's circle.
-      if (this.liveRingId != null && !placed.some(d => d.ringId === this.liveRingId)) { this.liveRingId = null; this.scheduleHighlight(); }
+      // The star under the mouse (liveRingKey) and the roadmap it rings; a star removed under the mouse sends no mouseleave.
+      const ring = d => { const id = d ? d.ringId : null; this.liveRingKey = d ? d.key : null; if (id !== this.liveRingId) { this.liveRingId = id; this.scheduleHighlight(); } };
+      if (this.liveRingId != null && !placed.some(d => d.key === this.liveRingKey && d.ringId === this.liveRingId)) ring(null);
       const hits = this.layers.liveHit.selectAll('g.tau-live-hit').data(placed, d => d.key);
       hits.exit().remove();
       const hitEnter = hits.enter().append('g').attr('class', 'tau-proxy tau-live-hit');
       hitEnter.append('circle').attr('r', LIVE_HALO);
       hitEnter.append('title');
       hitEnter.on('click', d => { d3.event.stopPropagation(); window.open(d.url, '_blank', 'noopener'); })
-        // The mouse on a star rings the roadmap it sits beside.
-        .on('mouseenter', d => { if (!this.isCoarse) { this.liveRingId = d.ringId; this.scheduleHighlight(); } })
-        .on('mouseleave', () => { if (this.liveRingId != null) { this.liveRingId = null; this.scheduleHighlight(); } });
+        // The mouse on a star rings the roadmap it sits beside: not a star that the camera brought under a resting mouse,
+        // until the mouse moves on it.
+        .on('mouseenter mousemove', d => { if (!this.isCoarse && !this.pointerResting(d3.event)) ring(d); })
+        .on('mouseleave', () => ring(null));
       hitEnter.merge(hits).select('title').text(title);
       this.positionLive();
       // Drawn at once, as the circles are placed: the canvas is never a frame behind them.
@@ -2290,26 +2295,28 @@
 
     // A ride along a link: the camera eases out a little, moves to the link's far end (rideEnd) and eases back in to the
     // scale it had (ridePath, as d3-zoom's interpolator for this one travel), centred on it; there the far end is selected
-    // where the camera is (the page's onPick) and the link stays selected (it is in the far end's list too). A wheel, a
-    // press or a touch (the zoom gesture interrupts it) or any key stops it where it is, the selection unchanged; with
+    // where the camera is (the page's onPick) and the link stays selected: it is in the far end's list too, but for a
+    // paper's link, whose list is the paper's and stays pinned to it. A wheel, a press or a touch (the zoom gesture
+    // interrupts it) or any key stops it where it is, the selection unchanged (an Escape does no more than that); with
     // reduced motion it is done at once. Returns false when there is no such link.
     rideLink(id) {
       const link = (this.linkList || []).find(l => l.id === id), u = this.universe, A = link && u.byId.get(link.source), B = link && u.byId.get(link.target);
       if (!A || !B || !Number.isFinite(A.x) || !Number.isFinite(B.x)) return false;
       const t = this.transform, k = t.k, w = this.width, h = this.height, centre = [(w / 2 - t.x) / k, (h / 2 - t.y) / k];
       const view = { x0: -t.x / k, y0: -t.y / k, x1: (w - t.x) / k, y1: (h - t.y) / k };
-      const end = TauGraph.rideEnd([A, B], view, centre, this.linksFor);
+      const from = this.selectedId === A.id || this.selectedId === B.id ? this.selectedId : this.linksFor;  // a paper's pinned list, back from the roadmap
+      const end = TauGraph.rideEnd([A, B], view, centre, from);
       const target = d3.zoomIdentity.translate(w / 2 - end.x * k, h / 2 - end.y * k).scale(k);
       const arrive = () => {
         if (this.options.onPick) this.options.onPick(end); else this.select(end.id);
-        this.selectedLinkId = id; this.linkPin = null; this.scheduleRender();
+        this.selectedLinkId = id; this.linkPin = link.level === 'artefact' ? link.target : null; this.scheduleRender();
       };
       this.zoomHost.interrupt();
       this.pointerAtTravel = this.pointer ? this.pointer.slice() : null;
       if (!this.isCoarse) { this.hoveredId = null; this.focusHover = false; }
       if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) { this.zoomHost.call(this.zoom.transform, target); arrive(); this.scheduleFocus(); return true; }
       const path = TauGraph.ridePath(centre, [end.x, end.y], k, Math.min(w, h)), kept = this.zoom.interpolate();
-      const onKey = () => this.zoomHost.interrupt(), done = () => { document.removeEventListener('keydown', onKey, true); this.zoom.interpolate(kept); this.busy = false; this.riding = null; };
+      const onKey = event => { if (event.key === 'Escape') event.stopPropagation(); this.zoomHost.interrupt(); }, done = () => { document.removeEventListener('keydown', onKey, true); this.zoom.interpolate(kept); this.busy = false; this.riding = null; };
       document.addEventListener('keydown', onKey, true);
       this.busy = true; this.riding = { id, to: end.id, k, duration: path.duration, kMid: path.kMid };
       // d3-zoom reads its interpolator when the transition starts (its tween's set-up); the next tween's set-up, right
@@ -2322,8 +2329,9 @@
     }
 
     // The end of a link to ride to: ends [{ id, x, y }] (map units), the view's rectangle in map units { x0, y0, x1, y1 },
-    // its centre [cx, cy], and the object whose links are shown (owner). Both ends in view: the one that is not the owner
-    // (the farther one when neither is); else the one farther from the view's centre.
+    // its centre [cx, cy], and the object ridden from (owner: the selected one, or the one whose links are shown). Both
+    // ends in view: the one that is not the owner (the farther one when neither is); else the one farther from the view's
+    // centre.
     static rideEnd(ends, view, centre, owner) {
       const inView = e => e.x >= view.x0 && e.x <= view.x1 && e.y >= view.y0 && e.y <= view.y1;
       const far = (a, b) => Math.hypot(a.x - centre[0], a.y - centre[1]) >= Math.hypot(b.x - centre[0], b.y - centre[1]) ? a : b;

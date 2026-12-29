@@ -580,11 +580,17 @@
     // The stars' unseen circles (forced colours, print and the export show them) and their hits (liveHit: they take the
     // pointer), at the scale's size. All of them (drawLive, print, exportSVG), or (culled: a step of the camera, a render)
     // only those whose circle, at the size it was written for or at the new one, reaches the part of the map the marks are
-    // culled with (cullRect): the rest keep the size of an earlier scale, out of sight, and are written when a later cull
+    // culled with (cullRect) or the SVG shows: the rest keep the size of an earlier scale, out of sight, and are written when a later cull
     // reaches them. The canvas draws the stars from their data (drawStars), never from these.
     positionLive(culled) {
       const k = this.transform.k, scale = this.liveGrow(k) / k;
       let rect = culled ? this.cullRect() : null;
+      // A released drag's marks keep the cull of the drag (cover), which a last slide may have left: the SVG as the release
+      // placed it (sceneRect) shows stars beyond it, so both.
+      if (rect && this.released && this.cover) {
+        const s = this.sceneRect(), x0 = Math.min(rect.x, s.x), y0 = Math.min(rect.y, s.y);
+        rect = { x: x0, y: y0, w: Math.max(rect.x + rect.w, s.x + s.w) - x0, h: Math.max(rect.y + rect.h, s.y + s.h) - y0 };
+      }
       // A box under 160 pixels either way shows the view with margins beyond it (fitView), where the canvas draws stars too:
       // the cull reaches them as well. A larger box has none, and its cull is cullRect's.
       const view = rect && this.fitView();

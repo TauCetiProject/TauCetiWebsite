@@ -126,6 +126,29 @@ TRAVEL_ZOOM = """async () => {
   return out;
 }"""
 
+# A drag that slides past the map's edge and is let go, with a star beyond that edge (a roadmap's cloud can reach past it):
+# the map's extent is set to end 46 units short of the rightmost star. From a zoom of 100 the camera goes to 5, the edge
+# 25 px right of the chart and the star too far out to be written there; the drag then brings it into view. LEAVE sets
+# that up; LET_GO, two frames after the release and before the map settles, gives the stars in view (circles and hits)
+# whose circle is not at the scale's size, and whether the star lies beyond the cull kept from the drag (the case).
+LEAVE = """async () => {
+  const g = TauExplorer.graph, frame = () => new Promise(r => requestAnimationFrame(r));
+  const settle = async () => { for (let i = 0, still = 0; i < 300 && still < 3; i++) { await frame(); still = g.renderScheduled || g.busy ? 0 : still + 1; } };
+  const d = [...g.layers.live.node().children].map(s => s.__data__).sort((a, b) => b.x - a.x)[0], b = g.container.getBoundingClientRect();
+  g.extentOf = null; const whole = g.mapExtent(); g.extent = { ...whole, x1: d.x - 46 };
+  g.fitAll(false); await settle();
+  g.restoreCamera({ k: 100, x: g.width / 2 - d.x * 100, y: g.height / 2 - d.y * 100 }); await settle();
+  g.restoreCamera({ k: 5, x: g.width + 25 - (d.x - 46) * 5, y: g.height / 2 - d.y * 5 }); await settle();
+  window.__past = d; return [b.left + g.width * .7, b.top + g.height * .3]; }"""
+LET_GO = """async () => {
+  const g = TauExplorer.graph, frame = () => new Promise(r => requestAnimationFrame(r)); await frame(); await frame();
+  const t = g.transform, want = g.liveGrow(t.k) / t.k, d = window.__past, out = { released: g.released, k: t.k, x: d.x * t.k + t.x, width: g.width, beyond: !!g.cover && d.x > g.cover.x + g.cover.w, seen: 0, stale: [] };
+  for (const s of [...g.layers.live.node().children, ...g.layers.liveHit.node().children]) {
+    const e = s.__data__; if (!e) continue; const x = e.x * t.k + t.x, y = e.y * t.k + t.y; if (x < 0 || y < 0 || x > g.width || y > g.height) continue;
+    out.seen++; const m = /scale\\(([-\\d.e]+)\\)/.exec(s.getAttribute('transform') || ''), scale = m ? +m[1] : NaN;
+    if (!(Math.abs(scale / want - 1) < 1e-9)) out.stale.push({ key: e.key, x, scale, want }); }
+  g.extentOf = null; return out; }"""
+
 with sync_playwright() as p:
     browser = p.chromium.launch()
     try:
@@ -195,6 +218,16 @@ with sync_playwright() as p:
                 record(f'{mode}: {name}: the camera steps before its render, and stars come into view',
                        seen['pending'] > 0 and seen['came'] > 0, seen)
                 record(f'{mode}: {name}: at every step, every star in view has its circle at that scale', not seen['stale'], seen)
+            start_at = page.evaluate(LEAVE)
+            page.mouse.move(*start_at)
+            page.mouse.down()
+            for left in (8, 308):
+                page.mouse.move(start_at[0] - left, start_at[1])
+                page.wait_for_timeout(60)
+            page.mouse.up()
+            let_go = page.evaluate(LET_GO)
+            record(f'{mode}: a drag past the map\'s edge brings in a star beyond the cull kept from it', let_go['released'] and let_go['beyond'] and 0 < let_go['x'] < let_go['width'], let_go)
+            record(f'{mode}: at the release, every star in view has its circle at the scale', let_go['seen'] > 0 and not let_go['stale'], let_go)
             # A chart box under 160 px one way shows the map fitted into it, centred, with margins beyond the view: a zoom
             # from far in to far out writes the circle (the pointer's target) of every star seen there at the new scale,
             # as an unculled write would, also beyond the view's cull (15% of it).

@@ -3,7 +3,11 @@
 a roadmap drawn as a point, a layer's dot and a paper are picked before the links over them and before the open
 pull requests' stars; the stars before the links; an opened roadmap's disc only where no link is, so the link that
 ends at it is picked inside it. A press on a point focuses its mark, and the shapes that take the pointer for the
-marks have no keyboard stop: Tab and Shift+Tab visit the chart's marks in order, never those shapes.
+marks have no keyboard stop: Tab and Shift+Tab visit the chart's marks in order, never those shapes. While an object
+is selected, the mouse over other objects leaves its links drawn; a selected link stays, with its card, until a click
+elsewhere or Escape; a first click (tap, Enter) selects where the camera is and a second travels; a click on empty
+space, Escape and the panel's close button keep the camera. The older areas layout is kept with it, and a planet of the
+campaign's map opens at the first click, so that its address gives the same view.
 Runs on the atlas (index.html) unless given another page. Prints each check, and exits 1 if any failed."""
 import json
 import sys
@@ -52,14 +56,20 @@ AT = """([id, margin]) => { const g = TauExplorer.graph, b = g.container.getBoun
 LINK_POINTS = """([id, fractions]) => { const hit = Array.from(TauExplorer.graph.layers.link.node().querySelectorAll('path.tau-link-hit')).find(e => e.__data__ && e.__data__.id === id);
   if (!hit) return null; const m = hit.getScreenCTM(), L = hit.getTotalLength();
   return fractions.map(f => { const p = hit.getPointAtLength(L * f), q = new DOMPoint(p.x, p.y).matrixTransform(m); return [q.x, q.y]; }); }"""
-# A point inside the chart (30 px in) where a drawn link is what the pointer reaches: [x, y, its id], or null.
-LINK_HERE = """(only) => { const g = TauExplorer.graph, b = g.container.getBoundingClientRect();
+# Points inside the chart (30 px in) where a drawn link is what the pointer reaches, [x, y, its id], at most `limit`
+# (one per link): the link's hit is on top there and 4 px round it, with no other link and no object anywhere under
+# it, so that crossing links and dots cannot take the click. LINK_HERE: the first, or null.
+LINK_POINTS_CLEAR = """([only, limit]) => { const g = TauExplorer.graph, b = g.container.getBoundingClientRect(), found = [];
+  const clear = (hit, x, y) => { const all = document.elementsFromPoint(x, y); return all[0] === hit
+    && !all.some(e => e !== hit && (e.classList.contains('tau-link-hit') || (g.container.contains(e) && e.closest('[data-node-id]')))); };
   for (const hit of g.layers.link.node().querySelectorAll('path.tau-link-hit')) { const d = hit.__data__; if (!d || (only && d.id !== only)) continue;
     const m = hit.getScreenCTM(), L = hit.getTotalLength();
     for (let i = 1; i < 200; i++) { const p = hit.getPointAtLength(L * i / 200), q = new DOMPoint(p.x, p.y).matrixTransform(m);
       if (q.x < b.left + 30 || q.y < b.top + 30 || q.x > b.right - 30 || q.y > b.bottom - 30) continue;
-      const e = document.elementFromPoint(q.x, q.y); if (e === hit) return [q.x, q.y, d.id]; } }
-  return null; }"""
+      if ([[0, 0], [4, 0], [-4, 0], [0, 4], [0, -4]].every(([dx, dy]) => clear(hit, q.x + dx, q.y + dy))) { found.push([q.x, q.y, d.id]); break; } }
+    if (found.length >= limit) break; }
+  return found; }"""
+LINK_HERE = """(only) => (""" + LINK_POINTS_CLEAR + """)([only, 1])[0] || null"""
 # A point of the chart where nothing takes the pointer (the map's background).
 EMPTY = """() => { const g = TauExplorer.graph, b = g.container.getBoundingClientRect(), svg = g.svg.node();
   for (let y = b.top + 16; y < b.bottom - 16; y += 9) for (let x = b.left + 16; x < b.right - 16; x += 9) { const e = document.elementFromPoint(x, y); if (e === svg) return [x, y]; }
@@ -78,14 +88,16 @@ def settle(page):
     page.evaluate(IDLE)
 
 
-def open_page(browser, touch=False, reduced=True):
+def open_page(browser, touch=False, reduced=True, route='', script=None):
     options = {'viewport': {'width': 390, 'height': 844}, 'has_touch': True, 'is_mobile': True} if touch else {'viewport': {'width': 1440, 'height': 900}}
     context = browser.new_context(reduced_motion='reduce' if reduced else 'no-preference', **options)
     # Nothing leaves the machine (the live stars' requests among them): the checks give the page their own.
     context.route(lambda u: not u.startswith('file:'), lambda route: route.abort())
+    if script:
+        context.add_init_script(script)
     page = context.new_page()
     page.on('pageerror', lambda error: errors.append(str(error)))
-    page.goto(url, wait_until='load')
+    page.goto(url + route, wait_until='load')
     page.wait_for_function('!!window.TauExplorer && !!TauExplorer.graph.universe')
     page.evaluate('() => TauExplorer.lazy.all()')
     settle(page)
@@ -349,9 +361,379 @@ def check_dots(browser):
         context.close()
 
 
+# ----- a selection keeps its links and the camera; a second click opens -----
+# A roadmap well inside the chart with layers and links of its own, and a layer of it: found at the overview.
+ROADMAP = """() => { const g = TauExplorer.graph, u = g.universe, count = new Map();
+  (u.constellationEdges || []).forEach(e => [e.source, e.target].forEach(id => count.set(id, (count.get(id) || 0) + 1)));
+  const c = u.constellations.filter(c => !c.unmapped && (c.starIds || []).length >= 3 && (count.get(c.id) || 0) >= 4).sort((p, q) => (count.get(q.id) || 0) - (count.get(p.id) || 0))[0];
+  return c ? { id: c.id, label: c.label, layer: c.starIds[Math.floor(c.starIds.length / 2)] } : null; }"""
+# Another roadmap drawn on the chart, not the given one, well inside it, that the pointer reaches at its centre.
+OTHER = """(not) => { const g = TauExplorer.graph, b = g.container.getBoundingClientRect(), t = g.transform;
+  for (const c of g.visible.constellations || []) { if (not.includes(c.id)) continue; const x = b.left + c.x * t.k + t.x, y = b.top + c.y * t.k + t.y;
+    if (x < b.left + 40 || y < b.top + 40 || x > b.right - 40 || y > b.bottom - 40) continue; const e = document.elementFromPoint(x, y), o = e && e.closest('[data-node-id]');
+    if (o && o.getAttribute('data-node-id') === c.id) return { id: c.id, at: [x, y] }; }
+  return null; }"""
+
+
+# The busiest roadmap drawn as a point in the upper part of the chart (above the panel a selection opens on a phone)
+# whose point the pointer reaches there.
+UPPER = """() => { const g = TauExplorer.graph, u = g.universe, b = g.container.getBoundingClientRect(), t = g.transform, count = new Map();
+  (u.constellationEdges || []).forEach(e => [e.source, e.target].forEach(id => count.set(id, (count.get(id) || 0) + 1)));
+  const reach = c => { const x = c.x * t.k + t.x, y = c.y * t.k + t.y; if (x < 30 || y < 30 || x > b.width - 30 || y > b.height * .4) return false;
+    const e = document.elementFromPoint(b.left + x, b.top + y), o = e && e.closest('[data-node-id]'); return !!o && o.getAttribute('data-node-id') === c.id; };
+  return (g.visible.constellations || []).filter(c => !c.resolved && !c.unmapped && reach(c)).sort((p, q) => (count.get(q.id) || 0) - (count.get(p.id) || 0))
+    .slice(0, 1).map(c => ({ id: c.id, label: c.label, links: count.get(c.id) || 0 })); }"""
+
+
+# The same in the lower part, which that panel takes.
+LOWER = """() => { const g = TauExplorer.graph, u = g.universe, b = g.container.getBoundingClientRect(), t = g.transform, count = new Map();
+  (u.constellationEdges || []).forEach(e => [e.source, e.target].forEach(id => count.set(id, (count.get(id) || 0) + 1)));
+  const reach = c => { const x = c.x * t.k + t.x, y = c.y * t.k + t.y; if (x < 30 || y < 30 || x > b.width - 30 || y < b.height * .65) return false;
+    const e = document.elementFromPoint(b.left + x, b.top + y), o = e && e.closest('[data-node-id]'); return !!o && o.getAttribute('data-node-id') === c.id; };
+  return (g.visible.constellations || []).filter(c => !c.resolved && !c.unmapped && reach(c)).sort((p, q) => (count.get(q.id) || 0) - (count.get(p.id) || 0))
+    .slice(0, 1).map(c => ({ id: c.id, label: c.label, links: count.get(c.id) || 0 })); }"""
+
+
+def search(page, title):
+    page.fill('#search', title)
+    hit = page.locator('.search-hit', has_text=title).first
+    hit.wait_for(timeout=60000)
+    hit.click()
+    settle(page)
+
+
+def aim_link(page, back_to=None):
+    """The pointer on a drawn link, where it is the link the page hovers (hoveredLinkId) and what the pointer reaches:
+    [x, y, its id], or None with what was tried. Points come from LINK_POINTS_CLEAR; each is checked after the move,
+    since moving the pointer can change what is drawn. back_to: a point the pointer returns to (and rests on) before
+    each try, as a hovered roadmap whose links are being chosen from."""
+    tried = []
+    for x, y, lid in page.evaluate(LINK_POINTS_CLEAR, [None, 12]):
+        if back_to:
+            page.mouse.move(back_to[0], back_to[1], steps=3)
+            settle(page)
+        page.mouse.move(x, y, steps=3)
+        settle(page)
+        under = page.evaluate("([x, y]) => { const e = document.elementFromPoint(x, y); return [TauExplorer.graph.hoveredLinkId, e && e.classList.contains('tau-link-hit') ? e.__data__.id : null]; }", [x, y])
+        tried.append({'link': lid, 'at': [round(x), round(y)], 'hovered': under[0], 'under': under[1]})
+        if under == [lid, lid]:
+            return [x, y, lid], tried
+    return None, tried
+
+
+def check_selection(browser):
+    context, page = open_page(browser)
+    r = page.evaluate(ROADMAP)
+    if not r:
+        record('A roadmap with layers and links is drawn (the case is met)', False)
+        context.close()
+        return
+    # The links stay the selected object's while the mouse passes over others.
+    page.mouse.move(2, 2)
+    at = page.evaluate(AT, [r['id'], 40])
+    before = state(page)
+    click(page, at)
+    s0 = state(page)
+    record('A first click on a roadmap selects it where the camera is', s0['sel'] == r['id'] and s0['links'] and s0['cam'] == before['cam'], s0)
+    other = page.evaluate(OTHER, [r['id']])
+    record('Another roadmap is drawn in reach of the pointer (the case is met)', other is not None)
+    if other:
+        page.mouse.move(other['at'][0], other['at'][1], steps=4)
+        settle(page)
+        s = state(page)
+        hovered = page.evaluate("id => !!document.querySelector('.tau-layer-constellation [data-node-id=\"' + CSS.escape(id) + '\"].is-hovered')", other['id'])
+        record("The mouse over another roadmap keeps the selected roadmap's links, and the other gets its hover look", s['links'] == s0['links'] and s['hov'] == other['id'] and hovered, s)
+    lk, tried = aim_link(page)
+    if lk:
+        page.mouse.click(lk[0], lk[1])
+        settle(page)
+        s1 = state(page)
+        record(f'A click on a link selects it and shows its card (clicked {lk[2]} at {round(lk[0])},{round(lk[1])})', s1['selLink'] == lk[2] and s1['card'], s1)
+        moves = ([other['at']] if other else []) + [page.evaluate(EMPTY)]
+        for i, p in enumerate(m for m in moves if m):
+            page.mouse.move(p[0], p[1], steps=4)
+            settle(page)
+            s = state(page)
+            record(f'The selected link and its card stay while the mouse moves away ({i + 1})', s['selLink'] == lk[2] and s['card'] and s['links'] == s1['links'], s)
+        page.keyboard.press('Escape')
+        settle(page)
+        s = state(page)
+        record('Escape clears the selection and its link', not s['sel'] and not s['selLink'] and not s['card'], s)
+    else:
+        record("A point of the selected roadmap's links takes the pointer (the case is met)", False, tried)
+    # Nothing selected: a link chosen from a hovered roadmap's list keeps that list.
+    if other:
+        at = page.evaluate(AT, [r['id'], 40])
+        page.mouse.move(at[0] + 2, at[1] + 1, steps=3)
+        settle(page)
+        hov = state(page)
+        lk, tried = aim_link(page, (at[0] + 2, at[1] + 1)) if hov['hov'] == r['id'] else (None, [])
+        if lk:
+            page.mouse.click(lk[0], lk[1])
+            settle(page)
+            s1 = state(page)
+            e = page.evaluate(EMPTY)
+            page.mouse.move(e[0], e[1], steps=4)
+            settle(page)
+            s = state(page)
+            record(f"A link chosen from a hovered roadmap's links stays, with that list, when the mouse leaves (clicked {lk[2]})", s1['selLink'] == lk[2] and s['selLink'] == lk[2] and s['card'] and s['links'] == s1['links'] and not s['sel'], {'clicked': s1, 'after': s})
+            page.keyboard.press('Escape')
+            settle(page)
+            s = state(page)
+            record('Escape lets that link go', not s['selLink'] and not s['card'], s)
+        else:
+            record("The hovered roadmap's links take the pointer (the case is met)", False, {'state': hov, 'tried': tried})
+    context.close()
+
+    # Two steps, and a still camera on (de)selection, from the roadmap opened by the search.
+    context, page = open_page(browser)
+    search(page, r['label'])
+    s0 = state(page)
+    record('The search opens the roadmap (the camera travels)', s0['view'][1] == r['id'], s0)
+    steps = []
+
+    def note(label):
+        steps.append((label, state(page)))
+        return steps[-1][1]
+
+    note('search')
+    click(page, page.evaluate(EMPTY))
+    s = note('empty')
+    record('A click on empty space deselects and keeps the camera', not s['sel'] and s['cam'] == s0['cam'], s)
+    layer = page.evaluate(AT, [r['layer'], 20])
+    if layer:
+        click(page, layer)
+        s1 = note('layer 1st')
+        record('A first click on a layer selects it where the camera is', s1['sel'] == r['layer'] and s1['cam'] == s0['cam'] and s1['view'][2] is None, s1)
+        click(page, page.evaluate(AT, [r['layer'], 0]))
+        s2 = note('layer 2nd')
+        record('A second click on the selected layer travels to it', s2['view'][2] == r['layer'] and s2['cam'] != s1['cam'], s2)
+        empty = page.evaluate(EMPTY)
+        if empty:
+            click(page, empty)
+            s = note('empty 2')
+            record('A click on empty space there deselects and keeps the camera', not s['sel'] and s['cam'] == s2['cam'], s)
+        else:
+            print('(no empty space in the layer\'s view: that click is left out)')
+            page.keyboard.press('Escape')
+            settle(page)
+        click(page, page.evaluate(AT, [r['layer'], 0]))
+        s3 = note('layer 1st again')
+        page.click('#close-inspector')
+        settle(page)
+        s = note('close')
+        record("The panel's close button deselects and keeps the camera", s3['sel'] == r['layer'] and not s['sel'] and s['cam'] == s3['cam'], s)
+        # Enter on the layer's mark: the same two steps.
+        focused = page.evaluate("id => { const e = document.querySelector('.tau-layer-star [data-node-id=\"' + CSS.escape(id) + '\"]'); if (!e) return false; e.focus(); return document.activeElement === e; }", r['layer'])
+        if focused:
+            page.keyboard.press('Escape')
+            search(page, r['label'])
+            page.evaluate("id => document.querySelector('.tau-layer-star [data-node-id=\"' + CSS.escape(id) + '\"]').focus()", r['layer'])
+            settle(page)
+            e0 = state(page)
+            record("A layer's mark focused from the keyboard shows its own links", e0['links'] and all(l.startswith('star:') for l in e0['links']), e0)
+            page.keyboard.press('Enter')
+            settle(page)
+            e1 = state(page)
+            page.keyboard.press('Enter')
+            settle(page)
+            e2 = state(page)
+            record('Enter on a layer selects it where the camera is; Enter again travels to it',
+                   e1['sel'] == r['layer'] and e1['cam'] == e0['cam'] and e2['view'][2] == r['layer'] and e2['cam'] != e1['cam'], {'first': e1, 'second': e2})
+            page.keyboard.press('Escape')
+            settle(page)
+            s = state(page)
+            record('Escape deselects and keeps the camera', not s['sel'] and s['cam'] == e2['cam'], s)
+        else:
+            record("The layer's mark takes the keyboard's focus (the case is met)", False)
+    else:
+        record('The layer is drawn in the roadmap opened by the search (the case is met)', False)
+    # A double click on the roadmap travels as the search did: the camera ends where the search's travel ended.
+    page.keyboard.press('Escape')
+    page.evaluate('() => TauExplorer.graph.zoomToView({}, false)')
+    page.mouse.move(2, 2)
+    settle(page)
+    at = page.evaluate(AT, [r['id'], 20])
+    click(page, at, double=True)
+    page.wait_for_timeout(1300)
+    settle(page)
+    s = state(page)
+    record('A double click on a roadmap opens it, the camera where the search took it', s['view'][1] == r['id'] and s['cam'] == s0['cam'], {'after': s, 'search': s0})
+    context.close()
+
+    # A phone: a tap selects where the camera is, a second tap travels. (The panel then takes the lower part of the
+    # screen and the camera stays: a roadmap in the upper third.)
+    context, page = open_page(browser, touch=True)
+    busy = page.evaluate(UPPER)
+    at = busy and page.evaluate(AT, [busy[0]['id'], 20])
+    if at:
+        s0 = state(page)
+        click(page, at, touch=True)
+        s1 = state(page)
+        at = page.evaluate(AT, [busy[0]['id'], 0])
+        click(page, at, touch=True)
+        s2 = state(page)
+        record('Phone: a tap on a roadmap selects it where the camera is; a second tap travels to it',
+               s1['sel'] == busy[0]['id'] and s1['cam'] == s0['cam'] and s2['view'][1] == busy[0]['id'] and s2['cam'] != s1['cam'], {'first': s1, 'second': s2})
+    else:
+        record('Phone: a busy roadmap is drawn as a point (the case is met)', False)
+    context.close()
+
+    # A roadmap in the lower part, which the panel takes: slid back into sight at the same scale, with and without motion.
+    for reduced in (True, False):
+        how = 'without motion' if reduced else 'with motion'
+        context, page = open_page(browser, touch=True, reduced=reduced)
+        busy = page.evaluate(LOWER)
+        at = busy and page.evaluate(AT, [busy[0]['id'], 20])
+        if at:
+            before = page.evaluate('() => ({ height: TauExplorer.graph.height, k: TauExplorer.graph.transform.k, x: TauExplorer.graph.transform.x })')
+            click(page, at, touch=True)
+            page.wait_for_timeout(900)
+            after = page.evaluate('''id => { const g = TauExplorer.graph, t = g.transform, n = g.universe.byId.get(id), b = g.container.getBoundingClientRect();
+              const e = document.elementFromPoint(b.left + n.x * t.k + t.x, b.top + n.y * t.k + t.y), o = e && e.closest('[data-node-id]');
+              return { height: g.height, k: t.k, x: t.x, y: n.y * t.k + t.y, reached: o && o.getAttribute('data-node-id') }; }''', busy[0]['id'])
+            s1 = state(page)
+            covered = at[1] - page.evaluate('() => TauExplorer.graph.container.getBoundingClientRect().top') > after['height'] - 24
+            record(f'Phone, {how}: a roadmap tapped where the panel opens is slid above it, at the same scale',
+                   covered and s1['sel'] == busy[0]['id'] and after['k'] == before['k'] and after['x'] == before['x'] and 24 <= after['y'] <= after['height'] - 40 and after['reached'] == busy[0]['id'],
+                   {'before': before, 'after': after, 'covered': covered, 'state': s1})
+        else:
+            record(f'Phone, {how}: a busy roadmap is drawn in the lower part (the case is met)', False)
+        context.close()
+
+
+def check_areas(browser):
+    """The older layout (#layout=areas) is laid out for the chart's shape: a selection that opens the panel keeps it."""
+    context, page = open_page(browser, touch=True, route='#layout=areas')
+    busy = page.evaluate(LOWER)
+    at = busy and page.evaluate(AT, [busy[0]['id'], 20])
+    if at:
+        where = """id => { const g = TauExplorer.graph, t = g.transform, n = g.universe.byId.get(id);
+          return { layout: g.universe.layout, node: [n.x, n.y], x: n.x * t.k + t.x, y: n.y * t.k + t.y, k: t.k, width: g.width, height: g.height }; }"""
+        before = page.evaluate(where, busy[0]['id'])
+        click(page, at, touch=True)
+        page.wait_for_timeout(1300)
+        settle(page)
+        after, s = page.evaluate(where, busy[0]['id']), state(page)
+        record('Phone, areas layout: a roadmap tapped where the panel opens stays in the chart, the layout and scale kept',
+               before['layout'] == 'areas' and after['height'] < before['y'] and s['sel'] == busy[0]['id'] and after['node'] == before['node'] and after['k'] == before['k']
+               and abs(after['x'] - before['x']) < .5 and 24 <= after['y'] <= after['height'] - 24, {'before': before, 'after': after, 'state': s})
+    else:
+        record('Phone, areas layout: a busy roadmap is drawn in the lower part (the case is met)', False)
+    context.close()
+
+
+SUN = """() => { const g = TauExplorer.graph, b = g.container.getBoundingClientRect(), t = g.transform; return [b.left + t.x, b.top + t.y]; }"""
+# An item of the open disk that the pointer reaches, clear of the sun.
+ITEM = """() => { const g = TauExplorer.graph, b = g.container.getBoundingClientRect(), t = g.transform;
+  for (const n of g.universe.byId.values()) { if (n.level !== 'mathlib') continue; const x = n.x * t.k + t.x, y = n.y * t.k + t.y;
+    if (x < 20 || y < 20 || x > b.width - 20 || y > b.height * .4 || Math.hypot(n.x, n.y) * t.k < 60) continue;
+    const e = document.elementFromPoint(b.left + x, b.top + y), o = e && e.closest('[data-node-id]'); if (o && o.getAttribute('data-node-id') === n.id) return [b.left + x, b.top + y]; }
+  return null; }"""
+
+
+def check_sun(browser):
+    """The sun closing the disk right after an item was picked: the overview is fitted to the chart without the panel."""
+    for touch in (False, True):
+        for before in ('at rest', 'just after a roadmap was picked'):
+            context, page = open_page(browser, touch=touch)
+            press = (lambda at: page.touchscreen.tap(at[0], at[1])) if touch else (lambda at: page.mouse.click(at[0], at[1]))
+            name = f"{'Phone' if touch else 'Desktop'}, {before}: the sun closing the disk soon after an item is picked returns to the overview, x, y and scale"
+            full = page.evaluate('() => [TauExplorer.graph.width, TauExplorer.graph.height]')
+            if before != 'at rest':
+                # Its hold is the page's own (onPick); the disk is then opened within it.
+                page.evaluate("() => { const g = TauExplorer.graph; g.choose(g.visible.constellations.find(c => !c.unmapped)); }")
+                page.wait_for_timeout(60)
+                # (From the keyboard: the roadmap's links may lie over the sun.)
+                page.focus('.tau-core-hit')
+                page.keyboard.press('Enter')
+            else:
+                press(page.evaluate(SUN))
+            page.wait_for_timeout(200)
+            item = page.evaluate(ITEM)
+            if not item:
+                record(name + ' (the case is met)', False, page.evaluate("() => [TauExplorer.graph.diskState, TauExplorer.graph.selectedId]"))
+                context.close()
+                continue
+            press(item)
+            page.wait_for_timeout(200)
+            picked = page.evaluate("() => { const g = TauExplorer.graph, n = g.universe.byId.get(g.selectedId); return [n && n.level, g.width, g.height]; }")
+            press(page.evaluate(SUN))
+            page.wait_for_timeout(1300)
+            settle(page)
+            end = page.evaluate("""() => { const g = TauExplorer.graph, t = g.transform, o = g.overviewTransform();
+              return { disk: g.diskState, selected: g.selectedId, size: [g.width, g.height], camera: [t.x, t.y, t.k], overview: [o.x, o.y, o.k] }; }""")
+            record(name, picked[0] == 'mathlib' and picked[1:] != full and end['disk'] == 'closed' and not end['selected'] and end['size'] == full
+                   and all(abs(a - b) < .5 for a, b in zip(end['camera'][:2], end['overview'])) and abs(end['camera'][2] / end['overview'][2] - 1) < 1e-6,
+                   {'full': full, 'picked': picked, 'end': end})
+            context.close()
+
+
+# The campaign's map, which draws planets, made of the page's own data.
+CAMPAIGN = """(() => { const parse = JSON.parse; JSON.parse = function (...a) { const o = parse.apply(this, a); if (o && o.variant && o.roadmaps) o.variant = 'campaign'; return o; }; })()"""
+# A planet the pointer reaches: with `layer` null, while no layer is open; otherwise one of another layer than that.
+PLANET = """layer => { const g = TauExplorer.graph, b = g.container.getBoundingClientRect(), t = g.transform;
+  if (layer === null && TauExplorer.getState().layer) return null;
+  for (const p of g.visible.planets || []) { const x = p.x * t.k + t.x, y = p.y * t.k + t.y; if (p.starId === layer || x < 20 || y < 20 || x > b.width - 20 || y > b.height - 20) continue;
+    const e = document.elementFromPoint(b.left + x, b.top + y), o = e && e.closest('[data-node-id]');
+    if (o && o.getAttribute('data-node-id') === p.id) return { id: p.id, star: p.starId, at: [b.left + x, b.top + y] }; }
+  return null; }"""
+# The camera on a layer at so many times the scale that frames its roadmap.
+NEAR = """([roadmap, star, times]) => { const g = TauExplorer.graph, n = g.universe.byId.get(star), k = g.transformFor(g.footprint(roadmap)).k * times;
+  g.travel(d3.zoomIdentity.translate(g.width / 2 - n.x * k, g.height / 2 - n.y * k).scale(k), false); }"""
+
+
+def check_planets(browser):
+    """A planet's address opens the view the click on it gave, whatever layer was open before."""
+    context, page = open_page(browser, script=CAMPAIGN)
+    stars = page.evaluate("""() => { const u = TauExplorer.graph.universe, seen = new Set();
+      return u.stars.filter(s => s.planetIds.length > 1 && !seen.has(s.constellationId) && seen.add(s.constellationId)).slice(0, 6).map(s => [s.constellationId, s.id]); }""")
+
+    def round_trip(name, planet, press):
+        press()
+        page.wait_for_timeout(1300)
+        settle(page)
+        view = "() => { const s = TauExplorer.getState(); return [s.view, s.id, s.layer, s.selected]; }"
+        first = page.evaluate(view)
+        page.reload(wait_until='load')
+        page.wait_for_function('!!window.TauExplorer && !!TauExplorer.graph.universe')
+        page.evaluate('() => TauExplorer.lazy.all()')
+        settle(page)
+        again = page.evaluate(view)
+        record(name, first[2:] == [planet['star'], planet['id']] and again == first, {'planet': planet, 'after the click': first, 'reopened': again})
+
+    found = None
+    for roadmap, star in stars:
+        for times in (1.5, 2, 2.5, 3, 4, 5, 6, 8):
+            page.evaluate("id => TauExplorer.navigate({ view: 'roadmap', id, layer: null, selected: null })", roadmap)
+            settle(page)
+            page.evaluate(NEAR, [roadmap, star, times])
+            settle(page)
+            found = page.evaluate(PLANET, None)
+            if found:
+                break
+        if found:
+            break
+    if found:
+        round_trip('Campaign: a planet clicked with no layer open: its address opens the same view', found, lambda: click(page, found['at']))
+    else:
+        record('Campaign: a planet is drawn with no layer open (the case is met)', False, stars)
+    # From another layer of the same roadmap (chosen as the map chooses it: the planet may be out of the chart).
+    other = page.evaluate("""() => { const u = TauExplorer.graph.universe; for (const s of u.stars) if (s.planetIds.length) { const o = u.stars.find(x => x.constellationId === s.constellationId && x.id !== s.id);
+      if (o) return { id: s.planetIds[0], star: s.id, from: o.id, roadmap: s.constellationId }; } return null; }""")
+    if other:
+        page.evaluate("o => TauExplorer.openItem(o.from)", other)
+        settle(page)
+        round_trip('Campaign: a planet chosen while another layer is open: its address opens the same view', other,
+                   lambda: page.evaluate("id => { const g = TauExplorer.graph; g.choose(g.universe.byId.get(id)); }", other['id']))
+    else:
+        record('Campaign: a roadmap has two layers, one with planets (the case is met)', False)
+    context.close()
+
+
 with sync_playwright() as p:
     browser = p.chromium.launch()
-    for check in (check_dots, check_tab_order):
+    for check in (check_dots, check_tab_order, check_selection, check_areas, check_sun, check_planets):
         try:
             check(browser)
         except Exception as error:

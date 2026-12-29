@@ -103,6 +103,25 @@ try {
   await page.waitForURL('https://taucetiproject.github.io/TauCeti/docs/?q=group#result');
 
   assert.deepEqual(errors, []);
+
+  // Forced colours drop the gradient and the shadow of an unassessed segment: its outline must stay, and add no width.
+  await page.goto(url + '/structure.html');
+  const unassessed = () => page.evaluate(() => {
+    const strip = document.createElement('div');
+    strip.className = 'segs';
+    strip.style.width = '300px';
+    strip.innerHTML = '<span class="seg done"></span><span class="seg unassessed"></span>';
+    document.body.append(strip);
+    const segment = strip.lastElementChild, style = getComputedStyle(segment);
+    const result = {outline: style.outlineStyle, thickness: style.outlineWidth, width: segment.getBoundingClientRect().width};
+    strip.remove();
+    return result;
+  });
+  const normal = await unassessed();
+  assert.equal(normal.outline, 'none');
+  await page.emulateMedia({forcedColors: 'active'});
+  assert.deepEqual(await unassessed(), {outline: 'solid', thickness: '1px', width: normal.width});
+
   console.log('browser: migrated audit rows, trailing seven-day merges, keyboard/touch tooltips, range selection and unavailable baseline passed');
 } finally {
   await browser.close();

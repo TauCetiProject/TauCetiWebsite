@@ -37,7 +37,7 @@ the review app's tests pass against the data repository (`REVIEW_DATA_REPO`).
   about 4,600 GraphQL requests.
 - `scripts/pr_tracker.py` generates `data/infra-prs.json` for `infra.html`: the open infrastructure
   pull requests of the repositories `tracker/config.json` lists (all of the worker's, the tools' and so
-  on; in TauCeti and TauCetiRoadmap, those that change a file outside the library or the roadmaps),
+  on; in TauCeti and TauCetiRoadmap, those that change a file outside the library, the roadmaps or the goals),
   each with who it waits on, and what was merged or closed in the last days. The annotations give a
   pull request its topic group, a note and its place in the group; a pull request they do not name is
   listed under "Not yet placed". They are data, not reviewed source: `annotations.json` on the branch

@@ -210,7 +210,7 @@
       this.showReferences = false; this.lastFocus = null; this.renderScheduled = false; this.busy = false; this.widthCache = new Map();
       this.svg = d3.select(container).append('svg').attr('class', 'tau-graph').attr('xmlns', SVG_NS)
         .attr('width', '100%').attr('height', '100%').attr('role', 'group')
-        .attr('aria-label', 'Interactive mathematics universe. Tab to an object and press Enter to open it.')
+        .attr('aria-label', 'Interactive mathematics universe. Tab to an object and press Enter to select it, and Enter again to open it.')
         .style('display', 'block').style('width', '100%').style('height', '100%').style('background', BACKGROUND).style('touch-action', 'none');
       this.svg.append('style').text(`
         .tau-graph text, .tau-above text { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif; pointer-events: none; paint-order: stroke fill; stroke: ${BACKGROUND}; stroke-linejoin: round; }
@@ -333,6 +333,10 @@
       this.layers.label = this.aboveViewport.append('g').attr('class', 'tau-layer-label');
       this.overlay = this.above.append('g').attr('class', 'tau-overlay').style('pointer-events', 'auto');
       this.selectedLinkId = null; this.hoveredLinkId = null;
+      // The links drawn are those of the object selected (linkOwnerId): the pointer passing over others does not swap them.
+      // A link chosen from the list of an object only hovered keeps that list (linkPin) while it is selected. focusHover:
+      // the hover was set by a keyboard stop's focus, whose own links are then drawn, so that Tab reaches them.
+      this.linkPin = null; this.focusHover = false;
       this.slide = null; this.slid = false; this.layer = false; this.wide = false; this.written = null; this.highlightDeferred = false;  // sliding pan (slideTo)
       this.released = false; this.cover = null; this.idleTimer = 0; this.releaseDue = false; this.settleDue = false; this.pressAt = null;  // a released drag's wide scene (releasePan)
       this.panStats = { slides: 0, rebases: 0, maxOffset: 0, wide: 0, released: 0, idle: 0 };
@@ -463,7 +467,10 @@
       // Tab, anywhere on the page, moves the focus through the map's marks in the order of the settled scene: a released
       // drag's wide scene (which has the margins' marks too), or one still held, is drawn narrow first, before the browser
       // picks the next one. A drag still held goes on from there, and goes wide again at its next move.
-      this.tabKey = event => { if (event.key === 'Tab' && this.wide) this.settlePan(true); };
+      // Escape lets go of a selected link when no object is selected (the page's Escape clears a selected object, and its
+      // link with it).
+      this.tabKey = event => { if (event.key === 'Tab' && this.wide) this.settlePan(true);
+        if (event.key === 'Escape' && this.selectedLinkId && !this.selectedId && !document.querySelector('dialog[open]')) { this.selectedLinkId = null; this.linkPin = null; this.scheduleHighlight(); } };
       document.addEventListener('keydown', this.tabKey, true);
       // A range round the present ratio: an exact one can fail to match a fractional ratio, and then never changes.
       const watchRatio = () => {
@@ -1352,6 +1359,13 @@
     // What is highlighted: the object pointed at or focused (or, on a touch screen, the one selected), whose name comes
     // first, whose links are drawn and whose ring shows.
     activeId() { return this.isCoarse ? (this.selectedId || this.hoveredId) : (this.hoveredId || this.selectedId); }
+    // The object whose links are drawn: the pinned list's while a link chosen from it is selected, else the selected
+    // object's, else the hovered one's; while the hover is a keyboard stop's focus, the active object's (activeId).
+    linkOwnerId() {
+      if (this.focusHover) return this.activeId();
+      if (this.selectedLinkId && this.linkPin != null) return this.linkPin;
+      return this.selectedId || this.hoveredId;
+    }
 
     visibleRect(margin) {
       const k = this.transform.k, t = this.transform;
@@ -1393,7 +1407,7 @@
       this.renderPlanets(scene.planets, k, active);
       this.renderArtefacts(scene.artefacts, k, active);
       this.renderLabels(scene.labels, k);
-      this.renderLinks(activeNode, k);
+      this.renderLinks(universe.byId.get(this.linkOwnerId()) || null, k);
       // The routes and the areas' rings follow only the object highlighted (paintHighlight keeps them up to date too).
       if (!('routes' in drawn) || drawn.routes !== activeNode) { drawn.routes = activeNode; this.paintRoutes(activeNode); }
       const galaxySelection = this.layers.galaxy.selectAll('g.tau-galaxy');
@@ -1445,7 +1459,7 @@
     // scene when any of that has changed since).
     paintedState(active) {
       const t = this.transform;
-      return { active, hoveredId: this.hoveredId, hoveredLinkId: this.hoveredLinkId, selectedLinkId: this.selectedLinkId,
+      return { active, owner: this.linkOwnerId(), hoveredId: this.hoveredId, hoveredLinkId: this.hoveredLinkId, selectedLinkId: this.selectedLinkId,
         scene: [this.universe, t.x, t.y, t.k, this.width, this.height, this.selectedId, this.showReferences, this.diskState, this.diskAnimating] };
     }
 
@@ -1460,7 +1474,7 @@
       if (!scene || scene.some((value, index) => value !== now[index])) { this.render(); return; }
       const active = this.activeId(), hovered = this.hoveredId, k = t.k, labels = this.labelsDue;
       const activeChanged = active !== was.active, hoverChanged = hovered !== was.hoveredId;
-      if (!activeChanged && !hoverChanged && !labels && this.hoveredLinkId === was.hoveredLinkId && this.selectedLinkId === was.selectedLinkId) return;
+      if (!activeChanged && !hoverChanged && !labels && this.hoveredLinkId === was.hoveredLinkId && this.selectedLinkId === was.selectedLinkId && this.linkOwnerId() === was.owner) return;
       this.labelsDue = false;
       const activeNode = this.universe.byId.get(active) || null;
       let diskDrawn = false;
@@ -1488,7 +1502,7 @@
         this.paintArtefactHighlight(artefacts, active);
         if (!diskDrawn && this.diskGroup) this.paintDiskItems(this.diskGroup.select('g.tau-disk-items').selectAll('g.tau-disk-item').filter(mine), k, active);
       }
-      this.renderLinks(activeNode, k);
+      this.renderLinks(this.universe.byId.get(this.linkOwnerId()) || null, k);
       if (activeChanged) {
         const before = this.universe.byId.get(was.active) || null;
         this.paintRoutes(activeNode, before);
@@ -2140,11 +2154,11 @@
       enter.append('text');
       const graph = this;
       enter.filter(d => d.kind === 'field').on('click', d => { d3.event.stopPropagation(); if (Date.now() < graph.suppressClicksUntil) return; graph.zoomTo(d.nodeId); })
-        .on('mouseenter', d => { if (!graph.isCoarse && !graph.pointerResting(d3.event)) { graph.hoveredId = d.nodeId; graph.scheduleHighlight(); } }).on('mouseleave', () => { if (!graph.isCoarse) { graph.hoveredId = null; graph.scheduleHighlight(); } });
-      enter.filter(d => d.kind === 'mathlib').on('click', d => { d3.event.stopPropagation(); if (Date.now() < graph.suppressClicksUntil) return; graph.options.onSelect?.(graph.universe.byId.get(d.nodeId)); })
-        .on('mouseenter', d => { if (!graph.isCoarse && !graph.pointerResting(d3.event)) { graph.hoveredId = d.nodeId; graph.scheduleHighlight(); } }).on('mouseleave', () => { if (!graph.isCoarse) { graph.hoveredId = null; graph.scheduleHighlight(); } });
-      enter.filter(d => d.kind === 'galaxy').on('click', d => { d3.event.stopPropagation(); if (Date.now() < graph.suppressClicksUntil) return; graph.options.onSelect?.(graph.universe.byId.get(d.nodeId)); })
-        .on('mouseenter', d => { if (!graph.isCoarse && !graph.pointerResting(d3.event)) { graph.hoveredId = d.nodeId; graph.scheduleHighlight(); } }).on('mouseleave', () => { if (!graph.isCoarse) { graph.hoveredId = null; graph.scheduleHighlight(); } });
+        .on('mouseenter', d => { if (!graph.isCoarse && !graph.pointerResting(d3.event)) { graph.hoveredId = d.nodeId; graph.focusHover = false; graph.scheduleHighlight(); } }).on('mouseleave', () => { if (!graph.isCoarse) { graph.hoveredId = null; graph.focusHover = false; graph.scheduleHighlight(); } });
+      enter.filter(d => d.kind === 'mathlib').on('click', d => { d3.event.stopPropagation(); if (Date.now() < graph.suppressClicksUntil) return; graph.choose(graph.universe.byId.get(d.nodeId)); })
+        .on('mouseenter', d => { if (!graph.isCoarse && !graph.pointerResting(d3.event)) { graph.hoveredId = d.nodeId; graph.focusHover = false; graph.scheduleHighlight(); } }).on('mouseleave', () => { if (!graph.isCoarse) { graph.hoveredId = null; graph.focusHover = false; graph.scheduleHighlight(); } });
+      enter.filter(d => d.kind === 'galaxy').on('click', d => { d3.event.stopPropagation(); if (Date.now() < graph.suppressClicksUntil) return; graph.choose(graph.universe.byId.get(d.nodeId)); })
+        .on('mouseenter', d => { if (!graph.isCoarse && !graph.pointerResting(d3.event)) { graph.hoveredId = d.nodeId; graph.focusHover = false; graph.scheduleHighlight(); } }).on('mouseleave', () => { if (!graph.isCoarse) { graph.hoveredId = null; graph.focusHover = false; graph.scheduleHighlight(); } });
       const all = enter.merge(join);
       const cache = this.widthCache, key = (d, line, index) => d.font + (d.kind === 'card' && index === 0 ? 'u' : 'n') + '|' + line;
       // A name is written only when what it shows differs from what was last written to it (or a line of it is still to
@@ -2200,6 +2214,7 @@
 
     renderLinks(activeNode, k) {
       const links = [];
+      this.linksFor = activeNode ? activeNode.id : null;
       if (activeNode) {
         const universe = this.universe;
         // A gentle quadratic curve from a to b, and the point halfway along it.
@@ -2250,7 +2265,7 @@
         link.hit = `M${blossom(s, s, x0, x1, x2)},${blossom(s, s, y0, y1, y2)}Q${blossom(s, t, x0, x1, x2)},${blossom(s, t, y0, y1, y2)} `
           + `${blossom(t, t, x0, x1, x2)},${blossom(t, t, y0, y1, y2)}`;
       });
-      if (this.selectedLinkId && !links.some(link => link.id === this.selectedLinkId)) this.selectedLinkId = null;
+      if (this.selectedLinkId && !links.some(link => link.id === this.selectedLinkId)) { this.selectedLinkId = null; this.linkPin = null; }
       const chosen = this.selectedLinkId, near = this.hoveredLinkId;
       const join = this.layers.link.selectAll('path.tau-link').data(links, d => d.id);
       join.exit().remove();
@@ -2265,18 +2280,21 @@
       const hits = this.layers.link.selectAll('path.tau-link-hit').data(links, d => d.id);
       hits.exit().remove();
       hits.enter().append('path').attr('class', 'tau-link-hit').attr('vector-effect', 'non-scaling-stroke').attr('stroke-width', 14).attr('tabindex', 0).attr('role', 'button')
-        .on('click', d => { d3.event.stopPropagation(); if (Date.now() < graph.suppressClicksUntil) return; graph.selectedLinkId = graph.selectedLinkId === d.id ? null : d.id; graph.scheduleHighlight(); })
-        .on('keydown', d => { if (d3.event.key !== 'Enter' && d3.event.key !== ' ') return; d3.event.preventDefault(); graph.selectedLinkId = d.id; graph.scheduleHighlight(); })
+        .on('click', d => { d3.event.stopPropagation(); if (Date.now() < graph.suppressClicksUntil) return; graph.chooseLink(graph.selectedLinkId === d.id ? null : d.id); })
+        .on('keydown', d => { if (d3.event.key !== 'Enter' && d3.event.key !== ' ') return; d3.event.preventDefault(); graph.chooseLink(d.id); })
         // A link is picked out wherever the pointer is on it: the dots it passes take the pointer over it.
         .on('mousemove', d => {
           if (graph.isCoarse || graph.pointerResting(d3.event)) return;
           if (d.id !== graph.hoveredLinkId) { graph.hoveredLinkId = d.id; graph.scheduleHighlight(); }
         })
-        .on('mouseleave', () => { if (!graph.isCoarse) { graph.hoveredLinkId = null; if (!graph.keepsHover(d3.event)) graph.hoveredId = null; graph.scheduleHighlight(); } })
+        .on('mouseleave', () => { if (!graph.isCoarse) { graph.hoveredLinkId = null; if (!graph.keepsHover(d3.event)) { graph.hoveredId = null; graph.focusHover = false; } graph.scheduleHighlight(); } })
         .merge(hits).attr('d', d => d.hit).attr('data-source', d => d.source).attr('data-target', d => d.target)
         .attr('aria-label', d => `${d.reference ? 'Related plans' : d.level === 'artefact' ? 'Needed by the paper' : 'Prerequisite'}: ${name(d.source)} to ${name(d.target)}`);
       this.renderLinkCard(links.find(link => link.id === chosen), name, k);
     }
+
+    // A link selected (a click, Enter) or let go (null): its list is pinned to the object it was drawn for.
+    chooseLink(id) { this.selectedLinkId = id; this.linkPin = id ? this.linksFor : null; this.scheduleHighlight(); }
 
     // The card of a selected link: what kind of link it is, and its two ends,
     // prerequisite first; either name travels to its end.
@@ -2298,7 +2316,7 @@
       ends.forEach(([id, prefix], index) => {
         const label = prefix + name(id), y = pad + 14 + (index + 1) * line - 6;
         const end = g.append('g').attr('data-end', index ? 'target' : 'source').attr('data-node-id', id)
-          .on('click', () => { d3.event.stopPropagation(); graph.selectedLinkId = null; const node = graph.universe.byId.get(id); if (node) graph.options.onSelect?.(node); });
+          .on('click', () => { d3.event.stopPropagation(); graph.selectedLinkId = null; graph.linkPin = null; const node = graph.universe.byId.get(id); if (node) graph.options.onSelect?.(node); });
         const hit = end.append('rect').attr('x', pad - 3).attr('y', y - font).attr('height', line);
         const text = end.append('text').attr('x', pad).attr('y', y).attr('font-size', font).text(label);
         let measured = label.length * font * .6;
@@ -2346,16 +2364,24 @@
 
     bindPointer(selection) {
       const graph = this;
-      return selection.on('click', d => { d3.event.stopPropagation(); if (Date.now() < graph.suppressClicksUntil) return; graph.options.onSelect?.(d); })
-        .on('mouseenter', d => { if (!graph.isCoarse && !graph.pointerResting(d3.event)) { graph.hoveredId = d.id; graph.scheduleHighlight(); } })
-        .on('mouseleave', () => { if (!graph.isCoarse && !graph.keepsHover(d3.event)) { graph.hoveredId = null; graph.scheduleHighlight(); } });
+      return selection.on('click', d => { d3.event.stopPropagation(); if (Date.now() < graph.suppressClicksUntil) return; graph.choose(d); })
+        .on('mouseenter', d => { if (!graph.isCoarse && !graph.pointerResting(d3.event)) { graph.hoveredId = d.id; graph.focusHover = false; graph.scheduleHighlight(); } })
+        .on('mouseleave', () => { if (!graph.isCoarse && !graph.keepsHover(d3.event)) { graph.hoveredId = null; graph.focusHover = false; graph.scheduleHighlight(); } });
     }
 
     bindInteractions(selection) {
       const graph = this;
       this.bindPointer(selection)
-        .on('focus', d => { graph.hoveredId = d.id; graph.scheduleHighlight(); }).on('blur', () => { graph.hoveredId = null; graph.scheduleHighlight(); })
-        .on('keydown', d => { if (d3.event.key !== 'Enter' && d3.event.key !== ' ') return; d3.event.preventDefault(); d3.event.stopPropagation(); graph.options.onSelect?.(d); });
+        .on('focus', d => { graph.hoveredId = d.id; graph.focusHover = true; graph.scheduleHighlight(); }).on('blur', () => { graph.hoveredId = null; graph.focusHover = false; graph.scheduleHighlight(); })
+        .on('keydown', d => { if (d3.event.key !== 'Enter' && d3.event.key !== ' ') return; d3.event.preventDefault(); d3.event.stopPropagation(); graph.choose(d); });
+    }
+
+    // An object chosen on the map (a click, a tap, Enter on its mark; not the link card's ends, which open theirs at once):
+    // one not selected is only selected, where the camera is (the page's onPick); the selected one is opened (onSelect:
+    // the page travels to it).
+    choose(node) {
+      if (!node) return;
+      if (this.options.onPick && node.id !== this.selectedId) this.options.onPick(node); else this.options.onSelect?.(node);
     }
 
     // ----- selection ----------------------------------------------------------
@@ -2363,7 +2389,7 @@
       this.selectedId = this.universe && this.universe.byId.has(id) ? id : null;
       // A Mathlib item is on the disk: selecting one (from the address, say) opens it.
       if (this.selectedId && this.universe.byId.get(this.selectedId).level === 'mathlib' && this.diskState !== 'open') this.setDisk('open', false);
-      this.selectedLinkId = null;
+      this.selectedLinkId = null; this.linkPin = null;
       this.scheduleRender();
       if (fromBackground && this.options.onClear) this.options.onClear();
       return this;
@@ -2393,12 +2419,23 @@
     travel(transform, animate) {
       this.zoomHost.interrupt();
       this.pointerAtTravel = this.pointer ? this.pointer.slice() : null;
-      if (!this.isCoarse) this.hoveredId = null;
+      if (!this.isCoarse) { this.hoveredId = null; this.focusHover = false; }
       if (!animate || (matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches)) { this.zoomHost.call(this.zoom.transform, transform); return this; }
       this.busy = true;
       this.zoomHost.transition().duration(240).ease(d3.easeCubicOut).call(this.zoom.transform, transform)
         .on('end.travel', () => { this.busy = false; this.scheduleFocus(); }).on('interrupt.travel cancel.travel', () => { this.busy = false; });  // cancel: stopped before its first step
       return this;
+    }
+
+    // After the chart lost its lower part (it was `height` px high; a panel opened below it): a mark whose middle was in
+    // sight and is now past the lower edge, or within 24 px of it, is brought a quarter of the chart's height above that
+    // edge (at least 48 px, at most half the height), at the same scale. Any other stays where it is. Not on the open
+    // Mathlib disk, where the reader's place is kept another way (keepCentreFrom).
+    keepInSight(node, height) {
+      const t = this.transform, y = node.y * t.k + t.y;
+      if (!Number.isFinite(y) || this.diskState === 'open' || y > height || y <= this.height - 24) return this;
+      const above = Math.min(this.height / 2, Math.max(48, this.height / 4));
+      return this.travel(d3.zoomIdentity.translate(t.x, t.y + this.height - above - y).scale(t.k), true);
     }
 
     // Headings and names live in screen pixels, so the room kept for them

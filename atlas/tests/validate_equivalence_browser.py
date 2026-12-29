@@ -1066,10 +1066,10 @@ class Side:
         # files are not routed through Python.
         ctx.route(re.compile(r'^(?!' + re.escape(origin) + r'/)'), lambda route: route.abort())
         ctx.add_init_script(INFLIGHT)
-        # GL mode: GL's sticky focus and live names off (graph-gl.js, stickyFocus, liveNames): GL must follow the SVG renderer's
+        # GL mode: GL's live names and feel options off (graph-gl.js, liveNames): GL must follow the SVG renderer's
         # rules here. The SVG page reads nothing of it. Not set without --renderers, which runs as it always has.
         if RENDERERS:
-            ctx.add_init_script('window.TauGLStickyFocus = false; window.TauGLLiveNames = false; ' + FEEL_OFF)
+            ctx.add_init_script('window.TauGLLiveNames = false; ' + FEEL_OFF)
         if SCOPE == 'picking':
             ctx.add_init_script(NO_LINKS if self.renderer == 'svg' else NO_LINKS_GL)
         page = ctx.new_page()

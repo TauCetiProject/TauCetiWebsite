@@ -576,6 +576,7 @@ def faded_click(page, roadmap):
         then = page.evaluate(STAR_AT, 99700)
         page.mouse.click(then['x'], then['y'])
         after = page.evaluate("() => window.__opened.splice(0)")
+        tally('faded stars', int(then['faded']))
         record(f'A star is opened by a click while it shows, and not once {state} and faded out', first['reached'] and first['tip'] and opened == ['https://example.invalid/fade']
                and then['faded'] and not then['reached'] and not then['tip'] and after == [], {'open': [first, opened], state: [then, after]})
         settle(page, 300)

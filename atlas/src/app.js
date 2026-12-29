@@ -249,6 +249,14 @@ function buildUniverse(force){
  $('graph-empty').hidden=universe.constellations.length>0;
  return true;
 }
+// A selection made or cleared where the reader is (a click on the map, Escape, the panel's close button) keeps the camera
+// still: the panel opening or closing beside the chart changes its shape, and the fit to the view that follows
+// (onAspectChange) is left out for the next second, unless the camera is sent somewhere meanwhile (syncGraph: a second
+// click right after the first, as in a double click, then fits its target to the chart's new shape, as before).
+// With the Mathlib disk open there is nothing to hold: the reader's place is kept anyway (keepCentreFrom), and the sun's
+// click that closes it travels on purpose, so an earlier hold ends there too.
+let keepCameraUntil=0;
+function keepCamera(){keepCameraUntil=graph.diskState==='open'?0:performance.now()+1000;}
 const graphOptions={
  onSelect:node=>{if(!node)return;const id=node.id;
   if(node.level==='mathlib'){select(id);return;}
@@ -258,7 +266,13 @@ const graphOptions={
   if(node.level==='artefact'){select(id);return;}
   if(landmarks.has(id))openLandmark(id);else openStage(id);
  },
- onClear:()=>{if(state.selected){state.selected=null;try{history.replaceState(null,'',routeHash(state));}catch{}renderInspector();renderCatalogue();}},
+ // A click on the map selects an object where the camera is (onPick); a click on the one already selected opens it
+ // (onSelect: the camera travels), as do the search, the breadcrumbs, the panel's links and the link card's ends.
+ // On a phone the panel this opens takes the lower part of the chart: a mark that was there is brought back into sight.
+ // (A planet, on the campaign map, is opened at once: its address always names its layer, see readRoute. Within the
+ // layer's own system that moves nothing.)
+ onPick:node=>{if(!node)return;if(node.level==='planet'){graph.options.onSelect(node);return;}const height=graph.height;keepCamera();select(node.id);if($('graph').getBoundingClientRect().height<height-1){graph.resize();graph.keepInSight(node,height);}},
+ onClear:()=>{if(state.selected){keepCamera();state.selected=null;try{history.replaceState(null,'',routeHash(state));}catch{}renderInspector();renderCatalogue();}},
  onFocus:focus=>{
   // The camera moved by hand: keep the address bar, breadcrumbs and context
   // in step with what is in front of the reader, without travelling. The
@@ -276,8 +290,9 @@ const graphOptions={
   document.body.classList.toggle('is-system-view',!!state.layer);renderBreadcrumbs();renderContext();markCatalogueArea();if($('stats-dialog').open)renderStats();
  },
  // Only the areas layout is laid out for the chart's shape (universe.js); the others are the same at any size and are not rebuilt.
+ // A selection made or cleared in place (keepCamera) keeps that layout with the camera, so nothing moves under the reader.
  // Inside the open Mathlib disk the reader keeps their place when a panel opens beside the chart.
- onAspectChange:before=>{if(universe){if(LAYOUT==='areas')buildUniverse(true);else graph.scheduleRender();if(graph.diskState==='open'&&before)graph.keepCentreFrom(before);else graph.zoomToView(viewTarget(),false);}},
+ onAspectChange:before=>{if(universe){const kept=performance.now()<keepCameraUntil;if(LAYOUT==='areas'&&!kept)buildUniverse(true);else graph.scheduleRender();if(graph.diskState==='open'&&before)graph.keepCentreFrom(before);else if(!kept)graph.zoomToView(viewTarget(),false);}},
  // The GL renderer cannot go on (its context lost for good, or forced colours turned on): the SVG renderer takes over.
  onFail:reason=>fallBack(reason)
 };
@@ -318,7 +333,7 @@ function viewTarget(){
 }
 function syncGraph(animate){
  const rebuilt=buildUniverse(false),target=viewTarget(),key=JSON.stringify(target);
- if(rebuilt||key!==lastCameraTarget){lastCameraTarget=key;suppressFocus=true;graph.zoomToView(target,animate&&!rebuilt);clearTimeout(syncGraph.timer);syncGraph.timer=setTimeout(()=>{suppressFocus=false;graph.lastFocus=graph.focus();},animate&&!rebuilt?340:80);}
+ if(rebuilt||key!==lastCameraTarget){lastCameraTarget=key;suppressFocus=true;keepCameraUntil=0;graph.zoomToView(target,animate&&!rebuilt);clearTimeout(syncGraph.timer);syncGraph.timer=setTimeout(()=>{suppressFocus=false;graph.lastFocus=graph.focus();},animate&&!rebuilt?340:80);}
  graph.select(state.selected);graph.setReferences(state.references);
  renderContext();
 }
@@ -704,7 +719,7 @@ function downloadOffline(){const name='TauCeti_Atlas.html',text=()=>'<!doctype h
  if(!lazy.complete())toast('Preparing the offline atlas…');
  return lazy.all().then(()=>{const offlineDocument=text(),at=offlineDocument.indexOf('<script id="atlas-'+'data"');download(name,[offlineDocument.slice(0,at),...lazy.serialize(),offlineDocument.slice(at)],'text/html');},()=>toast('The offline atlas could not be prepared: some of its text could not be read. Reload the page to try again.'));}
 $('download-offline').addEventListener('click',downloadOffline);
-$('close-inspector').addEventListener('click',()=>{state.selected=null;try{history.replaceState(null,'',routeHash(state));}catch{}renderInspector();renderCatalogue();graph.select(null);});
+$('close-inspector').addEventListener('click',()=>{keepCamera();state.selected=null;try{history.replaceState(null,'',routeHash(state));}catch{}renderInspector();renderCatalogue();graph.select(null);});
 $('zoom-in').addEventListener('click',()=>graph.zoomIn());$('zoom-out').addEventListener('click',()=>graph.zoomOut());$('fit-graph').addEventListener('click',()=>graph.zoomToView(viewTarget(),true));
 $('export-graph').addEventListener('click',()=>download('TauCeti-'+state.view+'.svg',graph.exportSVG(),'image/svg+xml'));
 $('copy-link').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(location.href);toast('View link copied');}catch{toast('Bookmark this page to save the current view');}});
@@ -716,7 +731,7 @@ $('export-progress').addEventListener('click',()=>download('TauCeti-progress-'+n
 $('import-progress').addEventListener('click',()=>$('progress-file').click());
 $('progress-file').addEventListener('change',async e=>{const file=e.target.files[0];if(!file)return;try{if(file.size>5000000)throw new Error('Progress file is too large.');const count=progress.import(JSON.parse(await file.text()));toast('Imported progress'+(typeof count==='number'?` for ${count} layers`:''));$('progress-dialog').close();}catch(error){toast('Could not import: '+error.message);}e.target.value='';});
 window.addEventListener('popstate',()=>{state=readRoute();render();});window.addEventListener('hashchange',()=>{state=readRoute();render();});
-document.addEventListener('keydown',event=>{if((event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==='k'){event.preventDefault();if(matchMedia('(max-width:600px)').matches){document.body.classList.add('catalogue-open');$('catalogue-button').setAttribute('aria-expanded','true');}$('search').focus();}if(event.key==='Escape'&&!document.querySelector('dialog[open]')&&state.selected){state.selected=null;renderInspector();graph.select(null);}});
+document.addEventListener('keydown',event=>{if((event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==='k'){event.preventDefault();if(matchMedia('(max-width:600px)').matches){document.body.classList.add('catalogue-open');$('catalogue-button').setAttribute('aria-expanded','true');}$('search').focus();}if(event.key==='Escape'&&!document.querySelector('dialog[open]')&&state.selected){keepCamera();state.selected=null;renderInspector();graph.select(null);}});
 progress.subscribe(()=>{renderInspector();renderCatalogue();renderStats();if(state.activity!=='all'){buildUniverse(true);graph.zoomToView(viewTarget(),false);return;}const update={};for(const g of universe.galaxies){const p=summarize(DATA.roadmaps.filter(r=>r.group===g.id&&permitted(r)));update[g.id]={progress:aggregateProgress(p),progressLabel:aggregateProgressLabel(p,'layers complete')};}for(const c of universe.constellations)if(maps.has(c.id)){const p=progress.roadmap(c.id);update[c.id]={progress:aggregateProgress(p),progressLabel:aggregateProgressLabel(p)};}for(const s of universe.stars){const p=progress.stage(s.id);update[s.id]={progress:stageProgress(p),progressLabel:labels[p.status]||''};}for(const a of universe.artefacts||[])update[a.id]=paperProgress(papers.get(a.id));graph.setProgress(update);});
 $('roadmap-total').textContent=DATA.roadmaps.length.toLocaleString();$('stage-total').textContent=DATA.stages.length.toLocaleString();document.querySelector('[data-view="subjects"] small').textContent=allGroups.length;document.querySelector('[data-view="all"] small').textContent=DATA.roadmaps.length;
 if(DATA.variant==='tauceti'){document.body.classList.add('variant-tauceti');document.title='Tau Ceti roadmaps — Tau Ceti Atlas';}if(DATA.variant==='atlas')document.body.classList.add('variant-atlas');

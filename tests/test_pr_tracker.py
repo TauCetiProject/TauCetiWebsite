@@ -609,6 +609,14 @@ class Classify(unittest.TestCase):
         self.assertFalse(tracker.outside(["TauCeti/A.lean", "TauCeti/B.lean"], ["TauCeti/"]))
         self.assertFalse(tracker.outside([], ["TauCeti/"]))
 
+    def test_goal_files_are_not_infrastructure_and_the_scripts_that_read_them_are(self):
+        trees = next(r for r in CFG["repos"] if r["name"] == "TauCetiRoadmap")["outside"]
+        edit = ["TauCetiRoadmap/QuantumEnvelopingAlgebras/README.md", "goals/fingerprint-changes/QuantumEnvelopingAlgebras-page-locators.toml"]
+        goal = ["goals/GRH.toml", "goals/GRH-items.md", "goals/DIAGNOSTICS.md", "goals/README.md", "umbrellas/GRH-targets.md"]
+        self.assertFalse(tracker.outside(edit, trees))
+        self.assertFalse(tracker.outside(goal, trees))
+        self.assertTrue(tracker.outside(goal + [".github/scripts/gen_goals.py"], trees))
+
     def test_a_new_roadmaps_own_index_entries_are_not_infrastructure(self):
         rules = next(r for r in CFG["repos"] if r["name"] == "TauCetiRoadmap")["index_entries"]
         readme = "@@ -32,6 +32,7 @@ intro\n - [Global quadratic forms](TauCetiRoadmap/GlobalQuadraticForms/README.md)\n+- [Gorenstein homological algebra](TauCetiRoadmap/GorensteinHomologicalAlgebra/README.md)\n - [Heegaard Floer](TauCetiRoadmap/HeegaardFloer/README.md)"

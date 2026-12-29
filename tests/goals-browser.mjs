@@ -29,7 +29,7 @@ const small = goal('Small', [
 ], [0]);
 const big = goal('Big', Array.from({ length: 200 }, (_, r) => ({ id: 'R' + r, path: 'TauCetiRoadmap/R' + r, ready: 5, items: Array.from({ length: 25 }, (_, i) => section(r + '.' + i, 'open', i < 5 ? {} : { waits: [r * 25] })) })),
   Array.from({ length: 1000 }, (_, i) => Math.floor(i / 5) * 25 + i % 5), { assignable: false });
-const unrecorded = goal('Unrecorded', [{ id: 'Alpha', path: 'TauCetiRoadmap/Alpha', ready: 0, items: [section('1.1', 'unrecorded'), section('1.2', 'done')] }], null, { format: 2 });
+const unrecorded = goal('Unrecorded', [{ id: 'Alpha', path: 'TauCetiRoadmap/Alpha', ready: 0, items: [section('1.1', 'unrecorded'), section('1.2', 'done'), section('1.3', 'unrecorded', { depends: [0] })] }], null, { format: 2 });
 fs.writeFileSync(path.join(data, 'goals.json'), JSON.stringify({ generated_at: '2026-12-20T00:00:00Z', commit, as_of: '2026-12-20T00:00:00Z', basis: 'What the states rest on.', goals: [small, big, unrecorded] }));
 
 const built = spawnSync('python3', ['scripts/build_site.py', '--out', output, '--data', data], { cwd: root, encoding: 'utf8' });
@@ -97,9 +97,11 @@ try {
   await page.goto(url + 'goal.html?id=Unrecorded');
   await board.first().waitFor();
   assert.equal((await tiles())['ready to work on'], '—');
-  assert.equal((await tiles())['with no state recorded'], '1');
+  assert.equal((await tiles())['with no state recorded'], '2');
   assert.match(await page.locator('#ready-sub').textContent(), /not known here/);
   assert.equal(await page.locator('#goal-show option[value=ready]').count(), 0);
+  await board.first().locator('summary .rm-meta').click();
+  assert.match(await board.first().locator('li').nth(2).textContent(), /not recorded§1\.3 Section 1\.3Depends on §1\.1$/);
 
   await page.goto(url + 'goal.html?id=<b>None');
   assert.match(await page.locator('#goal-missing').textContent(), /There is no goal “<b>None”/);

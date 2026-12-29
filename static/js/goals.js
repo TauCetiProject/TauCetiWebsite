@@ -9,7 +9,7 @@ document.addEventListener("DOMContentLoaded", function () {
                 ["open", "open", "untouched"], ["unrecorded", "not recorded", "unassessed"]];
   var GROUP = {};
   GROUPS.forEach(function (g) { GROUP[g[0]] = { label: g[1], css: g[2] }; });
-  var READY_SHOWN = 12, WAITS_SHOWN = 6, OPEN_AT_MOST = 60;
+  var READY_SHOWN = 12, NEEDS_SHOWN = 6, OPEN_AT_MOST = 60;
 
   function text(s) { return document.createTextNode(s); }
   function plural(n, one, many) { return TC.fmt(n) + " " + (n === 1 ? one : many || one + "s"); }
@@ -111,19 +111,20 @@ document.addEventListener("DOMContentLoaded", function () {
       return el("div", { class: "small muted why" }, m && it.roadmap.path
         ? [text(m[1]), el("a", { href: lineHref(it.roadmap, m[3]), text: m[2] }), text(m[4] + ".")] : [text(it.held.charAt(0).toUpperCase() + it.held.slice(1) + ".")]);
     }
-    function waits(it) {
-      var on = it.waits.slice(0, WAITS_SHOWN).map(function (i) {
+    // `waits` are needs that are not done; `depends`, needs of which the list does not say whether they are.
+    function needs(it, relation, all) {
+      var on = all.slice(0, NEEDS_SHOWN).map(function (i) {
         var x = items[i];
         return (x.roadmap === it.roadmap ? "" : x.roadmap.id + " ") + x.title.replace(/^(§\S+|Layer [^\s:]+).*$/, "$1");
       });
-      var more = it.waits.length - on.length;
-      return el("div", { class: "small muted why", text: "Waits for " + on.join(", ") + (more ? " and " + more + " more" : "") });
+      var more = all.length - on.length;
+      return el("div", { class: "small muted why", text: relation + " " + on.join(", ") + (more ? " and " + more + " more" : "") });
     }
     function row(it, withRoadmap) {
       return el("li", null, [
         el("span", { class: "state " + (it.ready ? "ready" : GROUP[it.state].css), text: it.ready ? "ready" : GROUP[it.state].label }),
         section(it, withRoadmap),
-        it.held ? reason(it) : null, it.waits ? waits(it) : null,
+        it.held ? reason(it) : null, it.waits ? needs(it, "Waits for", it.waits) : null, it.depends ? needs(it, "Depends on", it.depends) : null,
         it.partial ? el("div", { class: "small muted why", text: "Landed in part: " + it.partial }) : null,
       ]);
     }
@@ -162,7 +163,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
     // Ready and held.
     var ready = (data.ready || []).map(function (i) { return items[i]; }), held = items.filter(function (it) { return it.state === "held"; });
-    TC.$("#ready-sub").textContent = data.ready == null ? "This list records no state for the sections it does not hold, so which of them are ready is not known here."
+    TC.$("#ready-sub").textContent = data.ready == null ? "This list does not give every section a state, so which of them are ready is not known here."
       : ready.length ? "Open, with everything they need done. The roots’ own sections come first." : "No open section has everything it needs done.";
     TC.$("#goal-ready").append.apply(TC.$("#goal-ready"), ready.slice(0, READY_SHOWN).map(function (it) { return row(it, true); }));
     if (ready.length > READY_SHOWN) {

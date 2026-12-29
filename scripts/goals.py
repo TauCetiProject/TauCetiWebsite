@@ -46,7 +46,7 @@ GOAL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 FORMATS = (1, 2)
 
 # section_state's statuses, and `unrecorded`: a v2 list says nothing about a section it does not hold
-# or archive, which is not the same as saying that it is open.
+# or archive, which is not the same as saying that it is open. Nor does a list of unknown format.
 STATUSES = ("done", "in-flight", "provisional", "held", "open", "unrecorded")
 GROUP = {"done": "done", "in-flight": "progress", "provisional": "progress", "held": "held",
          "open": "open", "unrecorded": "unrecorded"}
@@ -73,7 +73,7 @@ class Item:
 
 @dataclass(frozen=True)
 class GoalList:
-    format: int
+    format: int | None  # None when not known
     fp_rule: int | None
     assignable: bool
     items: tuple[Item, ...]
@@ -93,8 +93,8 @@ def list_format(text: str) -> int | None:
     return int(m.group(1)) if m else None
 
 
-def parse_list(text: str, unmarked: int = 1) -> GoalList:
-    """The items of a goals/NAME-items.md. `unmarked` is the format of a list that carries no marker."""
+def parse_list(text: str, unmarked: int | None = None) -> GoalList:
+    """The items of a goals/NAME-items.md. `unmarked` is the format of a list that carries no marker, if known."""
     marked = list_format(text)
     rule = FP_RULE.search(text)
     items, seen, area = [], set(), None
@@ -141,17 +141,18 @@ PUBLISHED = (
 
 
 def published_states(goal: GoalList) -> dict[str, State]:
-    """Each item's state as its list publishes it, and nothing inferred beyond that."""
+    """Each item's state as its list publishes it, and nothing inferred beyond that. An item without a mark is
+    open only in a list known to have format 1."""
     out = {}
     for it in goal.items:
         if it.mark == "x":
             out[it.key] = State("done", True)
         elif it.held is not None:
             out[it.key] = State("held", False)
-        elif goal.format >= 2:
-            out[it.key] = State("unrecorded", False)
+        elif it.mark == "~":
+            out[it.key] = State("in-flight", False)
         else:
-            out[it.key] = State("in-flight" if it.mark == "~" else "open", False)
+            out[it.key] = State("open" if goal.format == 1 else "unrecorded", False)
     return out
 
 
@@ -279,8 +280,10 @@ def roadmap_ids(files, declared: dict[str, str]) -> dict[str, str]:
 
 def build_goal(name: str, config: dict, goal: GoalList, states: dict[str, State], ids: dict[str, str],
                readme: Callable[[str], Readme]) -> tuple[dict, dict]:
-    """The goal's entry in goals.json and the content of goals/NAME.json, whose `ready` and `waits` number
-    the items through all of its roadmaps, from 0."""
+    """The goal's entry in goals.json and the content of goals/NAME.json, whose `ready`, `waits` and `depends`
+    number the items through all of its roadmaps, from 0. An item `waits` for what it needs that is not done.
+    In a goal with a section of no recorded state `ready` is null, and an item `depends` on what it needs that
+    is not known to be done."""
     unknown = {s.status for s in states.values()} - set(STATUSES)
     if unknown or states.keys() != {it.key for it in goal.items}:
         raise ValueError(f"{name}: the states are not one of {', '.join(STATUSES)} for each item")
@@ -298,6 +301,8 @@ def build_goal(name: str, config: dict, goal: GoalList, states: dict[str, State]
         by_roadmap.setdefault(it.key.split(".", 1)[0], []).append(it)
     order = sorted(by_roadmap, key=lambda i: (root_order.get(i, len(roots)), i.lower()))
     index = {it.key: n for n, it in enumerate(it for i in order for it in by_roadmap[i])}
+    # Without a state for every section, whether one still waits for another cannot be said.
+    decided = all(group_of(it, states[it.key]) != "unrecorded" for it in goal.items)
 
     roadmaps, ready, counts = [], [], Counter()
     for rid in order:
@@ -315,7 +320,7 @@ def build_goal(name: str, config: dict, goal: GoalList, states: dict[str, State]
             if group != "done" and it.partial:
                 row["partial"] = it.partial
             if group != "done" and waits:
-                row["waits"] = waits
+                row["waits" if decided else "depends"] = waits
             if group == "open" and not waits:
                 ready.append(index[it.key])
                 ready_here += 1
@@ -323,8 +328,6 @@ def build_goal(name: str, config: dict, goal: GoalList, states: dict[str, State]
         roadmaps.append({"id": rid, "path": path, **({"root": True} if rid in root_order else {}),
                          "counts": {g: mine[g] for g in GROUPS if mine[g]}, "ready": ready_here, "items": rows})
         counts += mine
-    # Without a state for every section, whether one still waits for another cannot be said.
-    decided = not counts["unrecorded"]
     summary = {
         "name": name, "description": " ".join(config["description"].split()), "assignable": goal.assignable,
         "format": goal.format, "items": len(goal.items), "roadmaps": len(roadmaps),
@@ -346,8 +349,9 @@ def build(tree, states: Callable[[GoalList], dict[str, State]] = published_state
         raise ValueError(f"not a goal's name: {', '.join(bad)}")
     ids = roadmap_ids(tree.files, tree.declared_ids())
     texts = {n: tree.read(f"goals/{n}-items.md") for n in names}
-    # A goal no worker takes work from has no marker; one generator run writes every list in one format.
-    unmarked = max((f for f in map(list_format, texts.values()) if f), default=1)
+    # A goal no worker takes work from has no marker; one generator run writes every list in one format. When
+    # none has a marker, as when the only work list has lost its own, nothing says which format that is.
+    unmarked = max((f for f in map(list_format, texts.values()) if f), default=None)
     readmes: dict[str, Readme] = {}
 
     def readme(path: str) -> Readme:

@@ -31,6 +31,7 @@ Goal: something. An item marked `[~]` with a `held:` clause waits.
 - [x] `Old.2.1` — §2.1 Archived (archived: Completed/OldDir; fp: 0123456789ab; needs: none)
 """
 V2 = V1.replace("targets:v1", "targets:v2").replace("- [~] `Alpha.Layer2`", "- [ ] `Alpha.Layer2`").replace("partial: #17; ", "")
+UNMARKED = {n: t.replace(f"<!-- tauceti-targets:v{n} -->\n", "") for n, t in ((1, V1), (2, V2))}
 TOML = ('description = "A theorem,\\nand more"\nassignable = true\nexclude = [{ roadmap = "Alpha", layer = "9" }]\n'
         '[[root]]\nroadmap = "TauCetiRoadmap/Family/Root"\n[[root]]\nroadmap = "OldDir"\nsections = ["2.1"]\n')
 
@@ -52,9 +53,9 @@ class ListTests(unittest.TestCase):
             "Root.1.1": "unrecorded", "Old.2.1": "done"})
 
     def test_a_list_without_a_marker_is_not_assignable(self):
-        text = V1.replace("<!-- tauceti-targets:v1 -->\n", "")
-        self.assertFalse(goals.parse_list(text).assignable)
-        self.assertEqual(goals.parse_list(text, unmarked=2).format, 2)
+        self.assertFalse(goals.parse_list(UNMARKED[1]).assignable)
+        self.assertIsNone(goals.parse_list(UNMARKED[1]).format)
+        self.assertEqual(goals.parse_list(UNMARKED[1], unmarked=2).format, 2)
 
     def test_what_cannot_be_read_is_an_error(self):
         for bad in (V1.replace(":v1", ":v3"), V1.replace("needs: Old.2.1", "needs: Nowhere.1"),
@@ -83,11 +84,13 @@ class LinkTests(unittest.TestCase):
 
 
 class BuildTests(unittest.TestCase):
-    def repo(self, root, items):
+    def repo(self, root, items, other=None):
         files = {"goals/G.toml": TOML, "goals/G-items.md": items, "goals/README.md": "", "goals/cycle-exceptions.toml": "",
                  "TauCetiRoadmap/Alpha/README.md": "# A\n### 1.1 First things\n",
                  "TauCetiRoadmap/Family/README.md": "# F\n", "TauCetiRoadmap/Family/Root/README.md": "# R\n",
                  "Completed/OldDir/README.md": "# O\n", "Completed/OldDir/metadata.toml": 'topic = "math.NT"\nid = "Old"\n'}
+        if other:
+            files |= {"goals/H.toml": TOML, "goals/H-items.md": other}
         for name, text in files.items():
             (root / name).parent.mkdir(parents=True, exist_ok=True)
             (root / name).write_text(text)
@@ -96,9 +99,9 @@ class BuildTests(unittest.TestCase):
             subprocess.run(git + args, check=True)
         return goals.Tree(root, "HEAD")
 
-    def build(self, items, **kw):
+    def build(self, items, other=None, **kw):
         with tempfile.TemporaryDirectory() as d:
-            index, details = goals.build(self.repo(Path(d), items), **kw)
+            index, details = goals.build(self.repo(Path(d), items, other), **kw)
         return index["goals"][0], details["G"]
 
     def test_counts_readiness_and_grouping(self):
@@ -121,6 +124,25 @@ class BuildTests(unittest.TestCase):
         self.assertEqual(summary["counts"], {"done": 1, "progress": 0, "held": 1, "open": 0, "unrecorded": 4})
         self.assertIsNone(summary["ready"])
         self.assertIsNone(detail["ready"])
+        rows = [i for r in detail["roadmaps"] for i in r["items"]]
+        self.assertEqual({i["id"]: [rows[n]["id"] for n in i["depends"]] for i in rows if "depends" in i}, {"1.2": ["1.1"]})
+        self.assertFalse([i for i in rows if "waits" in i], "whether a need is unfinished is not known")
+
+    def test_lists_without_any_marker_claim_nothing_ready(self):
+        # the only work list was refused and lost its marker: its items are the same, and say no more than before
+        for n, progress in ((1, 1), (2, 0)):
+            with self.subTest(written_in=n):
+                summary, detail = self.build(UNMARKED[n], UNMARKED[n])
+                self.assertEqual(summary["counts"], {"done": 1, "progress": progress, "held": 1, "open": 0,
+                                                     "unrecorded": 4 - progress})
+                self.assertEqual((summary["format"], summary["ready"], detail["ready"]), (None, None, None))
+                self.assertNotIn("waits", json.dumps(detail))
+
+    def test_a_marked_list_gives_the_format_of_the_others(self):
+        for n, marked, ready in ((1, V1, 2), (2, V2, None)):
+            with self.subTest(written_in=n):
+                summary, _ = self.build(UNMARKED[n], marked)
+                self.assertEqual((summary["format"], summary["assignable"], summary["ready"]), (n, False, ready))
 
     def test_another_state_function_decides_every_state(self):
         def states(goal):

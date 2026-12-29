@@ -1939,6 +1939,9 @@ def seq_pinch(r):
             touch('touchStart', 20)
             for d in (24, 28, 32, 36):
                 touch('touchMove', d)
+                # Each move drawn before the next: an area the pinch pushes out of view keeps the headingVisible of the last
+                # frame it was in, so moves merged into one frame (a busy machine) leave another value than moves drawn apart.
+                side.page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
             touch('touchEnd', 0)
             cdp.detach()
             deadlines.append([side.label, side.page.evaluate("() => { const g = TauExplorer.graph, t = window.__touchEnds; return [g.suppressClicksUntil, t[t.length - 1]]; }")])

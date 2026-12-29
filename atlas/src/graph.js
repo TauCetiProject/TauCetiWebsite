@@ -455,11 +455,12 @@
       this.starsChanged = () => { if (!document.hidden) { this.queueStars(); return; } clearTimeout(this.starTimer); this.starTimer = 0; if (this.starFrame) { cancelAnimationFrame(this.starFrame); this.starFrame = 0; } };
       const listen = (query, handler, on) => query && (query.addEventListener ? query[on ? 'addEventListener' : 'removeEventListener']('change', handler) : query[on ? 'addListener' : 'removeListener'](handler));
       this.reducedMotion = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+      this.motionChanged = () => { this.hideFadedHits(); this.starsChanged(); };  // a faded star shows with reduced motion
       this.plainStars = window.matchMedia ? window.matchMedia('(forced-colors: active), print') : null;
       this.plainChanged = () => { this.settlePan(true); this.positionLive(); this.alignTwinkles(); this.starsChanged(); };
       this.layers.live.node().addEventListener('animationend', () => this.hideFadedHits());
       this.beforePrint = () => { this.settlePan(true); this.positionLive(); }; window.addEventListener('beforeprint', this.beforePrint);
-      listen(this.reducedMotion, this.starsChanged, true); listen(this.plainStars, this.plainChanged, true); document.addEventListener('visibilitychange', this.starsChanged);
+      listen(this.reducedMotion, this.motionChanged, true); listen(this.plainStars, this.plainChanged, true); document.addEventListener('visibilitychange', this.starsChanged);
       // A tab hidden or a window left in the middle of a drag may never see its release: the slide ends there (settlePan),
       // and the names held for the drag are let go and placed afresh, as at a release (letGo; a blur calls it too).
       this.panLost = () => { this.letGo(); if (this.slide || this.wide || this.layer) this.settlePan(false); };
@@ -483,7 +484,7 @@
         listen(query, changed, true); this.unwatchRatio = () => listen(query, changed, false);
       };
       watchRatio();
-      this.unlisten = () => { window.removeEventListener('beforeprint', this.beforePrint); listen(this.reducedMotion, this.starsChanged, false); listen(this.plainStars, this.plainChanged, false); document.removeEventListener('visibilitychange', this.starsChanged);
+      this.unlisten = () => { window.removeEventListener('beforeprint', this.beforePrint); listen(this.reducedMotion, this.motionChanged, false); listen(this.plainStars, this.plainChanged, false); document.removeEventListener('visibilitychange', this.starsChanged);
         window.removeEventListener('blur', this.panLost); document.removeEventListener('visibilitychange', this.panLost); document.removeEventListener('keydown', this.tabKey, true); if (this.unwatchRatio) this.unwatchRatio(); };
     }
 
@@ -2717,7 +2718,7 @@
       const now = this.now(), stars = {};
       for (const star of this.layers.live.node().children) { const d = star.__data__; if (d) stars[d.key] = { state: star.__state, age: now - star.__since, born: now - star.__born }; }
       return JSON.parse(JSON.stringify({ camera: this.captureCamera(), selectedId: this.selectedId, selectedLinkId: this.selectedLinkId, hoveredId: this.hoveredId, hoveredLinkId: this.hoveredLinkId,
-        showReferences: !!this.showReferences, diskState: this.diskState || null, landed: Object.fromEntries(this.landedCounts), live: this.liveItems, stars }));
+        linkPin: this.linkPin, focusHover: !!this.focusHover, showReferences: !!this.showReferences, diskState: this.diskState || null, landed: Object.fromEntries(this.landedCounts), live: this.liveItems, stars }));
     }
     // Applies a captured state at once, with no animation, and draws it. A star in the same state goes on from its age:
     // its twinkle from its clock, and its appearance, flare or fade, which CSS runs (and the canvas reads back, starLook),
@@ -2733,6 +2734,9 @@
       const linkOf = id => { const link = /^(\w+):(\d+)$/.exec(id || ''), edges = link && lists[link[1]] && lists[link[1]](this.universe); return edges && +link[2] < edges.length ? id : null; };
       this.hoveredId = this.universe.byId.has(state.hoveredId) ? state.hoveredId : null; this.hoveredLinkId = linkOf(state.hoveredLinkId);
       this.selectedLinkId = linkOf(state.selectedLinkId);
+      // Whose links are drawn (linkOwnerId): the object a selected link's list was pinned to, a keyboard stop's hover.
+      this.linkPin = this.selectedLinkId && this.universe.byId.has(state.linkPin) ? state.linkPin : null;
+      this.focusHover = !!state.focusHover && this.hoveredId != null;
       this.setLive(state.live || []);
       // The CSS animations run on the document's timeline, whose time is the frame's (it lags performance.now() while a
       // script runs): their start is set on that clock.

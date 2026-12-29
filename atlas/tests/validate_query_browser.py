@@ -579,8 +579,51 @@ def faded_click(page, roadmap):
         tally('faded stars', int(then['faded']))
         record(f'A star is opened by a click while it shows, and not once {state} and faded out', first['reached'] and first['tip'] and opened == ['https://example.invalid/fade']
                and then['faded'] and not then['reached'] and not then['tip'] and after == [], {'open': [first, opened], state: [then, after]})
+        # Reduced motion switched on now: the star shows again, still, and so takes the pointer; switched off, neither.
+        page.emulate_media(reduced_motion='reduce')
+        settle(page, 300)
+        shown = page.evaluate(STAR_AT, 99700)
+        page.mouse.click(shown['x'], shown['y'])
+        still = page.evaluate("() => window.__opened.splice(0)")
+        page.emulate_media(reduced_motion='no-preference')
+        settle(page, wait)
+        gone = page.evaluate(STAR_AT, 99700)
+        record(f'A {state} star that reduced motion shows again takes a click, and not after', shown['reached'] and shown['tip'] and still == ['https://example.invalid/fade'] and not gone['reached'] and not gone['tip'],
+               [shown, still, gone])
         settle(page, 300)
     page.evaluate("() => TauExplorer.graph.setLive([])")
+
+
+# Whose links are drawn, captured and restored: a link chosen from the list of a roadmap only hovered, that roadmap left
+# (nothing selected); and a roadmap selected with another's mark focused. Restored on the same graph after everything was
+# let go, and on a fresh one: the links, the chosen one and the card are the captured ones.
+LINK_OWNER = """async ([a, how]) => { const g = TauExplorer.graph, u = g.universe, wait = ms => new Promise(done => setTimeout(done, ms)), out = { how };
+  const seen = q => { const d = q.debugState(); return JSON.stringify({ owner: q.linkOwnerId(), link: q.selectedLinkId, links: d.links, card: d.card, paths: [...q.container.querySelectorAll('path.tau-link')].map(e => [e.__data__.id, e.classList.contains('is-selected')]), hits: q.container.querySelectorAll('path.tau-link-hit').length, cards: q.container.querySelectorAll('.tau-link-card').length }); };
+  g.select(null); g.zoomTo(a, false); await wait(300);
+  if (how === 'pinned') { g.hoveredId = a; g.scheduleHighlight(); await wait(200); const link = g.debugState().links[0]; if (!link) return out; g.chooseLink(link.id); g.hoveredId = null; g.scheduleHighlight(); }
+  else { const linked = new Set(u.constellationEdges.flatMap(e => [e.source, e.target])); g.select(a); await wait(200);
+    const mark = [...g.layers.constellation.node().querySelectorAll('g.tau-node[tabindex="0"]')].find(e => e.__data__.id !== a && linked.has(e.__data__.id)); if (!mark) return out; mark.focus({ preventScroll: true }); out.focused = document.activeElement === mark; }
+  await wait(300);
+  const json = JSON.stringify(g.captureState()), first = seen(g); out.first = JSON.parse(first); out.selected = g.selectedId;
+  if (document.activeElement) document.activeElement.blur(); g.select(null); g.hoveredId = null; g.focusHover = false; g.scheduleRender(); await wait(300); out.gone = seen(g) !== first;
+  g.restoreState(JSON.parse(json)); await wait(300); out.back = seen(g) === first; if (!out.back) out.again = JSON.parse(seen(g));
+  const rect = g.container.getBoundingClientRect(), box = document.createElement('div'); box.style.cssText = 'position:absolute;left:0;top:0;visibility:hidden;width:' + rect.width + 'px;height:' + rect.height + 'px'; g.container.parentNode.appendChild(box);
+  const at = box.getBoundingClientRect(); box.style.left = (rect.left - at.left) + 'px'; box.style.top = (rect.top - at.top) + 'px';
+  const g2 = new TauGraph(box, {}); g2.widthCache = new Map(g.widthCache); g2.setUniverse(u, { camera: g.captureCamera() }); g2.restoreState(JSON.parse(json)); await wait(300);
+  out.fresh = seen(g2) === first; if (!out.fresh) out.copy = JSON.parse(seen(g2)); g2.destroy(); box.remove();
+  g.select(null); g.hoveredId = null; g.focusHover = false; g.scheduleRender(); return out; }"""
+
+
+def link_owner(page, roadmap):
+    page.mouse.move(2, 2)
+    o = page.evaluate(LINK_OWNER, [roadmap, 'pinned'])
+    first = o.get('first') or {}
+    record("Restore: a link chosen from a hovered roadmap's list, nothing selected, keeps its list, line and card", o.get('selected') is None and first.get('owner') == roadmap and first.get('link') is not None
+           and first.get('cards') == 1 and o['gone'] and o['back'] and o['fresh'], o)
+    o = page.evaluate(LINK_OWNER, [roadmap, 'focused'])
+    first = o.get('first') or {}
+    record("Restore: a focused roadmap's links stay drawn while another is selected", o.get('focused') and o.get('selected') == roadmap and first.get('owner') not in (None, roadmap)
+           and first.get('hits', 0) > 0 and o['gone'] and o['back'] and o['fresh'], o)
 
 
 # The open disk's item whose written place (two decimals) is farthest from its own, at the chart's centre at the
@@ -642,6 +685,8 @@ with sync_playwright() as p:
     restore_over(page, roadmap)
     home(page)
     restore_queued(page)
+    link_owner(page, roadmap)
+    home(page)
     faded_click(page, roadmap)
     home(page)
     stars_beside(page, [roadmap])

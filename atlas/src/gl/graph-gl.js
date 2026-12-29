@@ -524,7 +524,7 @@
       const now = this.now(), stars = {};
       this.liveClocks.forEach((clock, key) => { stars[key] = { state: clock.state, age: now - clock.since, born: now - clock.born }; });
       return JSON.parse(JSON.stringify({ camera: this.captureCamera(), selectedId: this.selectedId, selectedLinkId: this.selectedLinkId, hoveredId: this.hoveredId, hoveredLinkId: this.hoveredLinkId,
-        linkPin: this.linkPin, focusHover: !!this.focusHover, liveRingKey: this.liveHoverKey || null, showReferences: !!this.showReferences, diskState: this.diskState || null, landed: Object.fromEntries(this.landedCounts), live: this.liveItems, stars }));
+        linkPin: this.linkPin || null, focusHover: !!this.focusHover, liveRingKey: this.liveHoverKey || null, showReferences: !!this.showReferences, diskState: this.diskState || null, landed: Object.fromEntries(this.landedCounts), live: this.liveItems, stars }));
     }
     restoreState(state) {
       if (!state || !this.universe) return this;

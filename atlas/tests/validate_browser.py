@@ -185,8 +185,7 @@ def open_planet(page, planet_id, tap=False):
  map), else by its entry under "Definitions and results" in the open layer's panel: the published pages stop at the
  stars (since 2026-10-23)."""
  target=page.locator(('[data-node-id="%s"] .tau-hit' if PLANETS else '#inspector-content [data-item-id="%s"]')%planet_id).first
- # On the map a first click (tap) selects a planet where the camera is, and a second opens it.
- for _ in range(2 if PLANETS else 1):target.tap() if tap else target.click()
+ target.tap() if tap else target.click()
 
 
 def first_planet(page, star):
@@ -898,7 +897,7 @@ def check_refinements(page):
  # slashes too, so matching any slash also counts the links a promoted link map adds.
  record('Reviewed source refinements orbit their layer as planets',expected>0 and page.locator('.tau-planet[data-node-id^='+json.dumps(layer+'/')+']').count()==expected)
  record('Refinements are excluded from progress denominators',page.evaluate("([r,x]) => { const st=new Map(TauExplorer.data.stages.map(s=>[s.id,s])); return TauExplorer.progress.roadmapLeaves(r).every(id=>!(st.get(id)||{}).expansion) && TauExplorer.progress.stage(x).status==='unknown'; }",[roadmap,refinement]))
- for _ in range(2):page.locator('.tau-planet[data-node-id='+json.dumps(refinement)+'] .tau-hit').click();page.wait_for_timeout(400)
+ page.locator('.tau-planet[data-node-id='+json.dumps(refinement)+'] .tau-hit').click();page.wait_for_timeout(400)
  kind=pick['kind'][:1].upper()+pick['kind'][1:]+' · source refinement'
  record('A refinement planet explains its statement, sources and unchecked status',page.locator('#selection-kind').inner_text()==kind and ' '.join(page.locator('#inspector-content .detail-summary').first.inner_text().split()).startswith(' '.join(pick['statement'].split())[:40]) and page.locator('#inspector-content .reference-works a').count()>0 and 'unchecked' in page.locator('#inspector-content').inner_text())
  record('A layer lists its source decomposition beside its extracted targets',page.evaluate("l => { TauExplorer.openStage(l); return true; }",layer) and (page.wait_for_timeout(400) or True) and 'Source decomposition' in page.locator('#inspector-content').inner_text() and page.locator('#inspector-content .item-link[data-item-id^='+json.dumps(layer+'/')+']').count()==expected)

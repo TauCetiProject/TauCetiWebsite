@@ -6,7 +6,8 @@ ends at it is picked inside it. A press on a point focuses its mark, and the sha
 marks have no keyboard stop: Tab and Shift+Tab visit the chart's marks in order, never those shapes. While an object
 is selected, the mouse over other objects leaves its links drawn; a selected link stays, with its card, until a click
 elsewhere or Escape; a first click (tap, Enter) selects where the camera is and a second travels; a click on empty
-space, Escape and the panel's close button keep the camera.
+space, Escape and the panel's close button keep the camera. The older areas layout is kept with it, and a planet of the
+campaign's map opens at the first click, so that its address gives the same view.
 Runs on the atlas (index.html) unless given another page. Prints each check, and exits 1 if any failed."""
 import json
 import sys
@@ -87,14 +88,16 @@ def settle(page):
     page.evaluate(IDLE)
 
 
-def open_page(browser, touch=False, reduced=True):
+def open_page(browser, touch=False, reduced=True, route='', script=None):
     options = {'viewport': {'width': 390, 'height': 844}, 'has_touch': True, 'is_mobile': True} if touch else {'viewport': {'width': 1440, 'height': 900}}
     context = browser.new_context(reduced_motion='reduce' if reduced else 'no-preference', **options)
     # Nothing leaves the machine (the live stars' requests among them): the checks give the page their own.
     context.route(lambda u: not u.startswith('file:'), lambda route: route.abort())
+    if script:
+        context.add_init_script(script)
     page = context.new_page()
     page.on('pageerror', lambda error: errors.append(str(error)))
-    page.goto(url, wait_until='load')
+    page.goto(url + route, wait_until='load')
     page.wait_for_function('!!window.TauExplorer && !!TauExplorer.graph.universe')
     page.evaluate('() => TauExplorer.lazy.all()')
     settle(page)
@@ -599,9 +602,92 @@ def check_selection(browser):
         context.close()
 
 
+def check_areas(browser):
+    """The older layout (#layout=areas) is laid out for the chart's shape: a selection that opens the panel keeps it."""
+    context, page = open_page(browser, touch=True, route='#layout=areas')
+    busy = page.evaluate(LOWER)
+    at = busy and page.evaluate(AT, [busy[0]['id'], 20])
+    if at:
+        where = """id => { const g = TauExplorer.graph, t = g.transform, n = g.universe.byId.get(id);
+          return { layout: g.universe.layout, node: [n.x, n.y], x: n.x * t.k + t.x, y: n.y * t.k + t.y, k: t.k, width: g.width, height: g.height }; }"""
+        before = page.evaluate(where, busy[0]['id'])
+        click(page, at, touch=True)
+        page.wait_for_timeout(1300)
+        settle(page)
+        after, s = page.evaluate(where, busy[0]['id']), state(page)
+        record('Phone, areas layout: a roadmap tapped where the panel opens stays in the chart, the layout and scale kept',
+               before['layout'] == 'areas' and after['height'] < before['y'] and s['sel'] == busy[0]['id'] and after['node'] == before['node'] and after['k'] == before['k']
+               and abs(after['x'] - before['x']) < .5 and 24 <= after['y'] <= after['height'] - 24, {'before': before, 'after': after, 'state': s})
+    else:
+        record('Phone, areas layout: a busy roadmap is drawn in the lower part (the case is met)', False)
+    context.close()
+
+
+# The campaign's map, which draws planets, made of the page's own data.
+CAMPAIGN = """(() => { const parse = JSON.parse; JSON.parse = function (...a) { const o = parse.apply(this, a); if (o && o.variant && o.roadmaps) o.variant = 'campaign'; return o; }; })()"""
+# A planet the pointer reaches: with `layer` null, while no layer is open; otherwise one of another layer than that.
+PLANET = """layer => { const g = TauExplorer.graph, b = g.container.getBoundingClientRect(), t = g.transform;
+  if (layer === null && TauExplorer.getState().layer) return null;
+  for (const p of g.visible.planets || []) { const x = p.x * t.k + t.x, y = p.y * t.k + t.y; if (p.starId === layer || x < 20 || y < 20 || x > b.width - 20 || y > b.height - 20) continue;
+    const e = document.elementFromPoint(b.left + x, b.top + y), o = e && e.closest('[data-node-id]');
+    if (o && o.getAttribute('data-node-id') === p.id) return { id: p.id, star: p.starId, at: [b.left + x, b.top + y] }; }
+  return null; }"""
+# The camera on a layer at so many times the scale that frames its roadmap.
+NEAR = """([roadmap, star, times]) => { const g = TauExplorer.graph, n = g.universe.byId.get(star), k = g.transformFor(g.footprint(roadmap)).k * times;
+  g.travel(d3.zoomIdentity.translate(g.width / 2 - n.x * k, g.height / 2 - n.y * k).scale(k), false); }"""
+
+
+def check_planets(browser):
+    """A planet's address opens the view the click on it gave, whatever layer was open before."""
+    context, page = open_page(browser, script=CAMPAIGN)
+    stars = page.evaluate("""() => { const u = TauExplorer.graph.universe, seen = new Set();
+      return u.stars.filter(s => s.planetIds.length > 1 && !seen.has(s.constellationId) && seen.add(s.constellationId)).slice(0, 6).map(s => [s.constellationId, s.id]); }""")
+
+    def round_trip(name, planet, press):
+        press()
+        page.wait_for_timeout(1300)
+        settle(page)
+        view = "() => { const s = TauExplorer.getState(); return [s.view, s.id, s.layer, s.selected]; }"
+        first = page.evaluate(view)
+        page.reload(wait_until='load')
+        page.wait_for_function('!!window.TauExplorer && !!TauExplorer.graph.universe')
+        page.evaluate('() => TauExplorer.lazy.all()')
+        settle(page)
+        again = page.evaluate(view)
+        record(name, first[2:] == [planet['star'], planet['id']] and again == first, {'planet': planet, 'after the click': first, 'reopened': again})
+
+    found = None
+    for roadmap, star in stars:
+        for times in (1.5, 2, 2.5, 3, 4, 5, 6, 8):
+            page.evaluate("id => TauExplorer.navigate({ view: 'roadmap', id, layer: null, selected: null })", roadmap)
+            settle(page)
+            page.evaluate(NEAR, [roadmap, star, times])
+            settle(page)
+            found = page.evaluate(PLANET, None)
+            if found:
+                break
+        if found:
+            break
+    if found:
+        round_trip('Campaign: a planet clicked with no layer open: its address opens the same view', found, lambda: click(page, found['at']))
+    else:
+        record('Campaign: a planet is drawn with no layer open (the case is met)', False, stars)
+    # From another layer of the same roadmap (chosen as the map chooses it: the planet may be out of the chart).
+    other = page.evaluate("""() => { const u = TauExplorer.graph.universe; for (const s of u.stars) if (s.planetIds.length) { const o = u.stars.find(x => x.constellationId === s.constellationId && x.id !== s.id);
+      if (o) return { id: s.planetIds[0], star: s.id, from: o.id, roadmap: s.constellationId }; } return null; }""")
+    if other:
+        page.evaluate("o => TauExplorer.openItem(o.from)", other)
+        settle(page)
+        round_trip('Campaign: a planet chosen while another layer is open: its address opens the same view', other,
+                   lambda: page.evaluate("id => { const g = TauExplorer.graph; g.choose(g.universe.byId.get(id)); }", other['id']))
+    else:
+        record('Campaign: a roadmap has two layers, one with planets (the case is met)', False)
+    context.close()
+
+
 with sync_playwright() as p:
     browser = p.chromium.launch()
-    for check in (check_dots, check_tab_order, check_selection):
+    for check in (check_dots, check_tab_order, check_selection, check_areas, check_planets):
         try:
             check(browser)
         except Exception as error:

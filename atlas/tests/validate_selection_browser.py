@@ -774,14 +774,17 @@ def check_ride(browser):
     record('The ride zooms out on the way, never in', bool(started.get('riding')) and started['riding']['kMid'] <= first['k'] + 1e-9, started)
     # Back along the same link (in the far end's list too), stopped by a key, then by the wheel.
     for how in ('key', 'wheel'):
+        # Where other links and marks leave it no point of its own there, from the keyboard (Enter), the mouse on the chart.
         p = page.evaluate(LINK_HERE, lk[2])
-        if not p:
-            record(f'The selected link takes the pointer at its far end (the case is met: {how})', False)
-            continue
-        page.mouse.move(p[0], p[1], steps=3)
+        at = p or page.evaluate(EMPTY)
+        page.mouse.move(at[0], at[1], steps=3)
         settle(page)
         before = page.evaluate(RIDE)
-        page.mouse.click(p[0], p[1])
+        if p:
+            page.mouse.click(p[0], p[1])
+        else:
+            page.evaluate("id => Array.from(TauExplorer.graph.layers.link.node().querySelectorAll('path.tau-link-hit')).find(h => h.__data__.id === id).focus()", lk[2])
+            page.keyboard.press('Enter')
         page.wait_for_timeout(250)
         mid = page.evaluate(RIDE)
         if how == 'key':

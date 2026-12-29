@@ -524,7 +524,7 @@
       const now = this.now(), stars = {};
       this.liveClocks.forEach((clock, key) => { stars[key] = { state: clock.state, age: now - clock.since, born: now - clock.born }; });
       return JSON.parse(JSON.stringify({ camera: this.captureCamera(), selectedId: this.selectedId, selectedLinkId: this.selectedLinkId, hoveredId: this.hoveredId, hoveredLinkId: this.hoveredLinkId,
-        showReferences: !!this.showReferences, diskState: this.diskState || null, landed: Object.fromEntries(this.landedCounts), live: this.liveItems, stars }));
+        linkPin: this.linkPin, focusHover: !!this.focusHover, liveRingKey: this.liveHoverKey || null, showReferences: !!this.showReferences, diskState: this.diskState || null, landed: Object.fromEntries(this.landedCounts), live: this.liveItems, stars }));
     }
     restoreState(state) {
       if (!state || !this.universe) return this;
@@ -534,9 +534,13 @@
       this.selectedId = this.universe.byId.has(state.selectedId) ? state.selectedId : null;
       const lists = { star: u => u.starEdges, roadmap: u => u.constellationEdges, related: u => u.relatedEdges, paper: u => u.artefactEdges };
       const linkOf = id => { const link = /^(\w+):(\d+)$/.exec(id || ''), edges = link && lists[link[1]] && lists[link[1]](this.universe); return edges && +link[2] < edges.length ? id : null; };
-      this.hoveredId = this.universe.byId.has(state.hoveredId) ? state.hoveredId : null; this.hoveredLinkId = linkOf(state.hoveredLinkId); this.linkPin = null;
+      this.hoveredId = this.universe.byId.has(state.hoveredId) ? state.hoveredId : null; this.hoveredLinkId = linkOf(state.hoveredLinkId);
       this.selectedLinkId = linkOf(state.selectedLinkId);
+      // Whose links are drawn, and the star under the mouse (graph.js's restoreState).
+      this.linkPin = this.selectedLinkId && this.universe.byId.has(state.linkPin) ? state.linkPin : null;
+      this.focusHover = !!state.focusHover && this.hoveredId != null;
       this.setLive(state.live || []);
+      this.liveHoverKey = state.liveRingKey != null && this.liveClocks.has(state.liveRingKey) ? state.liveRingKey : null;
       const now = this.now(), saved = state.stars || {};
       this.liveClocks.forEach((clock, key) => {
         const was = saved[key];

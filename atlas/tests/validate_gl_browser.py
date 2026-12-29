@@ -4,7 +4,8 @@
 - the canvas on whole device pixels at pixel ratios 1, 1.25, 1.5, 1.75 and 2 and after a resize to an odd size: its box
   in device pixels is whole and its drawing buffer's size, and a pattern of one-device-pixel lines drawn into the
   buffer comes out of the browser's screenshot unblurred (control: the alignment switched off blurs it at 1.25, 1.5
-  and 1.75).
+  and 1.75);
+- a camera travel stopped before its first step leaves no input held off.
 
 Usage: validate_gl_browser.py [PAGE_URL] [--shots DIR] [--only PART] [--no-stop] [--gpu [--chrome PATH]]   (default
 page: index.html beside atlas/, as the other suites). --shots DIR keeps each camera's svg, gl and diff images there (PNG).
@@ -150,10 +151,10 @@ def settle(page, ms=400, quiet=False):
     page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
 
 
-# The page's GL graph made with sticky focus, live names and the feel options off (graph-gl.js reads window.TauGLStickyFocus,
-# window.TauGLLiveNames and FEEL_OFF's switches in its constructor): GL follows the SVG renderer's rules.
+# The page's GL graph made with live names and the feel options off (graph-gl.js reads window.TauGLLiveNames and
+# FEEL_OFF's switches in its constructor): GL follows the SVG renderer's rules.
 FEEL_OFF = 'window.TauGLEasedWheel = false; window.TauGLTimedTravel = false; window.TauGLQuickFocus = false; window.TauGLSpeckSpread = false; window.TauGLIdleNames = false; window.TauGLDiskNameFade = false; window.TauGLTapReveal = false; window.TauGLDragNoHover = false;'
-NO_STICKY = 'window.TauGLStickyFocus = false; window.TauGLLiveNames = false; ' + FEEL_OFF
+OPTIONS_OFF = 'window.TauGLLiveNames = false; ' + FEEL_OFF
 
 
 @timed('load')
@@ -163,10 +164,8 @@ def open_page(browser, renderer, record_errors=True, init=None, **context):
 
 def _open_page(browser, renderer, record_errors, init, on_error, on_request, **context):
     ctx = browser.new_context(**context)
-    # GL's sticky focus off (graph-gl.js, stickyFocus): these parts compare GL with the SVG renderer's rules. A part that
-    # checks the option itself turns it on (graph.stickyFocus = true). Not part of a tape's key (svg_tape.py): an SVG
-    # page reads nothing of it.
-    ctx.add_init_script(NO_STICKY)
+    # GL as the SVG renderer: its own options off. Not part of a tape's key (svg_tape.py): an SVG page reads nothing of them.
+    ctx.add_init_script(OPTIONS_OFF)
     if init:
         ctx.add_init_script(init)
     page = ctx.new_page()
@@ -255,6 +254,30 @@ def placed(at):
 SITE_BAR = 'body { padding-top: 49px !important; box-sizing: border-box; }'
 
 
+# A travel stopped in the turn it was started in, before its first step (by a restored state; by another travel; by the
+# zoom button), at the fixed time and at the timed one (timedTravel): the camera asked for last, and no input held off.
+TRAVEL_STOPPED = """async timed => { const g = TauExplorer.graph, wait = ms => new Promise(done => setTimeout(done, ms)), out = {}, was = g.timedTravel;
+  const { x, y, k } = g.transform, saved = g.captureState(), to = (dx, dy, s) => d3.zoomIdentity.translate(x + dx, y + dy).scale(k * s), off = t => Math.max(Math.abs(g.transform.x - t.x), Math.abs(g.transform.y - t.y), Math.abs(g.transform.k / t.k - 1));
+  g.timedTravel = timed;
+  try {
+    g.travel(to(-200, -90, 1.5), true); out.started = g.busy; g.restoreState(saved); out.restored = [g.busy, off({ x, y, k })];
+    await wait(1200); out.restoredLater = [g.busy, off({ x, y, k })];
+    g.travel(to(-200, 0, 1), true); g.travel(to(-40, 0, 1), true); out.replaced = g.busy;
+    await wait(1200); out.replacedLater = [g.busy, off(to(-40, 0, 1))];
+    g.restoreState(saved); g.travel(to(-200, 0, 1), true); g.zoomIn();
+    await wait(1200); out.zoomed = [g.busy, g.transform.k / k];
+  } finally { g.timedTravel = was; g.restoreState(saved); }
+  return out; }"""
+
+
+def travel_stopped(page):
+    for timed_travel in (False, True):
+        out = page.evaluate(TRAVEL_STOPPED, timed_travel)
+        record('A %s travel stopped before its first step: the camera asked for last, and the map takes input again' % ('timed' if timed_travel else '240 ms'),
+               out['started'] and all(not out[at][0] and out[at][1] < 1e-6 for at in ('restored', 'restoredLater', 'replacedLater')) and out['replaced']
+               and not out['zoomed'][0] and abs(out['zoomed'][1] - 2.4) < 1e-6, out)
+
+
 def pixels(browser):
     for ratio, viewport in ((1, {'width': 1440, 'height': 900}), (1.25, {'width': 1440, 'height': 900}), (1.5, {'width': 1440, 'height': 900}),
                             (1.75, {'width': 1301, 'height': 847}), (2, {'width': 1440, 'height': 900})):
@@ -284,6 +307,7 @@ def pixels(browser):
                 numbers['pattern ' + label] = again
                 print('pattern', label, json.dumps(again), flush=True)
                 record('Canvas at %s: on whole device pixels and unblurred' % label, placed(again['placement']) and sharp(again), again)
+        if ratio == 1: travel_stopped(page)
         ctx.close()
 
 

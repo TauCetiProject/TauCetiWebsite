@@ -142,7 +142,7 @@
       const done = () => { this.busy = false; this.travelling = false; document.removeEventListener('keydown', this.onTravelKey, true); };
       if (timed) document.addEventListener('keydown', this.onTravelKey || (this.onTravelKey = event => { if (stopsTravel(event)) this.interruptTravel(); }), true);
       this.zoomHost.transition().duration(duration).ease(timed ? travelEase(duration) : d3.easeCubicOut).call(this.zoom.transform, transform)
-        .on('end.travel', () => { done(); this.scheduleFocus(); }).on(timed ? 'interrupt.travel cancel.travel' : 'interrupt.travel', done);
+        .on('end.travel', () => { done(); this.scheduleFocus(); }).on('interrupt.travel cancel.travel', done);  // cancel: stopped before its first step
       return this;
     },
     // An ease cut short (a press, a travel, the zoom buttons): the camera stays where it is drawn, and d3-zoom takes it

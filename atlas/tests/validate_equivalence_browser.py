@@ -1510,6 +1510,9 @@ def seq_names(r):
     picks = r.hover_objects('constellation', 3, 'inside the area', linked=True)
     need(picks, 'no roadmap in the area whose mark takes the pointer')
     r.onto_link(picks[0], 'inside the area', click=True)
+    # The second click on the link rode it and selected its far end (graph.js, rideLink): let go of it, or the overview's
+    # field names do not take the pointer below.
+    r.page.keyboard.press('Escape')
     r.off()
     r.do("() => TauExplorer.graph.fitAll(false)"); r.snap('camera back to the overview', 400)
     click_name(r, 'field', 'the camera goes to the field', 600)

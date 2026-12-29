@@ -667,6 +667,9 @@ with sync_playwright() as p:
     check_camera(page, 'Touch overview', ('roadmap', 'core', 'live'))
     point_at(page, 'Touch overview', 'roadmap', touch=True)
     settle(page, 600)
+    # A first tap selects where the camera is; the selected roadmap opens, and its layers are drawn.
+    page.evaluate("() => TauExplorer.openItem(TauExplorer.graph.selectedId)")
+    settle(page, 900)
     check_camera(page, 'Touch, roadmap selected', ('roadmap', 'star'))
     ctx.close()
     browser.close()

@@ -47,7 +47,7 @@ DOCS = "https://taucetiproject.github.io/TauCeti/docs/"
 
 NAV = [
     ("Home", "index.html"),
-    ("Library", [("Overview", "contents.html"), ("Roadmaps", "structure.html"), ("Examples", "examples.html"), ("Roadmap atlas", "atlas/"),
+    ("Library", [("Overview", "contents.html"), ("Roadmaps", "structure.html"), ("Goals", "goals.html"), ("Examples", "examples.html"), ("Roadmap atlas", "atlas/"),
                  ("Statement review", "review/"), ("API docs", DOCS)]),
     ("Contribute", [("Quickstart", "contribute.html"), ("Run a worker", "contribute/worker.html"),
                     ("Run a fleet", "contribute/fleet.html"), ("Write a roadmap", "contribute/write-roadmap.html"),
@@ -67,7 +67,7 @@ CONTRIBUTE = [
 ]
 
 # A page reached through another one in the bar is shown as that one.
-SECTION = {"roadmap.html": "structure.html", "users.html": "growth.html"}
+SECTION = {"roadmap.html": "structure.html", "goal.html": "goals.html", "users.html": "growth.html"}
 
 # Tau Ceti Review's data is built and published by the review data repository, on its own Pages.
 REVIEW_DATA = "https://taucetiproject.github.io/TauCetiReviewSite/data/"

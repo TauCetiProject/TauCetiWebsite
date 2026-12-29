@@ -2812,7 +2812,7 @@
       const now = this.now(), stars = {};
       for (const star of this.layers.live.node().children) { const d = star.__data__; if (d) stars[d.key] = { state: star.__state, age: now - star.__since, born: now - star.__born }; }
       return JSON.parse(JSON.stringify({ camera: this.captureCamera(), selectedId: this.selectedId, selectedLinkId: this.selectedLinkId, hoveredId: this.hoveredId, hoveredLinkId: this.hoveredLinkId,
-        linkPin: this.linkPin, focusHover: !!this.focusHover, showReferences: !!this.showReferences, diskState: this.diskState || null, landed: Object.fromEntries(this.landedCounts), live: this.liveItems, stars }));
+        linkPin: this.linkPin, focusHover: !!this.focusHover, liveRingKey: this.liveRingKey, showReferences: !!this.showReferences, diskState: this.diskState || null, landed: Object.fromEntries(this.landedCounts), live: this.liveItems, stars }));
     }
     // Applies a captured state at once, with no animation, and draws it. A star in the same state goes on from its age:
     // its twinkle from its clock, and its appearance, flare or fade, which CSS runs (and the canvas reads back, starLook),
@@ -2832,6 +2832,9 @@
       this.linkPin = this.selectedLinkId && this.universe.byId.has(state.linkPin) ? state.linkPin : null;
       this.focusHover = !!state.focusHover && this.hoveredId != null;
       this.setLive(state.live || []);
+      // The star under the mouse, and the roadmap it rings.
+      const under = state.liveRingKey == null ? null : [...this.layers.live.node().children].map(star => star.__data__).find(d => d && d.key === state.liveRingKey);
+      this.liveRingKey = under ? under.key : null; this.liveRingId = under ? under.ringId : null;
       // The CSS animations run on the document's timeline, whose time is the frame's (it lags performance.now() while a
       // script runs): their start is set on that clock.
       const now = this.now(), clock = document.timeline && Number.isFinite(document.timeline.currentTime) ? document.timeline.currentTime : performance.now(), saved = state.stars || {};

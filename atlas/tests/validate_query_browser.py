@@ -614,6 +614,27 @@ LINK_OWNER = """async ([a, how]) => { const g = TauExplorer.graph, u = g.univers
   g.select(null); g.hoveredId = null; g.focusHover = false; g.scheduleRender(); return out; }"""
 
 
+# The ring of the roadmap whose open pull request's star is under the mouse, captured, let go and restored.
+STAR_RING = """async id => { const g = TauExplorer.graph, wait = ms => new Promise(done => setTimeout(done, ms)), ring = () => +g.container.querySelector('.tau-layer-constellation [data-node-id="' + CSS.escape(id) + '"] .tau-select-ring').getAttribute('opacity');
+  const json = JSON.stringify(g.captureState()), on = ring(); g.liveRingId = g.liveRingKey = null; g.scheduleHighlight(); await wait(200); const off = ring();
+  g.restoreState(JSON.parse(json)); await wait(200); const back = ring(), key = JSON.parse(json).liveRingKey, state = JSON.parse(json); state.liveRingKey = 'none'; g.restoreState(state); await wait(200); return { key, on, off, back, unknown: ring() }; }"""
+
+
+def star_ring(page, roadmap):
+    page.evaluate("""id => { const g = TauExplorer.graph; g.setLive([{ key: '99600@' + id, roadmapId: id, number: 99600, title: 'Ring check', url: 'https://example.invalid/ring', user: 'checker', state: 'open', fresh: false }]);
+      const d = g.layers.live.node().children[0].__data__, k = 60; g.restoreCamera({ x: g.width / 2 - d.x * k, y: g.height / 2 - d.y * k, k }); }""", roadmap)
+    settle(page, 700)
+    at = page.evaluate(STAR_AT, 99600)
+    page.mouse.move(at['x'] - 40, at['y'] - 40)
+    page.mouse.move(at['x'], at['y'], steps=4)
+    settle(page, 300)
+    r = page.evaluate(STAR_RING, roadmap)
+    record("Restore: the roadmap ringed by the star under the mouse is ringed again, a star not there rings none", r['key'] == '99600@' + roadmap and [r['on'], r['off'], r['back'], r['unknown']] == [.9, 0, .9, 0], r)
+    page.mouse.move(2, 2)
+    settle(page, 200)
+    page.evaluate("() => TauExplorer.graph.setLive([])")
+
+
 def link_owner(page, roadmap):
     page.mouse.move(2, 2)
     o = page.evaluate(LINK_OWNER, [roadmap, 'pinned'])
@@ -686,6 +707,8 @@ with sync_playwright() as p:
     home(page)
     restore_queued(page)
     link_owner(page, roadmap)
+    home(page)
+    star_ring(page, roadmap)
     home(page)
     faded_click(page, roadmap)
     home(page)

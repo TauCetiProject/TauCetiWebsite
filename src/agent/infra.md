@@ -174,7 +174,7 @@ move several. A bump is a pull request in the pinning repository, like any other
 ## Which pull requests are listed
 
 All pull requests of the infrastructure repositories; in TauCeti and TauCetiRoadmap, those that change a file
-outside the library or the roadmaps. The list of repositories and the rules are in
+outside the library, the roadmaps or the goals. The list of repositories and the rules are in
 https://github.com/TauCetiProject/TauCetiWebsite/blob/main/tracker/config.json, and the generator is
 `scripts/pr_tracker.py` there; `scripts/tracker_live.sh` publishes the data branch. Pull requests opened on the
 project's Forgejo instance are not listed.

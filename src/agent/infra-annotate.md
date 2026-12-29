@@ -104,7 +104,7 @@ kind of change ("fixes", "docs").
   Do not create a group called "Other" or "Miscellaneous".
 - **Hide** (`"hidden": true` with `why`) only what is not infrastructure at all. The tracker lists every
   pull request of the infrastructure repositories and, in TauCeti and TauCetiRoadmap, those that change a
-  file outside the library or the roadmaps; that file rule sometimes lets through a pull request that is
+  file outside the library, the roadmaps or the goals; that file rule sometimes lets through a pull request that is
   really a roadmap or a piece of mathematics. Those are what hiding is for. A blog post, an automated
   version bump, a stale draft or an unimportant fix is still infrastructure: place it or leave it
   unplaced, never hide it.

@@ -250,8 +250,10 @@ function buildUniverse(force){
 // still: the panel opening or closing beside the chart changes its shape, and the fit to the view that follows
 // (onAspectChange) is left out for the next second, unless the camera is sent somewhere meanwhile (syncGraph: a second
 // click right after the first, as in a double click, then fits its target to the chart's new shape, as before).
+// With the Mathlib disk open there is nothing to hold: the reader's place is kept anyway (keepCentreFrom), and the sun's
+// click that closes it travels on purpose, so an earlier hold ends there too.
 let keepCameraUntil=0;
-function keepCamera(){keepCameraUntil=performance.now()+1000;}
+function keepCamera(){keepCameraUntil=graph.diskState==='open'?0:performance.now()+1000;}
 const graph=new TauGraph($('graph'),{
  onSelect:node=>{if(!node)return;const id=node.id;
   if(node.level==='mathlib'){select(id);return;}
@@ -267,8 +269,7 @@ const graph=new TauGraph($('graph'),{
  // (A planet, on the campaign map, is opened at once: its address always names its layer, see readRoute. Within the
  // layer's own system that moves nothing.)
  onPick:node=>{if(!node)return;if(node.level==='planet'){graph.options.onSelect(node);return;}const height=graph.height;keepCamera();select(node.id);if($('graph').getBoundingClientRect().height<height-1){graph.resize();graph.keepInSight(node,height);}},
- // (With the Mathlib disk open the reader's place is kept anyway, and the sun's click that closes it travels on purpose.)
- onClear:()=>{if(state.selected){if(graph.diskState!=='open')keepCamera();state.selected=null;try{history.replaceState(null,'',routeHash(state));}catch{}renderInspector();renderCatalogue();}},
+ onClear:()=>{if(state.selected){keepCamera();state.selected=null;try{history.replaceState(null,'',routeHash(state));}catch{}renderInspector();renderCatalogue();}},
  onFocus:focus=>{
   // The camera moved by hand: keep the address bar, breadcrumbs and context
   // in step with what is in front of the reader, without travelling. The

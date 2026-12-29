@@ -623,6 +623,52 @@ def check_areas(browser):
     context.close()
 
 
+SUN = """() => { const g = TauExplorer.graph, b = g.container.getBoundingClientRect(), t = g.transform; return [b.left + t.x, b.top + t.y]; }"""
+# An item of the open disk that the pointer reaches, clear of the sun.
+ITEM = """() => { const g = TauExplorer.graph, b = g.container.getBoundingClientRect(), t = g.transform;
+  for (const n of g.universe.byId.values()) { if (n.level !== 'mathlib') continue; const x = n.x * t.k + t.x, y = n.y * t.k + t.y;
+    if (x < 20 || y < 20 || x > b.width - 20 || y > b.height * .4 || Math.hypot(n.x, n.y) * t.k < 60) continue;
+    const e = document.elementFromPoint(b.left + x, b.top + y), o = e && e.closest('[data-node-id]'); if (o && o.getAttribute('data-node-id') === n.id) return [b.left + x, b.top + y]; }
+  return null; }"""
+
+
+def check_sun(browser):
+    """The sun closing the disk right after an item was picked: the overview is fitted to the chart without the panel."""
+    for touch in (False, True):
+        for before in ('at rest', 'just after a roadmap was picked'):
+            context, page = open_page(browser, touch=touch)
+            press = (lambda at: page.touchscreen.tap(at[0], at[1])) if touch else (lambda at: page.mouse.click(at[0], at[1]))
+            name = f"{'Phone' if touch else 'Desktop'}, {before}: the sun closing the disk soon after an item is picked returns to the overview, x, y and scale"
+            full = page.evaluate('() => [TauExplorer.graph.width, TauExplorer.graph.height]')
+            if before != 'at rest':
+                # Its hold is the page's own (onPick); the disk is then opened within it.
+                page.evaluate("() => { const g = TauExplorer.graph; g.choose(g.visible.constellations.find(c => !c.unmapped)); }")
+                page.wait_for_timeout(60)
+                # (From the keyboard: the roadmap's links may lie over the sun.)
+                page.focus('.tau-core-hit')
+                page.keyboard.press('Enter')
+            else:
+                press(page.evaluate(SUN))
+            page.wait_for_timeout(200)
+            item = page.evaluate(ITEM)
+            if not item:
+                record(name + ' (the case is met)', False, page.evaluate("() => [TauExplorer.graph.diskState, TauExplorer.graph.selectedId]"))
+                context.close()
+                continue
+            press(item)
+            page.wait_for_timeout(200)
+            picked = page.evaluate("() => { const g = TauExplorer.graph, n = g.universe.byId.get(g.selectedId); return [n && n.level, g.width, g.height]; }")
+            press(page.evaluate(SUN))
+            page.wait_for_timeout(1300)
+            settle(page)
+            end = page.evaluate("""() => { const g = TauExplorer.graph, t = g.transform, o = g.overviewTransform();
+              return { disk: g.diskState, selected: g.selectedId, size: [g.width, g.height], camera: [t.x, t.y, t.k], overview: [o.x, o.y, o.k] }; }""")
+            record(name, picked[0] == 'mathlib' and picked[1:] != full and end['disk'] == 'closed' and not end['selected'] and end['size'] == full
+                   and all(abs(a - b) < .5 for a, b in zip(end['camera'][:2], end['overview'])) and abs(end['camera'][2] / end['overview'][2] - 1) < 1e-6,
+                   {'full': full, 'picked': picked, 'end': end})
+            context.close()
+
+
 # The campaign's map, which draws planets, made of the page's own data.
 CAMPAIGN = """(() => { const parse = JSON.parse; JSON.parse = function (...a) { const o = parse.apply(this, a); if (o && o.variant && o.roadmaps) o.variant = 'campaign'; return o; }; })()"""
 # A planet the pointer reaches: with `layer` null, while no layer is open; otherwise one of another layer than that.
@@ -687,7 +733,7 @@ def check_planets(browser):
 
 with sync_playwright() as p:
     browser = p.chromium.launch()
-    for check in (check_dots, check_tab_order, check_selection, check_areas, check_planets):
+    for check in (check_dots, check_tab_order, check_selection, check_areas, check_sun, check_planets):
         try:
             check(browser)
         except Exception as error:

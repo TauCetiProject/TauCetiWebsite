@@ -464,7 +464,7 @@
       this.starsChanged = () => { if (!document.hidden) { this.queueStars(); return; } clearTimeout(this.starTimer); this.starTimer = 0; if (this.starFrame) { cancelAnimationFrame(this.starFrame); this.starFrame = 0; } };
       const listen = (query, handler, on) => query && (query.addEventListener ? query[on ? 'addEventListener' : 'removeEventListener']('change', handler) : query[on ? 'addListener' : 'removeListener'](handler));
       this.reducedMotion = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
-      this.motionChanged = () => { this.hideFadedHits(); this.starsChanged(); };  // a faded star shows with reduced motion
+      this.motionChanged = () => { this.starsChanged(); requestAnimationFrame(() => { if (!this.destroyed) this.hideFadedHits(); }); };  // a faded star shows with reduced motion: its style is new a frame later
       this.plainStars = window.matchMedia ? window.matchMedia('(forced-colors: active), print') : null;
       this.plainChanged = () => { this.settlePan(true); this.positionLive(); this.alignTwinkles(); this.starsChanged(); };
       this.layers.live.node().addEventListener('animationend', () => this.hideFadedHits());

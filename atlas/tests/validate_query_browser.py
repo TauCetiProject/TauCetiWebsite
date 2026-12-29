@@ -622,7 +622,8 @@ STAR_RING = """async id => { const g = TauExplorer.graph, wait = ms => new Promi
 
 def star_ring(page, roadmap):
     page.evaluate("""id => { const g = TauExplorer.graph; g.setLive([{ key: '99600@' + id, roadmapId: id, number: 99600, title: 'Ring check', url: 'https://example.invalid/ring', user: 'checker', state: 'open', fresh: false }]);
-      const d = g.layers.live.node().children[0].__data__, k = 60; g.restoreCamera({ x: g.width / 2 - d.x * k, y: g.height / 2 - d.y * k, k }); }""", roadmap)
+      const d = g.layers.live.node().children[0].__data__, c = g.universe.byId.get(id), k = 250 / Math.hypot(d.x - c.x, d.y - c.y);
+      g.restoreCamera({ x: g.width / 2 - d.x * k, y: g.height / 2 - d.y * k, k }); }""", roadmap)
     settle(page, 700)
     at = page.evaluate(STAR_AT, 99600)
     page.mouse.move(at['x'] - 40, at['y'] - 40)

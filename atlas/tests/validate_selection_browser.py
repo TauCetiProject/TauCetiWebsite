@@ -813,6 +813,36 @@ def check_ride(browser):
     page.keyboard.press('Escape')
     after = page.evaluate(RIDE)
     record('Escape stops the ride where it is, the selection unchanged', bool(mid['riding']) and not after['busy'] and after['sel'] == before['sel'] and after['selLink'] == before['selLink'], [before, mid, after])
+    # Started by Enter on the focused link, a ride is stopped by Enter or Space there, and by a press on the chart; none of
+    # them starts another, or chooses. A held Enter's repeats neither stop it nor start one.
+    FOCUS = "id => { const e = Array.from(TauExplorer.graph.layers.link.node().querySelectorAll('path.tau-link-hit')).find(h => h.__data__.id === id); if (e) e.focus(); return !!e && document.activeElement === e; }"
+    link_id = page.evaluate("() => TauExplorer.graph.selectedLinkId || (TauExplorer.graph.linkList[0] || {}).id")
+    page.evaluate("id => TauExplorer.graph.chooseLink(id)", link_id)
+    settle(page)
+    page.evaluate("() => { window.__at = TauExplorer.graph.captureCamera(); }")
+    for how in ('Enter', 'Space', 'press', 'press on the link'):
+        page.evaluate("() => TauExplorer.graph.restoreCamera(window.__at)")
+        settle(page)
+        page.mouse.move(2, 2)
+        focused = page.evaluate(FOCUS, link_id)
+        before = page.evaluate(RIDE)
+        page.keyboard.down('Enter')
+        page.keyboard.down('Enter')  # the browser marks a second one as a repeat
+        page.wait_for_timeout(200)
+        mid = page.evaluate(RIDE)
+        page.keyboard.up('Enter')
+        if how.startswith('press'):
+            at = page.evaluate(LINK_HERE, link_id) if how == 'press on the link' else page.evaluate(EMPTY)
+            page.mouse.click(*(at or page.evaluate(EMPTY))[:2])
+        else:
+            page.keyboard.press(how)
+        after = page.evaluate(RIDE)
+        page.wait_for_timeout(1500)
+        later = page.evaluate(RIDE)
+        brief = lambda s: {key: s[key] for key in ('sel', 'selLink', 'busy', 'riding', 'cam')}
+        record(f'{how[0].upper() + how[1:]} stops a ride started by Enter, and does no more', focused and bool(mid['riding']) and not after['riding'] and not later['riding'] and not later['busy']
+               and later['cam'] == after['cam'] and all((s['sel'], s['selLink']) == (before['sel'], before['selLink']) for s in (after, later)), [brief(s) for s in (before, mid, after, later)])
+    before = page.evaluate(RIDE)
     page.evaluate(RIDE_NOW)
     page.wait_for_timeout(200)
     mid = page.evaluate(RIDE)

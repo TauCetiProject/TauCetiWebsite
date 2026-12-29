@@ -336,6 +336,8 @@
       this.linkPin = null; this.focusHover = false;
       // A ride along a link under way (rideLink), and the roadmap an open pull request's star under the mouse rings.
       this.riding = null; this.liveRingId = null; this.liveRingKey = null;
+      // The ride under way at the last press, and the last ride stopped: the click of a press that stopped one does no more.
+      this.ridePressed = null; this.rideStopped = null;
       this.slide = null; this.slid = false; this.layer = false; this.wide = false; this.written = null; this.highlightDeferred = false;  // sliding pan (slideTo)
       this.released = false; this.cover = null; this.idleTimer = 0; this.releaseDue = false; this.settleDue = false; this.pressAt = null;  // a released drag's wide scene (releasePan)
       this.panStats = { slides: 0, rebases: 0, maxOffset: 0, wide: 0, released: 0, idle: 0 };
@@ -395,10 +397,11 @@
       const selectable = yes => { const style = this.above.node().style; ['user-select', '-webkit-user-select'].forEach(name => yes ? style.removeProperty(name) : style.setProperty(name, 'none')); };
       this.boxListeners = {
         // Pointer events: the zoom behaviour stops a mouseup before it gets here.
-        pointerdown: event => { this.pressedOn = event.target; this.releasedOn = null; selectable(event.pointerType === 'touch' || event.button); },
+        pointerdown: event => { this.ridePressed = this.riding; this.pressedOn = event.target; this.releasedOn = null; selectable(event.pointerType === 'touch' || event.button); },
         pointerup: event => { this.releasedOn = event.target; }, pointercancel: () => { this.pressedOn = this.releasedOn = null; },
         click: event => {
           const pressed = this.pressedOn, released = this.releasedOn; this.pressedOn = this.releasedOn = null;
+          if (event.detail && this.ridePressed && this.ridePressed === this.rideStopped) { this.ridePressed = null; event.stopPropagation(); return; }
           if (event.target !== container && event.target !== this.above.node()) return;
           if (pressed || released ? !(underCamera(pressed) && underCamera(released)) : event.target !== container) this.select(null, true);
         }
@@ -2280,7 +2283,7 @@
       hits.enter().append('path').attr('class', 'tau-link-hit').attr('vector-effect', 'non-scaling-stroke').attr('stroke-width', 14).attr('tabindex', 0).attr('role', 'button')
         // A second click, or Enter, on the selected link rides it (rideLink).
         .on('click', d => { d3.event.stopPropagation(); if (Date.now() < graph.suppressClicksUntil) return; if (graph.selectedLinkId === d.id && graph.rideLink(d.id)) return; graph.chooseLink(graph.selectedLinkId === d.id ? null : d.id); })
-        .on('keydown', d => { if (d3.event.key !== 'Enter' && d3.event.key !== ' ') return; d3.event.preventDefault(); if (graph.selectedLinkId === d.id && graph.rideLink(d.id)) return; graph.chooseLink(d.id); })
+        .on('keydown', d => { if (d3.event.key !== 'Enter' && d3.event.key !== ' ') return; d3.event.preventDefault(); if (d3.event.repeat) return; if (graph.selectedLinkId === d.id && graph.rideLink(d.id)) return; graph.chooseLink(d.id); })
         // A link is picked out wherever the pointer is on it: the dots it passes take the pointer over it.
         .on('mousemove', d => {
           if (graph.isCoarse || graph.pointerResting(d3.event)) return;
@@ -2297,8 +2300,9 @@
     // scale it had (ridePath, as d3-zoom's interpolator for this one travel), centred on it; there the far end is selected
     // where the camera is (the page's onPick) and the link stays selected: it is in the far end's list too, but for a
     // paper's link, whose list is the paper's and stays pinned to it. A wheel, a press or a touch (the zoom gesture
-    // interrupts it) or any key stops it where it is, the selection unchanged (an Escape does no more than that); with
-    // reduced motion it is done at once. Returns false when there is no such link.
+    // interrupts it) or any key (not a held one's repeats) stops it where it is, the selection unchanged. What stops it does
+    // no more than that: not the press's click, an Escape, or an Enter or a Space on the map. With reduced motion it is done
+    // at once. Returns false when there is no such link.
     rideLink(id) {
       const link = (this.linkList || []).find(l => l.id === id), u = this.universe, A = link && u.byId.get(link.source), B = link && u.byId.get(link.target);
       if (!A || !B || !Number.isFinite(A.x) || !Number.isFinite(B.x)) return false;
@@ -2316,7 +2320,11 @@
       if (!this.isCoarse) { this.hoveredId = null; this.focusHover = false; }
       if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) { this.zoomHost.call(this.zoom.transform, target); arrive(); this.scheduleFocus(); return true; }
       const path = TauGraph.ridePath(centre, [end.x, end.y], k, Math.min(w, h)), kept = this.zoom.interpolate();
-      const onKey = event => { if (event.key === 'Escape') event.stopPropagation(); this.zoomHost.interrupt(); }, done = () => { document.removeEventListener('keydown', onKey, true); this.zoom.interpolate(kept); this.busy = false; this.riding = null; };
+      const onKey = event => {
+        if (event.repeat) return;
+        if (event.key === 'Escape' || (event.key === 'Enter' || event.key === ' ') && this.container.contains(event.target)) { event.stopPropagation(); event.preventDefault(); }
+        this.zoomHost.interrupt();
+      }, done = () => { document.removeEventListener('keydown', onKey, true); this.zoom.interpolate(kept); this.busy = false; this.riding = null; };
       document.addEventListener('keydown', onKey, true);
       this.busy = true; this.riding = { id, to: end.id, k, duration: path.duration, kMid: path.kMid };
       // d3-zoom reads its interpolator when the transition starts (its tween's set-up); the next tween's set-up, right
@@ -2324,7 +2332,7 @@
       this.zoom.interpolate(path.interpolate);
       this.zoomHost.transition().duration(path.duration).ease(d3.easeLinear).call(this.zoom.transform, target)
         .tween('ride', () => { this.zoom.interpolate(kept); return null; })
-        .on('end.travel', () => { done(); arrive(); this.scheduleFocus(); }).on('interrupt.travel cancel.travel', done);  // cancel: stopped before its first step
+        .on('end.travel', () => { done(); arrive(); this.scheduleFocus(); }).on('interrupt.travel cancel.travel', () => { this.rideStopped = this.riding; done(); });  // cancel: stopped before its first step
       return true;
     }
 

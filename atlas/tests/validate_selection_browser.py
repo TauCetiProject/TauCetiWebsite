@@ -7,7 +7,9 @@ marks have no keyboard stop: Tab and Shift+Tab visit the chart's marks in order,
 is selected, the mouse over other objects leaves its links drawn; a selected link stays, with its card, until a click
 elsewhere or Escape; a first click (tap, Enter) selects where the camera is and a second travels; a click on empty
 space, Escape and the panel's close button keep the camera. The older areas layout is kept with it, and a planet of the
-campaign's map opens at the first click, so that its address gives the same view.
+campaign's map opens at the first click, so that its address gives the same view. A second click (or Enter) on the
+selected link rides to its far end at the same scale, stopped by a key or the wheel, at once with reduced motion; the
+mouse on an open pull request's star rings its roadmap.
 Runs on the atlas (index.html) unless given another page. Prints each check, and exits 1 if any failed."""
 import json
 import sys
@@ -731,9 +733,227 @@ def check_planets(browser):
     context.close()
 
 
+# ----- a second click on a selected link rides it; an open pull request's star rings its roadmap -----
+RIDE = """() => { const g = TauExplorer.graph, t = g.transform, b = g.container.getBoundingClientRect(), at = id => { const n = g.universe.byId.get(id); return [n.x * t.k + t.x, n.y * t.k + t.y]; };
+  const link = (g.linkList || []).find(l => l.id === g.selectedLinkId);
+  return { sel: g.selectedId, selLink: g.selectedLinkId, busy: !!g.busy, riding: g.riding || null, k: t.k, cam: [t.x, t.y, t.k],
+           centre: [g.width / 2, g.height / 2], ends: link ? [[link.source, at(link.source)], [link.target, at(link.target)]] : [] }; }"""
+
+
+def check_ride(browser):
+    context, page = open_page(browser, reduced=False)
+    r = page.evaluate(ROADMAP)
+    search(page, r['label'])
+    page.mouse.move(2, 2)
+    settle(page)
+    lk, tried = aim_link(page)
+    if not lk:
+        record("A point of the roadmap's links takes the pointer (the case is met)", False, tried)
+        context.close()
+        return
+    page.mouse.click(lk[0], lk[1])
+    settle(page)
+    first = page.evaluate(RIDE)
+    record(f'A click on a link of the selected roadmap selects it (clicked {lk[2]})', first['sel'] == r['id'] and first['selLink'] == lk[2], first)
+    # Again on the link, where its card (now shown) does not cover it.
+    p = page.evaluate(LINK_HERE, lk[2]) or lk
+    page.mouse.move(p[0], p[1], steps=2)
+    settle(page)
+    page.mouse.click(p[0], p[1])
+    page.wait_for_timeout(60)
+    started = page.evaluate(RIDE)
+    to = (started.get('riding') or {}).get('to')
+    record('A second click on the selected link starts a ride along it', started['busy'] and to is not None and to != r['id'], started)
+    page.wait_for_function('!TauExplorer.graph.busy', timeout=15000)
+    settle(page)
+    a = page.evaluate(RIDE)
+    place = next((p for i, p in a['ends'] if i == to), None)
+    record('The ride ends at the far end, selected, at the scale it began with, the link still selected',
+           a['sel'] == to and a['selLink'] == lk[2] and abs(a['k'] - first['k']) <= 1e-9 * first['k'] and place is not None
+           and abs(place[0] - a['centre'][0]) <= 1 and abs(place[1] - a['centre'][1]) <= 1, {'arrived': a, 'to': to})
+    record('The ride zooms out on the way, never in', bool(started.get('riding')) and started['riding']['kMid'] <= first['k'] + 1e-9, started)
+    # Back along the same link (in the far end's list too), stopped by a key, then by the wheel.
+    for how in ('key', 'wheel'):
+        # Where other links and marks leave it no point of its own there, from the keyboard (Enter), the mouse on the chart.
+        p = page.evaluate(LINK_HERE, lk[2])
+        at = p or page.evaluate(EMPTY)
+        page.mouse.move(at[0], at[1], steps=3)
+        settle(page)
+        before = page.evaluate(RIDE)
+        if p:
+            page.mouse.click(p[0], p[1])
+        else:
+            page.evaluate("id => Array.from(TauExplorer.graph.layers.link.node().querySelectorAll('path.tau-link-hit')).find(h => h.__data__.id === id).focus()", lk[2])
+            page.keyboard.press('Enter')
+        page.wait_for_timeout(250)
+        mid = page.evaluate(RIDE)
+        if how == 'key':
+            page.keyboard.press('Shift')
+        else:
+            page.mouse.wheel(0, 40)
+        page.wait_for_timeout(100)
+        i = page.evaluate(RIDE)
+        settle(page)
+        brief = lambda s: {key: s[key] for key in ('sel', 'selLink', 'busy', 'riding', 'cam')}
+        record(f'A {"key" if how == "key" else "wheel"} stops the ride where it is, the selection unchanged', bool(mid['riding']) and not i['busy'] and i['sel'] == before['sel'] and i['cam'] != before['cam'],
+               {'before': brief(before), 'mid': brief(mid), 'after': brief(i)})
+    # Stopped in the turn it was started, before the camera's first step: the map is not left busy, and nothing was chosen.
+    at_once = page.evaluate("""async () => { const g = TauExplorer.graph, camera = g.captureCamera(), kept = g.zoom.interpolate(), sel = g.selectedId, id = g.selectedLinkId || ((g.linkList || [])[0] || {}).id;
+      const rode = g.rideLink(id), during = !!g.riding; g.restoreCamera(camera); const after = [g.busy, !!g.riding]; await new Promise(done => setTimeout(done, 700));
+      return { rode, during, after, later: [g.busy, !!g.riding], moved: Math.abs(g.transform.x - camera.x) + Math.abs(g.transform.y - camera.y), same: g.selectedId === sel && g.zoom.interpolate() === kept }; }""")
+    record('A ride stopped before its first step leaves the map free and the selection unchanged', at_once['rode'] and at_once['during'] and not any(at_once['after'] + at_once['later'])
+           and at_once['moved'] < 1e-6 and at_once['same'], at_once)
+    # Escape stops a ride and does no more; the next Escape deselects. A universe given during a ride (a filter, a pin)
+    # ends it: nothing of the last universe is chosen at its end.
+    RIDE_NOW = "() => { const g = TauExplorer.graph; return g.rideLink(g.selectedLinkId || ((g.linkList || [])[0] || {}).id); }"
+    before = page.evaluate(RIDE)
+    page.evaluate(RIDE_NOW)
+    page.wait_for_timeout(200)
+    mid = page.evaluate(RIDE)
+    page.keyboard.press('Escape')
+    after = page.evaluate(RIDE)
+    record('Escape stops the ride where it is, the selection unchanged', bool(mid['riding']) and not after['busy'] and after['sel'] == before['sel'] and after['selLink'] == before['selLink'], [before, mid, after])
+    # Started by Enter on the focused link, a ride is stopped by Enter, Space or Tab there, and by a press on the chart, the
+    # link or another roadmap; none of them starts another, or chooses, or lets the link go. A held Enter's repeats neither stop it nor start one.
+    FOCUS = "id => { const e = Array.from(TauExplorer.graph.layers.link.node().querySelectorAll('path.tau-link-hit')).find(h => h.__data__.id === id); if (e) e.focus(); return !!e && document.activeElement === e; }"
+    # A press on a roadmap that is not an end of the link, by the events a browser sends for one, in the frame it is found
+    # (the camera moves between a look at the page and a press from outside it).
+    PRESS_OTHER = """async id => { const g = TauExplorer.graph, link = g.linkList.find(l => l.id === id); if (!g.riding || !link) return null; const b = g.container.getBoundingClientRect(), t = g.transform;
+      for (const c of g.visible.constellations || []) { if (c.id === link.source || c.id === link.target) continue; const x = b.left + c.x * t.k + t.x, y = b.top + c.y * t.k + t.y;
+        if (x < b.left + 20 || y < b.top + 20 || x > b.right - 20 || y > b.bottom - 20) continue; const e = document.elementFromPoint(x, y); if (!e || !e.closest('.tau-layer-roadmap-dot') || e.__data__.id !== c.id) continue;
+        const at = { bubbles: true, cancelable: true, composed: true, view: window, clientX: x, clientY: y, button: 0, detail: 1 };
+        e.dispatchEvent(new PointerEvent('pointerdown', { ...at, buttons: 1, pointerType: 'mouse' })); e.dispatchEvent(new MouseEvent('mousedown', { ...at, buttons: 1 }));
+        e.dispatchEvent(new PointerEvent('pointerup', { ...at, pointerType: 'mouse' })); e.dispatchEvent(new MouseEvent('mouseup', at)); e.dispatchEvent(new MouseEvent('click', at)); return c.id; }
+      await new Promise(r => requestAnimationFrame(r)); return null; }"""
+    link_id = page.evaluate("() => TauExplorer.graph.selectedLinkId || (TauExplorer.graph.linkList[0] || {}).id")
+    page.evaluate("id => TauExplorer.graph.chooseLink(id)", link_id)
+    settle(page)
+    page.evaluate("() => { window.__at = TauExplorer.graph.captureCamera(); }")
+    for how in ('Enter', 'Space', 'Tab', 'press', 'press on the link', 'press on another roadmap'):
+        if how == 'press on another roadmap':  # from the whole map, its roadmaps dots
+            page.evaluate("() => { TauExplorer.graph.fitAll(false); window.__at = TauExplorer.graph.captureCamera(); }")
+        page.evaluate("() => TauExplorer.graph.restoreCamera(window.__at)")
+        settle(page)
+        page.mouse.move(2, 2)
+        focused = page.evaluate(FOCUS, link_id)
+        before = page.evaluate(RIDE)
+        page.keyboard.down('Enter')
+        page.keyboard.down('Enter')  # the browser marks a second one as a repeat
+        page.wait_for_timeout(200)
+        mid = page.evaluate(RIDE)
+        page.keyboard.up('Enter')
+        met = True
+        if how == 'press on another roadmap':
+            for _ in range(90):  # until the camera brings one clear of the rest; the ride again where it ends first
+                met = page.evaluate(PRESS_OTHER, link_id)
+                if met:
+                    break
+                if not page.evaluate("() => !!TauExplorer.graph.riding"):
+                    page.evaluate("() => TauExplorer.graph.restoreCamera(window.__at)")
+                    page.evaluate("([sel, id]) => { const g = TauExplorer.graph; if (g.selectedId !== sel) g.select(sel); g.selectedLinkId = id; }", [before['sel'], link_id])
+                    settle(page)
+                    page.evaluate("id => TauExplorer.graph.rideLink(id)", link_id)
+        elif how.startswith('press'):
+            at = page.evaluate(LINK_HERE, link_id) if how == 'press on the link' else page.evaluate(EMPTY)
+            page.mouse.click(*(at or page.evaluate(EMPTY))[:2])
+        else:
+            page.keyboard.press(how)
+        after = page.evaluate(RIDE)
+        page.wait_for_timeout(1500)
+        later = page.evaluate(RIDE)
+        brief = lambda s: {key: s[key] for key in ('sel', 'selLink', 'busy', 'riding', 'cam')}
+        record(f'{how[0].upper() + how[1:]} stops a ride started by Enter, and does no more', bool(met) and focused and bool(mid['riding']) and not after['riding'] and not later['riding'] and not later['busy']
+               and later['cam'] == after['cam'] and all((s['sel'], s['selLink']) == (before['sel'], before['selLink']) for s in (after, later)), [brief(s) for s in (before, mid, after, later)])
+    before = page.evaluate(RIDE)
+    page.evaluate(RIDE_NOW)
+    page.wait_for_timeout(200)
+    mid = page.evaluate(RIDE)
+    page.evaluate("() => { const g = TauExplorer.graph; g.setUniverse(g.universe, { selectedId: g.selectedId, keepCamera: true }); }")
+    given = page.evaluate(RIDE)
+    page.wait_for_timeout(2200)
+    after = page.evaluate(RIDE)
+    record('A universe given during a ride ends it, the selection unchanged', bool(mid['riding']) and not given['busy'] and not given['riding'] and after['sel'] == before['sel'], [before, mid, given, after])
+    page.keyboard.press('Escape')
+    settle(page)
+    # Reduced motion: at once. Enter on the selected link rides it too.
+    page.emulate_media(reduced_motion='reduce')
+    page.keyboard.press('Escape')
+    search(page, r['label'])
+    page.mouse.move(2, 2)
+    settle(page)
+    lk, tried = aim_link(page)
+    if lk:
+        page.mouse.click(lk[0], lk[1])
+        settle(page)
+        before = page.evaluate(RIDE)
+        click(page, (page.evaluate(LINK_HERE, lk[2]) or lk)[:2])
+        j = page.evaluate(RIDE)
+        record('With reduced motion the ride is done at once', not j['busy'] and j['sel'] != before['sel'] and j['selLink'] == lk[2] and abs(j['k'] - before['k']) <= 1e-9 * before['k'], {'before': before, 'after': j})
+        ok = page.evaluate("id => { const e = Array.from(TauExplorer.graph.layers.link.node().querySelectorAll('path.tau-link-hit')).find(h => h.__data__.id === id); if (!e) return false; e.focus(); return document.activeElement === e; }", lk[2])
+        before = page.evaluate(RIDE)
+        if ok:
+            page.keyboard.press('Enter')
+            settle(page)
+        k = page.evaluate(RIDE)
+        record('Enter on the selected link rides it', ok and k['sel'] != before['sel'] and k['selLink'] == lk[2], {'before': before, 'after': k})
+    context.close()
+
+
+# A paper of the test's own beside the data's first roadmap with layers, building on a second one.
+PAPER = """(() => { const parse = JSON.parse; JSON.parse = function (...a) { const o = parse.apply(this, a); if (o && o.variant && o.roadmaps) { const [x, y] = o.roadmaps.filter(r => (r.stages || []).length);
+  o.papers = [...(o.papers || []), { id: 'paper:ride-check', label: 'Ride check', home: x.id, roadmaps: [x.id, y.id], needs: [], pending: [], citation: 'A paper of the checks' }]; } return o; }; })()"""
+
+
+def check_paper_ride(browser):
+    """A paper's link is in the paper's list only: at the roadmap the ride goes to, it stays selected with that list, and a
+    second ride goes back."""
+    context, page = open_page(browser, script=PAPER)
+    out = page.evaluate("""async id => { const g = TauExplorer.graph, frame = () => new Promise(r => requestAnimationFrame(r)), rest = async () => { for (let i = 0; i < 8; i++) await frame(); };
+      const paper = g.universe.byId.get(id); if (!paper) return null; g.zoomTo(id, false); await rest(); g.choose(paper); await rest();
+      const link = g.linkList.find(l => l.level === 'artefact'); if (!link) return null; g.chooseLink(link.id); await rest();
+      const state = () => [g.selectedId, g.selectedLinkId, g.linksFor]; g.rideLink(link.id); await rest(); const there = state(); g.rideLink(link.id); await rest();
+      return { link: link.id, ends: [link.source, link.target], there, back: state() }; }""", 'paper:ride-check')
+    record("A ride along a paper's link keeps it selected at the roadmap, and rides back", out is not None and out['ends'][1] == 'paper:ride-check'
+           and out['there'] == [out['ends'][0], out['link'], out['ends'][1]] and out['back'] == [out['ends'][1], out['link'], out['ends'][1]], out)
+    context.close()
+
+
+def check_live_ring(browser):
+    context, page = open_page(browser)
+    busy = page.evaluate(BUSY)
+    x = busy[0]['id'] if busy else None
+    stars = page.evaluate(LIVE, [x, 6]) if x else []
+    star = next((s for s in stars if (page.evaluate(PICK, s['at']) or '').startswith('live:')), None)
+    if not star:
+        record('An open pull request\'s star takes the pointer (the case is met)', False)
+        context.close()
+        return
+    ring = "id => +document.querySelector('.tau-layer-constellation [data-node-id=\"' + CSS.escape(id) + '\"] .tau-select-ring').getAttribute('opacity')"
+    before = page.evaluate(ring, x)
+    page.mouse.move(star['at'][0], star['at'][1], steps=3)
+    settle(page)
+    on = page.evaluate(ring, x)
+    s = state(page)
+    e = page.evaluate(EMPTY)
+    page.mouse.move(e[0], e[1], steps=3)
+    settle(page)
+    off = page.evaluate(ring, x)
+    record("The mouse on an open pull request's star rings its roadmap, and only while it is there", before == 0 and on == .9 and off == 0 and s['hov'] is None, {'before': before, 'on': on, 'off': off, 'state': s})
+    # The star under the mouse removed (its pull request merged), the one of the roadmap farthest from the mouse left: no ring.
+    page.mouse.move(star['at'][0], star['at'][1], steps=3)
+    settle(page)
+    on = page.evaluate(ring, x)
+    left = page.evaluate("""([x, y]) => { const g = TauExplorer.graph, b = g.container.getBoundingClientRect(), t = g.transform, off = d => Math.hypot(b.left + d.x * t.k + t.x - x, b.top + d.y * t.k + t.y - y);
+      const far = [...g.layers.live.node().children].map(e => e.__data__).filter(d => d.key !== g.liveRingKey).sort((p, q) => off(q) - off(p))[0]; g.setLive(g.liveItems.filter(i => i.key === far.key)); return off(far); }""", star['at'])
+    settle(page)
+    off = page.evaluate(ring, x)
+    record('A star removed under the mouse leaves no ring, though its roadmap has others', on == .9 and left > 15 and off == 0, {'on': on, 'left': left, 'off': off})
+    context.close()
+
+
 with sync_playwright() as p:
     browser = p.chromium.launch()
-    for check in (check_dots, check_tab_order, check_selection, check_areas, check_sun, check_planets):
+    for check in (check_dots, check_tab_order, check_selection, check_areas, check_sun, check_planets, check_ride, check_paper_ride, check_live_ring):
         try:
             check(browser)
         except Exception as error:

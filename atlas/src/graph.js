@@ -449,6 +449,7 @@
       this.reducedMotion = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
       this.plainStars = window.matchMedia ? window.matchMedia('(forced-colors: active), print') : null;
       this.plainChanged = () => { this.settlePan(true); this.alignTwinkles(); this.starsChanged(); };
+      this.layers.live.node().addEventListener('animationend', () => this.hideFadedHits());
       this.beforePrint = () => this.settlePan(true); window.addEventListener('beforeprint', this.beforePrint);
       listen(this.reducedMotion, this.starsChanged, true); listen(this.plainStars, this.plainChanged, true); document.addEventListener('visibilitychange', this.starsChanged);
       // A tab hidden or a window left in the middle of a drag may never see its release: the slide ends there (settlePan),
@@ -572,9 +573,18 @@
       hitEnter.append('title');
       hitEnter.on('click', d => { d3.event.stopPropagation(); window.open(d.url, '_blank', 'noopener'); });
       hitEnter.merge(hits).select('title').text(title);
+      this.hideFadedHits();
       this.positionLive();
       // Drawn at once, as the circles are placed: the canvas is never a frame behind them.
       this.paintStars();
+    }
+
+    // A closed or merged star that has faded to nothing takes no pointer in the seconds until it is removed: its hit is not
+    // displayed. Asked when the stars are given, when an animation of theirs ends (setup) and when a state is restored.
+    hideFadedHits() {
+      const gone = new Set();
+      for (const star of this.layers.live.node().children) { const d = star.__data__; if (d && (d.state === 'merged' || d.state === 'closed') && this.liveFaded(star)) gone.add(d.key); }
+      this.layers.liveHit.selectAll('g.tau-live-hit').attr('display', d => gone.has(d.key) ? 'none' : null);
     }
 
     // An open pull request grows a little closer in, as the landed ones round it do (render).
@@ -2349,7 +2359,7 @@
       if (!animate || (matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches)) { this.zoomHost.call(this.zoom.transform, transform); return this; }
       this.busy = true;
       this.zoomHost.transition().duration(240).ease(d3.easeCubicOut).call(this.zoom.transform, transform)
-        .on('end.travel', () => { this.busy = false; this.scheduleFocus(); }).on('interrupt.travel', () => { this.busy = false; });
+        .on('end.travel', () => { this.busy = false; this.scheduleFocus(); }).on('interrupt.travel cancel.travel', () => { this.busy = false; });  // cancel: stopped before its first step
       return this;
     }
 
@@ -2520,9 +2530,9 @@
     // What a pointer at (x, y) would act on in the chart, as the DOM finds it: the topmost element there that takes the
     // pointer, mapped to its object as the click handlers map it (pickOf). A point under something not the chart's (the
     // page's controls over it) acts on nothing in the chart: null. Passed over: the 1-pixel guides that take the pointer
-    // but act on nothing (distance rings, sector rules, a system's links), and an open pull request's star faded to
-    // nothing (a merged one after its flare, a closed one after its fade). A hit shape in a layer of its own (PROXY_LAYERS)
-    // stands for its mark's object. The map's SVG or the box itself is the bare background: null. The point must lie inside
+    // but act on nothing (distance rings, sector rules, a system's links). An open pull request's star faded to nothing
+    // (a merged one after its flare, a closed one after its fade) takes no pointer. A hit shape in a layer of its own
+    // (PROXY_LAYERS) stands for its mark's object. The map's SVG or the box itself is the bare background: null. The point must lie inside
     // the browser's viewport, where elementsFromPoint finds anything (outside it, null). It settles nothing and forces no
     // render: it reads the DOM as the last frame left it.
     pick(x, y) {
@@ -2546,10 +2556,7 @@
       // The selected link's card (it stays in the DOM with any renderer): an end opens its object; the rest of it does nothing.
       if (end) return { id: end.getAttribute('data-node-id'), kind: 'card', tier: 'card' };
       if (element.closest('.tau-link-card')) return { id: null, kind: 'card', tier: 'card' };
-      if (live) {
-        const star = live.__data__ && this.liveStar(live.__data__.key);  // its hit (liveHit) or itself: the star tells whether it still shows
-        return star && !this.liveFaded(star) ? { id: star.__data__.key, kind: 'live', tier: 'live' } : undefined;
-      }
+      if (live) return live.__data__ ? { id: live.__data__.key, kind: 'live', tier: 'live' } : undefined;  // its hit: not displayed once faded (hideFadedHits)
       if (element.classList.contains('tau-link-hit')) return element.__data__ ? { id: element.__data__.id, kind: 'link', tier: 'link' } : undefined;
       if (element.classList.contains('tau-core-hit')) return { id: this.universe.core.id, kind: 'core', tier: 'core' };
       const d = node && node.__data__, tier = d && { constellation: 'roadmap', star: 'star', planet: 'planet', artefact: 'artefact', mathlib: 'disk' }[d.level];
@@ -2594,7 +2601,8 @@
         if (!drawn(visible.disk) || !this.diskGroup || (this.diskState === 'closed' && !this.diskAnimating)) return null;
         const written = /scale\(([-\d.e]+)/.exec(this.diskGroup.attr('transform') || ''), scale = written ? +written[1] : this.diskState === 'open' ? 1 : DISK_PEEK;
         // The dot is a non-scaling stroke: its width is in the box's pixels at any fit, only its place is fitted.
-        return { ...at(node.x * scale, node.y * scale, 0), r: diskCoreWidth(node, this.diskGrow(k), this.activeId()) / 2 };
+        // Its place is as written in its paths, to two decimals (renderDiskItems): far in, that is some pixels off node's.
+        return { ...at(+node.x.toFixed(2) * scale, +node.y.toFixed(2) * scale, 0), r: diskCoreWidth(node, this.diskGrow(k), this.activeId()) / 2 };
       }
       return null;
     }
@@ -2660,7 +2668,7 @@
         star.__since = now - was.age; star.__born = now - (Number.isFinite(was.born) ? was.born : was.age);
         if (star.getAnimations) star.getAnimations({ subtree: true }).forEach(a => { if (a.animationName !== 'tau-live-twinkle') a.startTime = clock - was.age; });
       }
-      this.alignTwinkles();
+      this.alignTwinkles(); this.hideFadedHits();
       this.restoreCamera(state.camera);
       this.settlePan(false); this.renderDue = false; this.render(); if (this.labelsDue) this.render();
       this.paintStars();

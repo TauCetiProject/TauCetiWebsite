@@ -41,12 +41,9 @@ READ = """const LEVEL = { constellation: 'roadmap', star: 'star', planet: 'plane
     if (e.matches('.tau-core-hit')) return { id: e.closest('[data-node-id]').getAttribute('data-node-id'), kind: 'core', tier: 'core' };
     if ((n = e.closest('.tau-node, .tau-proxy'))) return { id: n.getAttribute('data-node-id'), kind: n.getAttribute('data-level'), tier: LEVEL[n.getAttribute('data-level')] };
     return { id: '?', kind: '?', tier: e.localName + '.' + e.getAttribute('class') }; };
-  // An open pull request's star that has faded to nothing (its group's or its circles' computed opacity 0) acts on
-  // nothing, as the guides do.
-  const faded = e => { const hit = e.closest('.tau-live-hit, .tau-live'), star = hit && [...TauExplorer.graph.layers.live.node().children].find(s => s.__data__ && s.__data__.key === hit.__data__.key); return !!star && (+getComputedStyle(star).opacity <= 0 || +getComputedStyle(star.querySelector('.tau-live-halo')).opacity <= 0); };
-  const inert = e => e.matches('.tau-distance-ring, .tau-sector-rule, .tau-system-link') || faded(e);"""
+  const inert = e => e.matches('.tau-distance-ring, .tau-sector-rule, .tau-system-link');"""
 
-# pick on a grid of points against the topmost element there (under the 1-pixel guides and faded stars that act on
+# pick on a grid of points against the topmost element there (under the 1-pixel guides, which act on
 # nothing, the element below them). A point under the page's own controls over the map acts on nothing in the chart: null.
 GRID = """step => { """ + READ + """
   const g = TauExplorer.graph, box = g.chartBox(), host = g.container, out = { points: 0, covered: 0, inert: 0, background: 0, tiers: {}, mismatches: 0, disagree: [] };
@@ -122,8 +119,10 @@ FADED = """() => { const g = TauExplorer.graph, box = g.chartBox(), out = { chec
     const b = e.querySelector('.tau-live-core').getBoundingClientRect(), x = b.left + b.width / 2 - box.left, y = b.top + b.height / 2 - box.top, key = e.__data__.key;
     if (x < 1 || y < 1 || x > box.width - 1 || y > box.height - 1) continue;
     const hit = g.pick(x, y), tip = g.tooltipOf(key);
+    // Nor does the page: no hit of its own is under its centre.
+    const reached = document.elementsFromPoint(box.left + x, box.top + y).some(n => { const h = n.closest('.tau-live-hit, .tau-live'); return !!h && h.__data__.key === key; });
     out.checked++;
-    if ((hit && hit.id === key) || tip !== null) out.bad.push({ key, hit, tip });
+    if ((hit && hit.id === key) || tip !== null || reached) out.bad.push({ key, hit, tip, reached });
   }
   return out; }"""
 
@@ -527,6 +526,67 @@ LINK_CARD_LIVE_QUERIES = """() => { const g = TauExplorer.graph, d = g.debugStat
   return out; }"""
 # testClock: with it set, the stars' looks do not move with real time, and a camera travel
 # started meanwhile reaches its end (the camera keeps the real clock).
+# A state restored in the same turn as a travel was started, before the travel's first step: the camera is the captured
+# one, and the map is not left busy (which would refuse every gesture). And one travel replaced by another at once.
+RESTORE_QUEUED = """async () => { const g = TauExplorer.graph, wait = ms => new Promise(done => setTimeout(done, ms)), out = {};
+  const saved = g.captureState(), at = () => [g.transform.x, g.transform.y, g.transform.k], before = at();
+  g.travel(d3.zoomIdentity.translate(before[0] - 200, before[1] - 90).scale(before[2] * 1.5), true); out.started = g.busy;
+  g.restoreState(saved); out.busy = g.busy; await wait(500);
+  out.busyLater = g.busy; out.off = Math.max(...at().map((v, i) => Math.abs(v - before[i])));
+  g.travel(d3.zoomIdentity.translate(before[0] - 200, before[1]).scale(before[2]), true); g.travel(d3.zoomIdentity.translate(before[0] - 40, before[1]).scale(before[2]), true); out.replaced = g.busy;
+  await wait(500); out.replacedLater = g.busy; out.landed = Math.abs(at()[0] - before[0] + 40);
+  g.restoreState(saved); await wait(100); out.k = g.transform.k;
+  return out; }"""
+
+
+def restore_queued(page):
+    out = page.evaluate(RESTORE_QUEUED)
+    record('restoreState over a travel not yet begun: the captured camera, and the map is not left busy',
+           out['started'] and not out['busy'] and not out['busyLater'] and out['off'] < 1e-6 and out['replaced'] and not out['replacedLater'] and out['landed'] < 1e-6, out)
+    # The map still takes a gesture.
+    middle = page.evaluate("() => { const b = TauExplorer.graph.chartBox(); return [b.left + b.width / 2, b.top + b.height / 2]; }")
+    page.mouse.move(*middle)
+    page.mouse.wheel(0, -240)
+    settle(page, 400)
+    k = page.evaluate("() => TauExplorer.graph.transform.k")
+    record('After it the wheel zooms', k > out['k'] * 1.05, [out['k'], k])
+    page.mouse.move(2, 2)
+
+
+# A star at the chart's centre (its number's), where its hit is what the pointer reaches: the point on the page.
+STAR_AT = """number => { const g = TauExplorer.graph, box = g.chartBox(), star = [...g.layers.live.node().children].find(e => e.__data__.number === number); if (!star) return null;
+  const s = g.transform, d = star.__data__, x = box.left + d.x * s.k + s.x, y = box.top + d.y * s.k + s.y, e = document.elementFromPoint(x, y), h = e && e.closest('.tau-live-hit');
+  return { x, y, reached: !!h && h.__data__.number === number, faded: +getComputedStyle(star).opacity <= 0 || +getComputedStyle(star.querySelector('.tau-live-halo')).opacity <= 0, tip: g.tooltipOf(d.key) !== null }; }"""
+
+
+def faded_click(page, roadmap):
+    """A click on an open pull request's star opens it; on a closed or merged one after its fade, while its marks are still
+    there (src/live.js removes them after 9 s), it does not."""
+    page.evaluate("() => { window.__opened = []; window.open = address => { window.__opened.push(address); return null; }; }")
+    give = """([id, state]) => TauExplorer.graph.setLive([{ key: '99700@' + id, roadmapId: id, number: 99700, title: 'Fade check', url: 'https://example.invalid/fade', user: 'checker', state, fresh: false }])"""
+    for state, wait in (('closed', 4600), ('merged', 8600)):
+        page.evaluate(give, [roadmap, 'open'])
+        page.evaluate("""() => { const g = TauExplorer.graph, d = g.layers.live.node().children[0].__data__, k = 60; g.restoreCamera({ x: g.width / 2 - d.x * k, y: g.height / 2 - d.y * k, k }); }""")
+        settle(page, 700)
+        first = page.evaluate(STAR_AT, 99700)
+        page.mouse.click(first['x'], first['y'])
+        opened = page.evaluate("() => window.__opened.splice(0)")
+        page.evaluate(give, [roadmap, state])
+        settle(page, wait)
+        then = page.evaluate(STAR_AT, 99700)
+        page.mouse.click(then['x'], then['y'])
+        after = page.evaluate("() => window.__opened.splice(0)")
+        record(f'A star is opened by a click while it shows, and not once {state} and faded out', first['reached'] and first['tip'] and opened == ['https://example.invalid/fade']
+               and then['faded'] and not then['reached'] and not then['tip'] and after == [], {'open': [first, opened], state: [then, after]})
+        settle(page, 300)
+    page.evaluate("() => TauExplorer.graph.setLive([])")
+
+
+# The open disk's item whose written place (two decimals) is farthest from its own, at the chart's centre at the
+# closest zoom.
+DEEP_ITEM = """() => { const g = TauExplorer.graph, off = d => Math.hypot(d.x - +d.x.toFixed(2), d.y - +d.y.toFixed(2)), d = [...g.universe.disk.items].sort((a, b) => off(b) - off(a))[0], k = 900;
+  g.restoreCamera({ x: g.width / 2 - d.x * k, y: g.height / 2 - d.y * k, k }); return { id: d.id, off: off(d) * k }; }"""
+
 TEST_CLOCK = """async () => { const g = TauExplorer.graph, wait = ms => new Promise(done => setTimeout(done, ms));
   // The CSS animations (nova, appear, fade) run on the document's timeline, which testClock does not move: paused.
   const anims = g.layers.live.node().getAnimations({ subtree: true }); anims.forEach(x => x.pause());
@@ -580,6 +640,10 @@ with sync_playwright() as p:
     home(page)
     restore_over(page, roadmap)
     home(page)
+    restore_queued(page)
+    faded_click(page, roadmap)
+    home(page)
+    stars_beside(page, [roadmap])
     page.evaluate("id => { const g = TauExplorer.graph; g.zoomTo(g.universe.byId.get(id).galaxyId, false); }", roadmap)
     page.mouse.move(2, 2)
     check_camera(page, 'Sector', ('roadmap',))
@@ -636,6 +700,13 @@ with sync_playwright() as p:
     record('Disk: open', page.evaluate("() => TauExplorer.graph.debugState().diskState") == 'open')
     check_camera(page, 'Disk open', ('disk', 'core'))
     point_at(page, 'Disk open', 'disk')
+    page.mouse.move(2, 2)
+    deep = page.evaluate(DEEP_ITEM)
+    settle(page, 600)
+    seen = page.evaluate(SCREEN, 24)
+    record('Disk, at the closest zoom: screenOf is the centre of the dot drawn', deep['off'] > 2 and seen['checked'].get('disk', 0) > 0 and not seen['bad'], [deep, seen])
+    page.evaluate("() => TauExplorer.graph.zoomToDisk(false)")
+    settle(page, 400)
     page.mouse.move(2, 2)
     young_stars(page, roadmap, 99950)
     round_trip(page, 'Disk open, item selected')

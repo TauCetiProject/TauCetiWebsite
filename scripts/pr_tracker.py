@@ -3,9 +3,9 @@
 with whose turn each one is.
 
 A pull request is infrastructure if its repository is all infrastructure (the worker, the tools, the
-review engine, ...) or, in TauCeti and TauCetiRoadmap, if it changes a file outside the library or
-the roadmaps (a new roadmap's own line in the README's list and the issue forms' dropdowns does not
-count: `index_entries`). tracker/config.json lists the repositories (one outside the organization names its
+review engine, ...) or, in TauCeti and TauCetiRoadmap, if it changes a file outside the library, the
+roadmaps or the goals (a new roadmap's own line in the README's list and the issue forms' dropdowns
+does not count: `index_entries`). tracker/config.json lists the repositories (one outside the organization names its
 "owner" and is shown as owner/name) and the accounts that are bots;
 tracker/annotations.json gives a pull request its topic group, a one-line note and its place in the
 group, which nothing here can work out.
@@ -130,7 +130,7 @@ def pages(query: str, owner: str, name: str, stop=None):
 # ---------- which pull requests of a mixed repository are infrastructure ----------
 
 def outside(paths: list[str], prefixes: list[str]) -> bool:
-    """Does a pull request with these files change anything outside the library or roadmap trees?
+    """Does a pull request with these files change anything outside the library, roadmap or goal trees?
     One with no files (not yet computed, or emptied) is not counted."""
     return any(not any(p.startswith(prefix) for prefix in prefixes) for p in paths)
 

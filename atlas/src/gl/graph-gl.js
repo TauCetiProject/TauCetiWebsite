@@ -15,6 +15,8 @@
   const hasProgress = node => TauGLScene.progressValue(node.progress) !== null;
   const accentOf = node => TauGLScene.progressColor(node.progress) || '#6f7f8c';
   // What graph.js writes onto the universe's objects (keepUniverse), and the universes a hidden SVG graph is drawing on.
+  // The state an open pull request's star shows (graph.js, liveState).
+  const liveState = d => d.state === 'merged' ? 'merged' : d.state === 'closed' ? 'closed' : d.fresh ? 'new' : 'open';
   const SCENE_KEYS = ['labelVisible', 'headingVisible', 'resolved', 'nameVisible', 'systemVisible', 'kindVisible', 'cardVisible', 'moonsVisible', 'moonNamesVisible', 'progress', 'progressLabel', 'unlocked'];
   const MOON_KEYS = ['x', 'y', 'r', 'planetId', 'id'], PROGRESS_KEYS = ['progress', 'progressLabel', 'unlocked'];
   const KEPT = new WeakMap();
@@ -418,6 +420,7 @@
       this.diskDrawn = universe.disk ? TauGLDisk.look(this.diskState || 'closed') : null;
       this.ruleInner = guides ? (this.diskState === 'open' && universe.disk ? Math.max(guides.inner, universe.disk.outer) : guides.inner) : undefined;
       this.scene = TauGLScene.pack(universe, node => this.progressOf(node));
+      this.placeLive();
       if (!this.lost) this.upload();
       if (settings.camera) this.restoreCamera(settings.camera);
       else if (settings.keepCamera && this.transform !== d3.zoomIdentity) this.scheduleRender();
@@ -448,7 +451,20 @@
     setLive(items) {
       items = items || [];
       if (!items.length && Array.isArray(this.liveItems) && !this.liveItems.length) return this;
-      this.liveItems = items; return this;
+      this.liveItems = items; this.placeLive(); return this;
+    }
+    // When each open pull request entered its present state and when it first appeared (graph.js, drawLive), kept although no
+    // star is drawn here yet: captureState hands them to the SVG renderer (the fallback, export and print), whose closed or
+    // merged star then goes on with its fade instead of starting it again.
+    placeLive() {
+      if (!this.universe) return;
+      const now = this.now(), clocks = new Map();
+      this.liveItems.forEach(item => {
+        if (!this.universe.byId.has(item.roadmapId)) return;
+        const was = this.liveClocks.get(item.key), state = liveState(item);
+        clocks.set(item.key, { state, since: was && was.state === state ? was.since : now, born: was ? was.born : now });
+      });
+      this.liveClocks = clocks;
     }
 
     select(id, fromBackground) {

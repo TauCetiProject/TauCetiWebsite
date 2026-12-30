@@ -279,6 +279,33 @@ def travel_stopped(page):
                and not out['zoomed'][0] and abs(out['zoomed'][1] - 2.4) < .01, out)
 
 
+# A closed and a merged pull request's stars, faded out on the GL page's clock, handed to the SVG renderer: its hidden twin
+# (export, print) and the one that takes over when the context is lost. Both must show them faded, as they were, their hits
+# out of the pointer's way, and the open one as it was. The page's own look for pull requests (live.js) is left out: it
+# would replace these.
+NO_LOOK = "Object.defineProperty(window, 'TauLive', { get: () => undefined, set() {} })"
+LIVE_GIVE = """states => { const g = TauExplorer.graph, id = g.universe.constellations.find(c => c.starIds.length).id;
+  g.setLive(states.map((state, i) => ({ key: (9900 + i) + '@' + id, roadmapId: id, number: 9900 + i, title: 'Handed over ' + i, url: 'https://example.invalid/', user: 'checker', state, fresh: false }))); }"""
+LIVE_SEEN = """g => [...g.layers.live.node().children].map(star => { const d = star.__data__, hit = [...g.layers.liveHit.node().children].find(h => h.__data__.key === d.key);
+  return { number: d.number, state: star.__state, faded: g.liveFaded(star), hit: !!hit && getComputedStyle(hit).display !== 'none', age: g.now() - star.__since }; })"""
+
+
+def live_handed_over(browser):
+    ctx, page = open_page(browser, 'gl', init=NO_LOOK, viewport={'width': 1440, 'height': 900})
+    page.evaluate(LIVE_GIVE, ['open', 'open', 'open']); settle(page, 300)
+    page.evaluate(LIVE_GIVE, ['closed', 'merged', 'open'])
+    settle(page, 8600)  # a closed star's fade ends after 4 s, a merged one's after 8
+    good = lambda seen: [[s['number'], s['faded'], s['hit']] for s in seen] == [[9900, True, False], [9901, True, False], [9902, False, True]] and all(s['age'] >= 8000 for s in seen)
+    twin = page.evaluate("() => { const twin = TauExplorer.graph.svgTwin(); try { return (" + LIVE_SEEN + ")(twin.graph); } finally { twin.destroy(); } }")
+    record('Export and print: stars faded out on the GL page stay faded on the SVG twin, their hits hidden', good(twin), twin)
+    page.evaluate("() => TauExplorer.graph.gl.getExtension('WEBGL_lose_context').loseContext()")
+    page.wait_for_function("() => TauExplorer.renderer.drawing === 'svg'", timeout=30000)
+    settle(page, 300)
+    after = page.evaluate("() => (" + LIVE_SEEN + ")(TauExplorer.graph)")
+    record('The SVG renderer taking over: the same', good(after), after)
+    ctx.close()
+
+
 def pixels(browser):
     for ratio, viewport in ((1, {'width': 1440, 'height': 900}), (1.25, {'width': 1440, 'height': 900}), (1.5, {'width': 1440, 'height': 900}),
                             (1.75, {'width': 1301, 'height': 847}), (2, {'width': 1440, 'height': 900})):
@@ -319,7 +346,7 @@ with sync_playwright() as p:
     probe.close()
     numbers['context'] = info
     record('A WebGL2 context is available', bool(info), info)
-    PARTS_RUN = (('pixels', pixels),)
+    PARTS_RUN = (('pixels', pixels), ('livehandover', live_handed_over))
     if only is not None and only not in dict(PARTS_RUN):
         sys.exit('validate_gl_browser.py: --only %s: no such part (parts: %s)' % (only, ', '.join(dict(PARTS_RUN))))
     for part, run in PARTS_RUN:

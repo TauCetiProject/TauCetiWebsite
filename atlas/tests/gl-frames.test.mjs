@@ -149,6 +149,20 @@ test('restoreState gives back the hovered and the selected link; a link this uni
   assert.equal(g.hoveredLinkId, null); assert.equal(g.selectedLinkId, null);
 });
 
+test('the open pull requests\' clocks are kept from setLive on: a state\'s age survives a repeated list, a change starts it, a restore gives it back', () => {
+  const {g} = stateful(), item = (key, state, fresh = false) => ({key, roadmapId: 'a', number: 1, state, fresh});
+  const stars = () => JSON.parse(JSON.stringify(g.captureState().stars));
+  g.setLive([item('p', 'open'), item('q', 'open', true), {...item('r', 'open'), roadmapId: 'not here'}]);
+  assert.deepEqual(stars(), {p: {state: 'open', age: 0, born: 0}, q: {state: 'new', age: 0, born: 0}});
+  g.testClock = 3000; g.setLive([item('p', 'closed'), item('q', 'open')]);
+  g.testClock = 9000; g.setLive([item('p', 'closed'), item('q', 'open')]);
+  const held = JSON.parse(JSON.stringify(g.captureState()));
+  assert.deepEqual(held.stars, {p: {state: 'closed', age: 6000, born: 8000}, q: {state: 'open', age: 6000, born: 8000}});
+  g.setLive([]); assert.deepEqual(stars(), {});
+  g.testClock = 20000; g.restoreState(held);
+  assert.deepEqual(stars(), held.stars);
+});
+
 test('a closed disk restored while it opens is closed at once and stays closed, its sector rules too', () => {
   const {g, diskAt} = stateful(), held = JSON.parse(JSON.stringify(g.captureState()));
   g.setDisk('open', true); g.testClock = 1200;

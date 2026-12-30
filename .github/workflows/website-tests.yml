@@ -38,4 +38,6 @@ jobs:
       - run: npm test
         env:
           TAUCETI_BLOG: _blog
+      # The equivalence checker's own verdicts, with stand-ins for the pages.
+      - run: python3 -m unittest atlas/tests/test_equivalence_checker.py
       - run: node --test atlas/tests/live.test.mjs atlas/tests/links.test.mjs atlas/tests/ride.test.mjs tests/live_stars.test.mjs

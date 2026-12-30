@@ -146,6 +146,26 @@ class Checker(unittest.TestCase):
         status, said, report = self.audit({'head': ['Error: x']})
         self.assertEqual((status, report['sequences'][0]['svg_refs_check']['same']), (1, False), said)
 
+    # ----- what may be played back
+    def test_both_pages_are_live_unless_a_record_is_asked_for(self):
+        with mock.patch.object(checker.svg_tape.Tape, 'load', side_effect=AssertionError('a record was looked for')):
+            status, said, report = self.main('--renderers', 'svg,gl', '--only', 'overview')
+        self.assertEqual((status, sorted(FakeSide.starts)), (0, ['base', 'head']), said)
+        self.assertNotIn('svg_refs', report['sequences'][0])
+
+    def test_a_changed_checker_does_not_use_an_older_record(self):
+        keys, key_of = [], checker.svg_tape.key_of
+        for source in ('one', 'one', 'another'):
+            with mock.patch.object(checker.svg_tape, 'source_hash', lambda *paths: source), \
+                    mock.patch.object(checker.svg_tape, 'key_of', lambda parts: keys.append(key_of(parts)) or keys[-1]):
+                self.audit({})
+        self.assertEqual(keys[0], keys[1])
+        self.assertNotEqual(keys[0], keys[2])
+
+    def test_an_audit_with_nothing_played_back_is_refused(self):
+        status, said, report = self.main('--renderers', 'svg,gl', '--svg-refs-check', '1', '--only', 'overview')
+        self.assertEqual((status, report, FakeSide.starts), (2, None, []), said)
+
     # ----- the sequences asked for
     def test_a_sequence_outside_the_scope_is_refused_before_a_page_opens(self):
         for scope, only in (('picking', 'disk'), ('picking', 'phone'), ('links', 'disk'), ('picking', 'overview,disk')):

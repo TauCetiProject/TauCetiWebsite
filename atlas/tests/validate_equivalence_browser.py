@@ -83,9 +83,9 @@ each record, and the GL page's keyboard stops to rest (debugState().gl.stops.pen
 links (the SVG page's edgeIndex emptied), disk items (grid points and stops) and the sequences that need them.
 --renderers svg,svg proves the mode itself: the same page on both sides must be equal at every step.
 
-Recorded SVG base (GL mode, base svg: svg_tape.py): --svg-refs auto|record|use|off (default auto). Each sequence's
+Recorded SVG base (GL mode, base svg: svg_tape.py): --svg-refs auto|record|use|off (default off: live). Each sequence's
 conversation with the SVG page (the base) is kept on disk (ATLAS_SVG_REFS, else REPO/tmp/svg-refs, folder
-equivalence) under a key of the sequence, the scope, the renderers, the SVG page without its GL scripts and the
+equivalence) under a key of this file and svg_tape.py, the sequence, the scope, the renderers, the SVG page without its GL scripts and the
 base's browser and flags, and played back on a later run: the base's browser is then not started, and each step's
 base record, probe and answer is the recorded one; the GL page is driven live as before. A call the record does not
 hold at that place (the sequence asks the base something else: Run.measured's re-seeded names with other GL widths,
@@ -2624,7 +2624,7 @@ def main():
     ap.add_argument('--scope', choices=['picking', 'links'], help='GL mode: what is compared (picking: no links, no disk items; links: no disk items)')
     ap.add_argument('--gpu', action='store_true', help='GL mode: GL pages on the machine\'s GPU (else SwiftShader)')
     ap.add_argument('--chrome', help='GL mode with --gpu: the browser to run GL pages in')
-    ap.add_argument('--svg-refs', choices=['auto', 'record', 'use', 'off'], help='GL mode (svg,gl): the SVG base recorded and played back (svg_tape.py)')
+    ap.add_argument('--svg-refs', choices=['auto', 'record', 'use', 'off'], help='GL mode (svg,gl): the SVG base recorded and played back (svg_tape.py), to save time while developing; default off, both pages live')
     ap.add_argument('--svg-refs-check', type=int, default=0, help='N sequences played back run again live; their outcomes must agree')
     args = ap.parse_args()
     global VERBOSE, RENDERERS, SCOPE, CHROME
@@ -2641,7 +2641,9 @@ def main():
         ap.error('--scope, --site, --gpu, --chrome, --svg-refs and --svg-refs-check go with --renderers')
     if args.chrome and not args.gpu:
         ap.error('--chrome goes with --gpu')
-    args.svg_refs = args.svg_refs or 'auto'
+    if args.svg_refs_check and args.svg_refs not in ('auto', 'use'):
+        ap.error('--svg-refs-check needs --svg-refs auto or use: nothing is played back otherwise')
+    args.svg_refs = args.svg_refs or 'off'  # live unless asked: a record is a convenience for development
     sequences = SEQUENCES if RENDERERS else [s for s in SEQUENCES if s[0] not in RENDERER_ONLY]
     if args.list:
         for name, path, vp, coarse, still, quick, least, fn in sequences:
@@ -2709,9 +2711,9 @@ def main():
         go = lambda base: run([base, head_side[0]], origins, path, viewport, coarse, still, fn, args.past_structure)
         if not taping or live:
             return go(real_base()), [real_base(), head_side[0]], 'live' if taping else None
-        # The checker's own source is not in the key: each call played back must be the very call recorded (its method and
-        # arguments, a probe's script text included, compared by hash: svg_tape.py), so a changed probe misses and runs live.
-        key = svg_tape.key_of(['equivalence', name, SCOPE, RENDERERS, svg_tape.file_hash(args.base / path.lstrip('/') / 'index.html'), refs['browser'], flags(RENDERERS[0])])
+        # The checker's and the tape's own source are in the key: any change to them records anew. (Each call played back must
+        # also be the very call recorded, compared by hash: svg_tape.py; but how the page is opened is no such call.)
+        key = svg_tape.key_of(['equivalence', refs['test'], name, SCOPE, RENDERERS, svg_tape.file_hash(args.base / path.lstrip('/') / 'index.html'), refs['browser'], flags(RENDERERS[0])])
         where = refs['root'] / ('%s-%s.zip' % (name, key))
         if args.svg_refs in ('auto', 'use'):
             tape, why = svg_tape.Tape.load(where, sleep_waits=False, resolve=lambda rel: args.base / rel)

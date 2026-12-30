@@ -61,6 +61,11 @@
       "scope": "What a worker's activity store, status and wait messages tell an operator about a round that is not what happened."
     },
     {
+      "id": "ci-reports",
+      "title": "CI reports miss failed builds, lost runners and uneven waits",
+      "scope": "What TauCetiCI's reports leave out or blur about builds and the Fleet runners they use: uncounted jobs, waits by queue, losses by host."
+    },
+    {
       "id": "review-quality",
       "title": "Review quality and reviewers",
       "scope": "What AI reviewers are asked and which reviewers exist: rubrics, models, review inputs."
@@ -117,10 +122,6 @@
     }
   ],
   "prs": {
-    "TauCeti#16682": {
-      "group": "docs",
-      "rank": 5
-    },
     "TauCeti#65715": {
       "group": "goals",
       "note": "The export that section assessments read has never been served: the parser ended a tag at the > of a binder's =>",
@@ -131,13 +132,24 @@
       "note": "Workflow side of TauCetiTools#533: restores the import index for the sweep and reruns PR status when a repair is requested",
       "rank": 2
     },
+    "TauCetiCI#110": {
+      "group": "ci-reports",
+      "note": "Grouping by host alone hides whether ordinary builds still start while the priority queue drains; adds waits past 1, 4 and 6 h",
+      "rank": 2
+    },
+    "TauCetiCI#111": {
+      "group": "ci-reports",
+      "note": "Queries matched only sandboxed-build, so jobs named pr-build / sandboxed-build were left out of build counts and failure rates",
+      "rank": 1
+    },
+    "TauCetiCI#112": {
+      "group": "ci-reports",
+      "note": "One host accounted for 124 of the 140 Fleet jobs that lost contact on 21-29 Dec, in nine bursts",
+      "rank": 3
+    },
     "TauCetiFleet#166": {
       "group": "fleet-config",
       "rank": 1
-    },
-    "TauCetiFleet#174": {
-      "group": "fleet-config",
-      "rank": 7
     },
     "TauCetiFleet#316": {
       "group": "fleet-config",
@@ -156,11 +168,6 @@
       "group": "memory-stalls",
       "note": "A 112 GiB PR guest kept free memory under the worker reserve for its 5 h job, so 0 of 60 workers were admitted",
       "rank": 2
-    },
-    "TauCetiProgress#83": {
-      "group": "goals",
-      "note": "A section finished over several PRs was judged on the last one alone; a trial audit wrongly answered rejects",
-      "rank": 21
     },
     "TauCetiReview#163": {
       "group": "review-quality",
@@ -236,16 +243,6 @@
       "hidden": true,
       "why": "Roadmaps (FiniteStratifications, RegularCellComplexes); the branch also commits compiled .pyc files of the scripts"
     },
-    "TauCetiRoadmap#7824": {
-      "group": "goals",
-      "note": "Format 2 saves no completion, so a list cannot contradict an assessment that reopens a section",
-      "rank": 22
-    },
-    "TauCetiRoadmap#9928": {
-      "group": "goals",
-      "note": "Gate side of the pin that TauCetiWorker#1241 moves in the worker, so both run one TauCetiProgress version; reports are unaffected",
-      "rank": 25
-    },
     "TauCetiRoadmapWorker#143": {
       "group": "roadmap-process",
       "rank": 6
@@ -271,20 +268,6 @@
       "group": "speed",
       "note": "The no-stacking checker stopped before inspecting a PR once main passed 64,000 commits; ancestry probes grew quadratically with PR bases"
     },
-    "TauCetiTools#490": {
-      "group": "pr-status",
-      "note": "Logs per-batch wait-time percentiles and the reason each PR was queued; no label decision changes",
-      "rank": 3
-    },
-    "TauCetiTools#505": {
-      "group": "speed",
-      "note": "Five API-docs runs stopped at 255 min inside the 37-minute page render; docs fell 36 h behind main"
-    },
-    "TauCetiTools#519": {
-      "group": "pr-status",
-      "note": "New activity kept jumping the queue: a PR pushed at 10:30 was not reached by 31 batches; simulated waits over 2 h fall from 832 to 18",
-      "rank": 5
-    },
     "TauCetiTools#527": {
       "group": "speed",
       "note": "Every local verify and lint re-read all 80,240 modules for the Mathlib shim check: 257 s to 11 s"
@@ -294,18 +277,18 @@
       "note": "A clean merge can lose an import when main moves a module; in a replay the first matching sweep picked 72 of 168 such PRs, against 9 by rotation",
       "rank": 1
     },
-    "TauCetiTools#536": {
+    "TauCetiTools#537": {
+      "group": "repair",
+      "note": "The mirror missed a scoreboard edit for about 23 h, so workers were offered an answered contest 102 times on one PR"
+    },
+    "TauCetiTools#540": {
       "group": "speed",
-      "note": "The download of main's commits nears its 268 MB cap, about 12 days off; past it the PR-status job finds no merge base"
+      "note": "TauCeti#75129 only adds definitions, yet its dot-notation scan read every file: 22 minutes, nothing new found"
     },
     "TauCetiWebsite#63": {
       "group": "carried-up-to",
       "note": "This site's copy of the review app, mirrored from TauCetiReviewSite#1342: up-to carries read as \"carried up to\" or \"not counted\"",
       "rank": 2
-    },
-    "TauCetiWebsite#64": {
-      "group": "speed",
-      "note": "Every wheel-zoom frame rewrote all open-PR stars: positionLive 2.6 ms to 0.7 ms per frame with 700 stars"
     },
     "TauCetiWebsite#7": {
       "group": "docs"
@@ -313,10 +296,6 @@
     "TauCetiWebsite#70": {
       "group": "docs",
       "note": "Test hooks for the SVG map, the first step toward a WebGL renderer; visitors see no change"
-    },
-    "TauCetiWebsite#75": {
-      "group": "goals",
-      "note": "Goals were published only as generated lists of up to 4,449 lines; adds an index of goals and a page for each"
     },
     "TauCetiWorker#1071": {
       "group": "hosts",
@@ -411,18 +390,9 @@
       "note": "agy 1.6's Google sign-in stores its token under keyring username antigravity-unified, which seeding never read",
       "rank": 1
     },
-    "TauCetiWorker#1370": {
-      "group": "review-rounds",
-      "note": "Agents wrote Q3 and Q4 as declined; the quality-pass rubric then asked for them, costing a review round and a repair round"
-    },
     "TauCetiWorker#1383": {
       "group": "review-rounds",
       "note": "1,673 reviewed roadmap PRs: mean reviews rise from 2.05 under 100 added lines to about 6.2 at 800 and more"
-    },
-    "TauCetiWorker#1387": {
-      "group": "goals",
-      "note": "Worker side of TauCetiRoadmap#7824: a landing that an assessment rejected kept unlocking the sections that need it",
-      "rank": 23
     },
     "TauCetiWorker#1396": {
       "group": "repair",
@@ -438,10 +408,6 @@
       "note": "Frees the pool of about 58 GiB that TauCetiWorker#1421 keeps while workers are stopped; refuses while a round runs",
       "rank": 13
     },
-    "TauCetiWorker#1423": {
-      "group": "worker-records",
-      "note": "An interrupted pass over Forgejo PRs started over, and a failed read could leave an ownership row with no PR row"
-    },
     "TauCetiWorker#1427": {
       "group": "speed",
       "note": "Another round's archive fetch held rounds up for the full 30 minutes 21 times in one day on chungus5"
@@ -450,14 +416,6 @@
       "group": "main-moves",
       "note": "The queue sends such a PR back to its author and through review again, a median 5 h 21 min in 39 cases; off by default",
       "rank": 3
-    },
-    "TauCetiWorker#1432": {
-      "group": "speed",
-      "note": "Deleting or renaming any library module made a lazy verify fall back to building the whole library"
-    },
-    "TauCetiWorker#1434": {
-      "group": "repair",
-      "note": "Selection read an older head's scoreboard, so TauCeti#69106 was offered for review again and again, 10 to 20 s each time"
     },
     "TauCetiWorker#670": {
       "group": "fleet-config",

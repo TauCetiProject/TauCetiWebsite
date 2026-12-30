@@ -95,7 +95,8 @@ run again live and record anew. Sequences that use the base page in ways a recor
 session) are recorded as such and always run live. auto: play back where a record is, else live and record;
 record: always live, recording; use: play back, else live without recording; off: always live.
 --svg-refs-check N: N of the sequences played back (at random) run again live afterwards; a sequence whose outcome
-(ok, steps, problems) differs fails the run.
+(ok, steps, problems) differs fails the run. The number audited is printed and in the report: none when nothing was
+played back.
 
 Determinism: the page asks GitHub for open pull requests (the live stars) and loads a web font; every request off the
 local server is refused, on both pages alike, so the live stars are off. Pointer moves wait until the page has no
@@ -2641,6 +2642,8 @@ def main():
         ap.error('--scope, --site, --gpu, --chrome, --svg-refs and --svg-refs-check go with --renderers')
     if args.chrome and not args.gpu:
         ap.error('--chrome goes with --gpu')
+    if args.svg_refs not in (None, 'off') and RENDERERS != ('svg', 'gl'):
+        ap.error('--svg-refs auto, record and use go with --renderers svg,gl: the other pairs always run live')
     if args.svg_refs_check and args.svg_refs not in ('auto', 'use'):
         ap.error('--svg-refs-check needs --svg-refs auto or use: nothing is played back otherwise')
     args.svg_refs = args.svg_refs or 'off'  # live unless asked: a record is a convenience for development
@@ -2851,8 +2854,13 @@ def main():
             if steps_all and reseeded > .1 * steps_all:
                 failed += 1
                 print(f'FAIL the run: {reseeded} of {steps_all} steps passed only with re-placed names (over 10%)', flush=True)
+        audit = None
+        if args.svg_refs_check:  # what was audited, not what was asked for: a sequence run live has nothing to audit
+            audit = {'asked': args.svg_refs_check, 'done': sum(1 for e in report if 'svg_refs_check' in e), 'played_back': sum(1 for e in report if e.get('svg_refs') == 'played back')}
+            print(f'svg-refs check: {audit["done"]} of {audit["asked"]} asked for audited, {audit["played_back"]} of {len(report)} sequences played back'
+                  + ('' if audit['played_back'] else ' (nothing to audit: every sequence ran live)'), flush=True)
         if args.report:
-            args.report.write_text(json.dumps({'status': status(error, failed, structural), 'error': error, 'past_structure': args.past_structure, 'sequences': report}, indent=1))
+            args.report.write_text(json.dumps({'status': status(error, failed, structural), 'error': error, 'past_structure': args.past_structure, **({'svg_refs_audit': audit} if audit else {}), 'sequences': report}, indent=1))
     said = (f'{failed} where behaviour differs, {structural} where only the structure differs' if args.past_structure else f'{failed} with differences')
     print(f'{len(report)} sequences, {sum(e.get("steps", 0) for e in report)} steps, {said}{", stopped by an error" if error else ""} ({time.time() - t0:.0f} s)')
     if SCOPE in ('links', 'disk') and NOVA_SKIPPED[0]:

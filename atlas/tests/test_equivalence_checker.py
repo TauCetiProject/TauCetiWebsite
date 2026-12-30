@@ -132,6 +132,8 @@ class Checker(unittest.TestCase):
     def test_an_audit_that_agrees_passes(self):
         status, said, report = self.audit({})
         self.assertEqual((status, report['sequences'][0]['svg_refs_check']['same']), (0, True), said)
+        self.assertEqual(report['svg_refs_audit'], {'asked': 1, 'done': 1, 'played_back': 1})
+        self.assertIn('1 of 1 asked for audited', said)
 
     def test_the_same_page_errors_on_both_live_pages_fail_the_audit_as_they_fail_a_run(self):
         both = {'base': ['Error: x'], 'head': ['Error: x']}
@@ -165,6 +167,20 @@ class Checker(unittest.TestCase):
     def test_an_audit_with_nothing_played_back_is_refused(self):
         status, said, report = self.main('--renderers', 'svg,gl', '--svg-refs-check', '1', '--only', 'overview')
         self.assertEqual((status, report, FakeSide.starts), (2, None, []), said)
+
+    def test_an_audit_that_finds_no_record_says_that_nothing_was_audited(self):
+        browser = mock.MagicMock()
+        browser.return_value.__enter__.return_value.chromium.executable_path = 'none'
+        with mock.patch.object(checker, 'sync_playwright', browser), mock.patch.object(checker.svg_tape.Tape, 'load', lambda *a, **k: (None, 'no record')):
+            status, said, report = self.main('--renderers', 'svg,gl', '--svg-refs', 'use', '--svg-refs-check', '1', '--only', 'overview')
+        self.assertEqual((status, report['svg_refs_audit']), (0, {'asked': 1, 'done': 0, 'played_back': 0}), said)
+        self.assertIn('0 of 1 asked for audited', said)
+
+    def test_records_are_refused_for_a_pair_that_always_runs_live(self):
+        for mode in ('auto', 'record', 'use'):
+            with self.subTest(mode=mode):
+                status, said, report = self.main('--renderers', 'svg,svg', '--svg-refs', mode, '--only', 'overview')
+                self.assertEqual((status, report, FakeSide.starts), (2, None, []), said)
 
     # ----- the sequences asked for
     def test_a_sequence_outside_the_scope_is_refused_before_a_page_opens(self):

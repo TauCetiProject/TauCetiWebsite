@@ -90,11 +90,17 @@ def settle(page):
     page.evaluate(IDLE)
 
 
+# The page's own look for open pull requests (src/live.js) is left out: the checks give the map their own stars, and with the
+# network refused it would replace them by none after 9.5 seconds and again every 270.
+NO_LOOK = "Object.defineProperty(window, 'TauLive', { get: () => undefined, set() {} })"
+
+
 def open_page(browser, touch=False, reduced=True, route='', script=None):
     options = {'viewport': {'width': 390, 'height': 844}, 'has_touch': True, 'is_mobile': True} if touch else {'viewport': {'width': 1440, 'height': 900}}
     context = browser.new_context(reduced_motion='reduce' if reduced else 'no-preference', **options)
     # Nothing leaves the machine (the live stars' requests among them): the checks give the page their own.
     context.route(lambda u: not u.startswith('file:'), lambda route: route.abort())
+    context.add_init_script(NO_LOOK)
     if script:
         context.add_init_script(script)
     page = context.new_page()

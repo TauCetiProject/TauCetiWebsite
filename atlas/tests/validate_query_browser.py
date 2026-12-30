@@ -668,8 +668,14 @@ ROADMAP = """() => { const u = TauExplorer.getUniverse(), g = TauExplorer.graph,
   return u.constellations.filter(c => !c.unmapped && c.starIds.length >= 5 && links.get(c.id)).sort((a, b) => links.get(b.id) - links.get(a.id) || (a.id < b.id ? -1 : 1))[0].id; }"""
 
 
+# The page's own look for open pull requests (src/live.js) is left out: the checks give the map their own stars, and with the
+# network refused it would replace them by none after 9.5 seconds and again every 270.
+NO_LOOK = "Object.defineProperty(window, 'TauLive', { get: () => undefined, set() {} })"
+
+
 def open_page(browser, **context):
     ctx = browser.new_context(**context)
+    ctx.add_init_script(NO_LOOK)
     page = ctx.new_page()
     page.on('pageerror', lambda error: errors.append(str(error)))
     if url.startswith('file:'):

@@ -1937,6 +1937,9 @@ def seq_touch_hits(r):
                 r.do("([c, v]) => { const now = TauExplorer.getState(); if (JSON.stringify(now) !== JSON.stringify(v)) { const change = { ...v }; for (const k in now) if (!(k in v)) change[k] = undefined; TauExplorer.navigate(change); } const g = TauExplorer.graph; g.select(null); g.restoreCamera(c); document.activeElement && document.activeElement.blur(); }", [camera, view]); r.snap('camera put back', 400)
 
 
+FOCUS_REST = 90  # ms (graph.js and gl/camera.js, scheduleFocus)
+
+
 def seq_pinch(r):
     """Pinch suppression (phone): a two-finger pinch over a roadmap; a tap on it within 700 ms does nothing, after 800 ms
     selects it; a tap on the bare map within 700 ms of a pinch still clears."""
@@ -1952,7 +1955,10 @@ def seq_pinch(r):
     # chart's listeners): graph.js and graph-gl.js both set it to that end + 700 ms (pinch_deadlines).
     deadlines = []
 
-    def pinch(x, y, tap=None):
+    # A page says what is in front of the camera (its lastFocus, and the address) FOCUS_REST after the camera's last move
+    # (scheduleFocus, both renderers): the bare tap, which closes the panel and so changes the chart's height, comes after
+    # that on each page, not before it on one and after it on the other.
+    def pinch(x, y, tap=None, bare=False):
         def go(side):
             side.page.evaluate("() => { if (!window.__touchEnds) { window.__touchEnds = []; window.addEventListener('touchend', e => { if (!e.touches.length) window.__touchEnds.push(Date.now()); }, true); } }")
             cdp = side.page.context.new_cdp_session(side.page)
@@ -1966,6 +1972,9 @@ def seq_pinch(r):
             touch('touchEnd', 0)
             cdp.detach()
             deadlines.append([side.label, side.page.evaluate("() => { const g = TauExplorer.graph, t = window.__touchEnds; return [g.suppressClicksUntil, t[t.length - 1]]; }")])
+            if bare:
+                side.page.evaluate("ms => new Promise(done => setTimeout(done, ms))", FOCUS_REST + 120)
+                side.page.touchscreen.tap(x, y)
             if tap:
                 pt = side.page.evaluate("id => { const g = TauExplorer.graph, s = g.screenOf(id), b = g.chartBox(); return s ? [b.left + s.x, b.top + s.y] : null; }", tap)
                 if pt: side.page.touchscreen.tap(*pt)
@@ -1980,8 +1989,9 @@ def seq_pinch(r):
     p = r.ev(POINT, o['id']) or o
     r.page.touchscreen.tap(p['x'], p['y']); r.snap('the tap after 800 ms: selected', 1800)
     bare = r.ev(BARE, [.03, .97]); need(bare, 'no bare point')
-    deadlines.clear(); pinch(bare[0], bare[1]); pinch_deadlines(deadlines)
-    r.page.touchscreen.tap(*bare); r.snap('a tap on the bare map within 700 ms of a pinch: cleared', 400)
+    deadlines.clear(); pinch(bare[0], bare[1], bare=True); pinch_deadlines(deadlines)
+    r.mouse = list(bare)
+    r.snap('a tap on the bare map within 700 ms of a pinch: cleared', 400)
 
 
 def pinch_deadlines(deadlines):

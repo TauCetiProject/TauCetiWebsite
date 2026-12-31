@@ -18,15 +18,16 @@ The key of a tape (where it is stored) is a hash of:
     SVG pictures differ between them by 4-12% in light, so each has its own tapes);
 and stored with it: the hash of every file the SVG pages loaded while recording (requests: the page itself, its lazy
 data), checked before a tape is played (any file changed: stale, the part runs live and records again); and the hash
-of the test file (informational: the call-by-call check above is what keeps a changed test from reading a stale
-answer, so a test edit that does not change what a part asks its SVG pages keeps its tapes).
+of the test file. validate_equivalence_browser.py has its own source and this file's in the key as well, so any change to them
+records anew; for validate_gl_browser.py the hash is informational (the call-by-call check above is what keeps a changed
+test from reading a stale answer).
 
 Not recorded (the tape is marked so and never played; the part runs live every time): a part that uses an SVG page
 in a way the tape cannot replay (a CDP session, the page's context, a locator other than aria_snapshot, ...), or whose
 SVG call raised. The timing parts are always live (their callers decide).
 
 Storage: one zip file per tape (tape.json, deflated; screenshots as PNG members), written under a temporary name and
-renamed into place, so parallel parts and runs never see half a tape. Root: ATLAS_SVG_REFS, else REPO/tmp/svg-refs.
+renamed into place, so parallel parts and runs never see half a tape. Root: ATLAS_SVG_REFS, else tmp/svg-refs in the atlas folder.
 """
 import hashlib
 import json

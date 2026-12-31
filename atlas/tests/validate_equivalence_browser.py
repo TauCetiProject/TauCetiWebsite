@@ -84,7 +84,7 @@ links (the SVG page's edgeIndex emptied), disk items (grid points and stops) and
 --renderers svg,svg proves the mode itself: the same page on both sides must be equal at every step.
 
 Recorded SVG base (GL mode, base svg: svg_tape.py): --svg-refs auto|record|use|off (default off: live). Each sequence's
-conversation with the SVG page (the base) is kept on disk (ATLAS_SVG_REFS, else REPO/tmp/svg-refs, folder
+conversation with the SVG page (the base) is kept on disk (ATLAS_SVG_REFS, else atlas/tmp/svg-refs, folder
 equivalence) under a key of this file and svg_tape.py, the sequence, the scope, the renderers, the SVG page without its GL scripts and the
 base's browser and flags, and played back on a later run: the base's browser is then not started, and each step's
 base record, probe and answer is the recorded one; the GL page is driven live as before. A call the record does not
@@ -700,6 +700,18 @@ SEED = """(widths) => { const g = TauExplorer.graph; window.__ownWidths = new Ma
   g.labelsDue = true; g.render(); for (let i = 0; i < 16 && g.labelsDue; i++) g.render(); return seen.size; }"""
 UNSEED = """() => { const g = TauExplorer.graph, own = window.__ownWidths; if (!own) return false; g.widthCache.clear(); own.forEach((w, k) => g.widthCache.set(k, w));
   window.__ownWidths = null; g.labelsDue = true; g.render(); for (let i = 0; i < 16 && g.labelsDue; i++) g.render(); return true; }"""
+# The seeded widths against the SVG page's own, once its names are placed with them: [[key, the head's width, its own or
+# null]]. Its own: the text as drawn now, measured anew (each line shown; the closest where one key is drawn in two styles,
+# which the widthCache's key does not tell apart), else the width it had measured before. null: a line it never drew.
+OWN_WIDTHS = """(widths) => { const g = TauExplorer.graph, before = window.__ownWidths, seeded = new Map(), drawn = new Map(), out = [];
+  for (const [k, w] of widths) if (!seeded.has(k)) seeded.set(k, w);
+  g.container.querySelectorAll('g.tau-label').forEach(e => { const d = e.__data__, spans = e.querySelectorAll('tspan'); if (!d || !d.lines) return;
+    d.lines.forEach((line, i) => { const k = d.font + (d.kind === 'card' && i === 0 ? 'u' : 'n') + '|' + line; if (!seeded.has(k) || !spans[i]) return;
+      const w = spans[i].getComputedTextLength(), known = drawn.get(k); if (known === undefined || Math.abs(w - seeded.get(k)) < Math.abs(known - seeded.get(k))) drawn.set(k, w); }); });
+  seeded.forEach((w, k) => out.push([k, w, drawn.has(k) ? drawn.get(k) : before && before.has(k) ? before.get(k) : null])); return out; }"""
+# The seeded widths of the lines named taken out again: the SVG page measures them itself when it first draws them.
+FORGET = "(keys) => { keys.forEach(k => TauExplorer.graph.widthCache.delete(k)); return keys.length; }"
+WIDTH_TOL = 1.1  # px: how far the renderers' measured widths of one line may be apart (as the names' boxes)
 # The head's pick() at each point a probe gave on the base: [[id, tier] or null].
 PICKS_AT = """(points) => { const g = TauExplorer.graph, b = g.chartBox(); return points.map(([x, y]) => { const p = g.pick(x - b.left, y - b.top); return p ? [p.id, p.tier] : null; }); }"""
 # Scope links, GL mode: how far each point (client px) is from the edge of the named links' 7 px bands or cap lines, on
@@ -745,9 +757,11 @@ NOVA_SKIPPED = [0]
 def link_card_live_diff(a, b):
     """debugState().links (equal), .card (its and its ends' boxes within 1.1 px in x and w, as the names' labelBoxes, .01
     in y and h; caption, prefixes and names exact) and .live (state exact, place .01 px, opacity, scale and group within
-    .01) of a step. Left out where either page has no such query."""
-    if a is None or b is None:
+    .01) of a step. Left out where neither page has such a query (an older build); on one page only it is a difference."""
+    if a is None and b is None:
         return []
+    if a is None or b is None:
+        return [f'debugState().links, .card and .live: on the {"head" if a is None else "base"} page only']
     out = []
     if a['links'] != b['links']:
         i = next((i for i, (x, y) in enumerate(zip(a['links'], b['links'])) if x != y), min(len(a['links']), len(b['links'])))
@@ -1171,6 +1185,7 @@ class Run:
         self.equal, self.structure = 0, []
         self.reseeded = 0  # steps passed by Run.measured (names re-placed with the GL page's widths)
         self.seeded = False  # the SVG page holds the GL page's widths (Run.measured passed a step)
+        self.on_seeded = 0  # steps compared while it does: those of reseeded and every one after the first
         self.seq = None  # the sequence's name (KNOWN_DIFFERENCES)
         self.known = []  # declared differences met: [step, name, why]
 
@@ -1331,8 +1346,9 @@ class Run:
         (SVG getComputedTextLength into a widthCache keyed by font and text only, GL measureText by style: widths within
         the boxes' 1.1 px, more where the SVG key held another style's width: declared), and
         a name at the edge of a free spot goes one way or the other. The SVG page is given the GL page's widths and places
-        its names again (SEED); if its record then equals the GL page's, the step passes with a note; if not, its own widths
-        are put back (UNSEED); if so, the GL page's are kept for the rest of the sequence (see below). Returns the problems left (the original ones when the seeded record differs too)."""
+        its names again (SEED); if its record then equals the GL page's, and each of those widths is within WIDTH_TOL of the SVG
+        page's own for that line (OWN_WIDTHS), the step passes with a note; if not, its own widths
+        are put back (UNSEED); if so, the GL page's are kept for the rest of the sequence (see below). Returns the problems left (the original ones when the seeded record differs too, or a width is wrong)."""
         def one(side, js, arg=None):
             box = side.submit(lambda s_: s_.page.evaluate(js, arg))
             if not box['done'].wait(600): raise CheckError('a browser did not answer within 600 s')
@@ -1369,6 +1385,15 @@ class Run:
             a2['pointer'] = {**a2['pointer'], 'pick': seeded['pointer']['pick'], 'cursor': seeded['pointer']['cursor'], 'tooltip': seeded['pointer']['tooltip']}
         extra = []
         left = neutral_diff(a2, b, tip, focus_head, extra, drag)
+        # Equal with the GL page's widths says nothing about those widths themselves: they are checked against the SVG page's.
+        if not left:
+            own = one(self.base, OWN_WIDTHS, widths)
+            wrong = sorted((w for w in own if w[2] is not None and not near(w[1], w[2], WIDTH_TOL)), key=lambda w: -abs(w[1] - w[2]))
+            if wrong:
+                left = [f'{len(wrong)} of {len(own)} name lines measured over {WIDTH_TOL} px apart, the most: ' + ', '.join(f'{k.split("|", 1)[1]!r} base {o:.2f} / head {w:.2f} px' for k, w, o in wrong[:3])]
+                problems = problems + left
+            else:
+                one(self.base, FORGET, [k for k, _, o in own if o is None])
         # Passed: the SVG page keeps the GL page's widths for the rest of the sequence, so that what follows (a probe for
         # a name, a hover on it) meets the names placed as the GL page placed them, as this step has just shown they are
         # with equal widths; lines first drawn later are measured by the SVG page itself, as ever. Else its own widths
@@ -1409,6 +1434,7 @@ class Run:
             problems, b = self.knife(a, b, problems, tip, focus_head, drag)
         if problems and SCOPE in ('picking', 'links', 'disk') and RENDERERS == ('svg', 'gl'):
             problems = self.measured(a, b, problems, tip, pointer, focus_head, drag)
+        self.on_seeded += self.seeded
         self.notes[before:] = [f'step {self.count}: {n}' for n in self.notes[before:]]
         if VERBOSE:
             st = a['state']
@@ -2562,6 +2588,7 @@ def run(sides, origins, path, viewport, coarse, still, fn, past=False):
     sequence went to its end (every step equal, or with --past-structure some differing in structure only, in
     run.structure), else the first difference; raises CheckError or Precondition when the check cannot do its work."""
     base, head = sides
+    STALE_FLAGS.clear()  # what a drag in an earlier run (another sequence, a record played back) excused is not excused here
     r = Run(base, head, still, past)
     r.seq = getattr(fn, '__name__', '')[4:].replace('_', '-')
     try:
@@ -2623,7 +2650,7 @@ def main():
     ap.add_argument('--renderers', help='GL mode: BASE,HEAD renderers (svg or gl) on the one --site; the base must be svg')
     ap.add_argument('--site', type=Path, help='GL mode: the site both pages load')
     ap.add_argument('--scope', choices=['picking', 'links'], help='GL mode: what is compared (picking: no links, no disk items; links: no disk items)')
-    ap.add_argument('--gpu', action='store_true', help='GL mode: GL pages on the machine\'s GPU (else SwiftShader)')
+    ap.add_argument('--gpu', action='store_true', help='GL mode (svg,gl): GL pages on the machine\'s GPU (else SwiftShader)')
     ap.add_argument('--chrome', help='GL mode with --gpu: the browser to run GL pages in')
     ap.add_argument('--svg-refs', choices=['auto', 'record', 'use', 'off'], help='GL mode (svg,gl): the SVG base recorded and played back (svg_tape.py), to save time while developing; default off, both pages live')
     ap.add_argument('--svg-refs-check', type=int, default=0, help='N sequences played back run again live; their outcomes must agree')
@@ -2642,6 +2669,10 @@ def main():
         ap.error('--scope, --site, --gpu, --chrome, --svg-refs and --svg-refs-check go with --renderers')
     if args.chrome and not args.gpu:
         ap.error('--chrome goes with --gpu')
+    if args.gpu and 'gl' not in RENDERERS:
+        ap.error('--gpu and --chrome go with --renderers svg,gl: they are for the GL page')
+    if args.svg_refs_check < 0:
+        ap.error('--svg-refs-check takes 0 or more')
     if args.svg_refs not in (None, 'off') and RENDERERS != ('svg', 'gl'):
         ap.error('--svg-refs auto, record and use go with --renderers svg,gl: the other pairs always run live')
     if args.svg_refs_check and args.svg_refs not in ('auto', 'use'):
@@ -2773,7 +2804,7 @@ def main():
                 print(f'ERROR {error}', flush=True)
                 break
             entry = {'sequence': name, 'steps': steps, 'where': where, 'seconds': round(time.time() - t, 1), 'ok': not problems, 'problems': problems, 'page_errors': errors, 'notes': notes,
-                     'reseeded': r.reseeded, 'declared': r.known, **({'svg_refs': how} if how else {})}
+                     'reseeded': r.reseeded, 'on_seeded': r.on_seeded, 'declared': r.known, **({'svg_refs': how} if how else {})}
             for step, sname, why, put in r.known:
                 print(f'     declared difference in {name}, step {step} "{sname}": {why}; excused ({len(put)}):', flush=True)
                 for p in put: print(f'       {p}', flush=True)
@@ -2843,13 +2874,15 @@ def main():
         for side in sides: side.stop()
         for server, _ in servers: server.shutdown()
         # Run.measured's passes (names re-placed with the GL page's widths): counted; more than a tenth of the steps is a
-        # failure of the run (the names would then be mostly unchecked). Counted before the report is written, so that
+        # failure of the run (the names' places would then hang on text measurement too often). Every step compared while the
+        # SVG page held those widths, the later ones of the sequence too, is counted and said beside it: one early pass makes
+        # most of a sequence such steps, so the cap is not on them; each width held was checked (OWN_WIDTHS). Counted before the report is written, so that
         # its status agrees with the exit status.
-        steps_all, reseeded = sum(e.get('steps', 0) for e in report), sum(e.get('reseeded', 0) for e in report)
+        steps_all, reseeded, on_seeded = (sum(e.get(k, 0) for e in report) for k in ('steps', 'reseeded', 'on_seeded'))
         if RENDERERS == ('svg', 'gl') and SCOPE in ('picking', 'links', 'disk'):
             disk_steps = [n for e in report for n in e.get('notes', []) if 'DISK NAMES RULE' in n]
             moved = sum(int(m.group(1)) for n in disk_steps for m in [re.search(r'(\d+) of \d+ shown, hidden or moved', n)] if m)
-            print(f'names re-placed with the GL page\'s widths (Run.measured): {reseeded} of {steps_all} steps; declared differences met: {sum(len(e.get("declared", [])) for e in report)}; '
+            print(f'names re-placed with the GL page\'s widths (Run.measured): {reseeded} of {steps_all} steps, {on_seeded} compared while it held them; declared differences met: {sum(len(e.get("declared", [])) for e in report)}; '
                   f'disk names rule applied at {len(disk_steps)} steps ({moved} names shown, hidden or moved there, not compared)', flush=True)
             if steps_all and reseeded > .1 * steps_all:
                 failed += 1

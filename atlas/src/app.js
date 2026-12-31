@@ -145,6 +145,9 @@ function aggregateProgressLabel(p,suffix='layers'){return hasProgressData(p)?Mat
 function statString(p){return `${p.complete||0} / ${p.total||0} layers complete`;}
 // Mathlib sits at the centre by default; #layout=areas opens the older area map, and the choice is kept in every link.
 const LAYOUT=/(^|[#&])layout=areas(&|$)/.test(location.hash)?'areas':'radial';
+// #renderer=gl draws the map with WebGL2 (src/gl/), #renderer=svg with SVG, the default; read once at
+// start and kept in every link, as the layout is. Without a WebGL2 context, or with forced colours, the page uses SVG.
+const RENDERER=(/(?:^|[#&])renderer=(gl|svg)(?:&|$)/.exec(location.hash)||[])[1]||null;
 // Where a roadmap sits: its distance from Mathlib (0-10), measured from the theory it still needs and moved by pairwise judgements.
 // Why a subject is in the atlas: who builds on it, directly and through chains of layers.
 function whyHere(box,id){const use=DATA.roadmapDistances?.galaxies?.[id];if(!use)return;section(box,'Why it is here');
@@ -175,7 +178,7 @@ function placeNote(box,id){const place=DATA.roadmapClassification?.roadmaps?.[id
  else if(Number.isFinite(place.distance))lines.push(`Distance from Mathlib ${place.distance} of 10.`);
  if(place){lines.push(place.arxiv?place.rationale:`Subject class ${place.primaryMsc||'unknown'}.${place.rationale?' '+place.rationale:''}`);}
  const box2=el('div','place-note');lines.forEach(t=>box2.append(el('p','detail-note',t)));box.append(box2);}
-function routeHash(s){const q=new URLSearchParams();q.set('view',s.view);if(s.id)q.set('id',s.id);if(s.layer)q.set('layer',s.layer);if(s.selected)q.set('selected',s.selected);if(s.tab!=='overview')q.set('tab',s.tab);if(s.outside)q.set('outside','1');if(s.origin!=='all')q.set('origin',s.origin);if(s.activity!=='all')q.set('activity',s.activity);if(s.references)q.set('references','1');if(!s.unmapped)q.set('unmapped','0');if(LAYOUT==='areas')q.set('layout','areas');return '#'+q.toString();}
+function routeHash(s){const q=new URLSearchParams();q.set('view',s.view);if(s.id)q.set('id',s.id);if(s.layer)q.set('layer',s.layer);if(s.selected)q.set('selected',s.selected);if(s.tab!=='overview')q.set('tab',s.tab);if(s.outside)q.set('outside','1');if(s.origin!=='all')q.set('origin',s.origin);if(s.activity!=='all')q.set('activity',s.activity);if(s.references)q.set('references','1');if(!s.unmapped)q.set('unmapped','0');if(LAYOUT==='areas')q.set('layout','areas');if(RENDERER)q.set('renderer',RENDERER);return '#'+q.toString();}
 function readRoute(){const q=new URLSearchParams(location.hash.slice(1));const next={...routeDefaults,view:q.get('view')||'all',id:q.get('id'),layer:q.get('layer'),selected:q.get('selected'),tab:q.get('tab')||'overview',outside:q.get('outside')==='1',origin:q.get('origin')||'all',activity:q.get('activity')||'all',references:q.get('references')==='1',unmapped:q.get('unmapped')!=='0'};if(next.view==='neighbors')next.view='roadmap';if(!['subjects','all','group','roadmap','collection'].includes(next.view))next.view='all';if(!['all','tauceti','proposed','campaign'].includes(next.origin))next.origin='all';if(!['all','active','complete','planned','unknown','pinned','unmapped'].includes(next.activity))next.activity='all';if(next.id&&!maps.has(next.id)&&!groups.has(next.id))next.id=null;if(!next.id&&!['subjects','all'].includes(next.view))next.view='all';if(next.view==='group'&&!groups.has(next.id))next.view='all';if(['roadmap','collection'].includes(next.view)&&!maps.has(next.id))next.view='all';if(next.selected&&!maps.has(next.selected)&&!groups.has(next.selected)&&!stages.has(next.selected)&&!external.has(next.selected)&&!landmarks.has(next.selected)&&!declarations.has(next.selected)&&!opportunities.has(next.selected)&&!papers.has(next.selected))next.selected=null;if(next.layer&&(next.view!=='roadmap'||stages.get(next.layer)?.owner!==next.id||!isMathematicalStage(next.layer)||stages.get(next.layer)?.expansion))next.layer=null;if(next.view==='roadmap'&&landmarks.has(next.selected)&&landmarks.get(next.selected).roadmapId===next.id)next.layer=landmarks.get(next.selected).stageId;if(next.view==='roadmap'&&stages.get(next.selected)?.expansion&&stages.get(next.selected).owner===next.id)next.layer=stages.get(next.selected).parentStageId;if(next.view==='roadmap'&&declarations.get(next.selected)?.roadmapId===next.id)next.layer=declarations.get(next.selected).layer;return next;}
 function navigate(change,replace=false){document.body.classList.remove('catalogue-open');$('catalogue-button').setAttribute('aria-expanded','false');state={...state,...change};if(state.view==='neighbors')state.view='roadmap';
  // A place that no longer exists (for example a retired roadmap) opens the whole atlas.
@@ -254,7 +257,7 @@ function buildUniverse(force){
 // click that closes it travels on purpose, so an earlier hold ends there too.
 let keepCameraUntil=0;
 function keepCamera(){keepCameraUntil=graph.diskState==='open'?0:performance.now()+1000;}
-const graph=new TauGraph($('graph'),{
+const graphOptions={
  onSelect:node=>{if(!node)return;const id=node.id;
   if(node.level==='mathlib'){select(id);return;}
   if(node.level==='galaxy'){navigate({view:'group',id,layer:null,selected:id,tab:'overview'});return;}
@@ -289,8 +292,39 @@ const graph=new TauGraph($('graph'),{
  // Only the areas layout is laid out for the chart's shape (universe.js); the others are the same at any size and are not rebuilt.
  // A selection made or cleared in place (keepCamera) keeps that layout with the camera, so nothing moves under the reader.
  // Inside the open Mathlib disk the reader keeps their place when a panel opens beside the chart.
- onAspectChange:before=>{if(universe){const kept=performance.now()<keepCameraUntil;if(LAYOUT==='areas'&&!kept)buildUniverse(true);else graph.scheduleRender();if(graph.diskState==='open'&&before)graph.keepCentreFrom(before);else if(!kept)graph.zoomToView(viewTarget(),false);}}
-});
+ onAspectChange:before=>{if(universe){const kept=performance.now()<keepCameraUntil;if(LAYOUT==='areas'&&!kept)buildUniverse(true);else graph.scheduleRender();if(graph.diskState==='open'&&before)graph.keepCentreFrom(before);else if(!kept)graph.zoomToView(viewTarget(),false);}},
+ // The GL renderer cannot go on (its context lost for good, or forced colours turned on): the SVG renderer takes over.
+ onFail:reason=>fallBack(reason)
+};
+// The renderer the page draws with, and why it is not the one asked for (TauExplorer.renderer).
+let rendererNote=null;
+function makeGraph(){
+ if(RENDERER==='gl'){
+  if(!window.TauGraphGL)rendererNote='the GL renderer is not in this page';
+  else if(window.matchMedia&&matchMedia('(forced-colors: active)').matches)rendererNote='forced colours';
+  else{try{return new TauGraphGL($('graph'),graphOptions);}catch(error){rendererNote=String(error&&error.message||error);}}
+ }
+ return new TauGraph($('graph'),graphOptions);
+}
+let graph=makeGraph();
+// The SVG renderer in the same box, handed the GL one's state (camera, selection, references, disk, landed counts, open
+// pull requests and their clocks) and the progress it was given, with no reload. A swap that can wait (forced colours;
+// a choice in the page, later) waits for the end of a gesture under way; a lost context cannot.
+function fallBack(reason){
+ if(!window.TauGraphGL||!(graph instanceof TauGraphGL))return;
+ const old=graph;
+ if(reason!=='context lost'&&old.gesturing()){old.zoom.on('end.swap',()=>{old.zoom.on('end.swap',null);setTimeout(()=>{if(graph===old)fallBack(reason);});});return;}
+ const state=old.captureState(),focus=old.lastFocus,progressValues=old.progressValues,widths=(()=>{try{return old.nameWidths&&!old.lost?old.nameWidths():null;}catch(e){return null;}})();
+ rendererNote=reason;old.destroy();
+ graph=new TauGraph($('graph'),graphOptions);graph.lastFocus=focus;
+ // The GL renderer's widths of its names, measured with Canvas 2D: the SVG renderer then places the names it showed.
+ if(widths)widths.forEach(([key,width])=>{if(!graph.widthCache.has(key))graph.widthCache.set(key,width);});
+ // Before the first universe only the landed counts and open pull requests given so far are kept: the universe brings the rest.
+ if(!universe){if(Object.keys(state.landed).length)graph.setLanded(state.landed);if(state.live.length)graph.setLive(state.live);return;}
+ graph.setUniverse(universe,{selectedId:state.selectedId,showReferences:state.showReferences,camera:state.camera});
+ if(progressValues&&progressValues.size)graph.setProgress(progressValues);
+ graph.restoreState(state);
+}
 function viewTarget(){
  if(state.view==='roadmap'&&state.layer)return {layer:state.layer};
  if(['roadmap','group'].includes(state.view)&&state.id)return {id:state.id};
@@ -724,5 +758,6 @@ const startLive=()=>{if(!DATA.live||!window.TauLive)return;const button=$('live-
 state=readRoute();render();startLive();
 // After the first frame, the rest of the text is read in the background, unless the reader asked to save data.
 if(!searchComplete()&&!(navigator.connection&&navigator.connection.saveData)){const later=()=>(window.requestIdleCallback||(f=>setTimeout(f,200)))(()=>readEverything());if(document.readyState==='complete')later();else window.addEventListener('load',later,{once:true});}
-window.TauExplorer={data:DATA,graph,progress,navigate,openItem,openStage,openReader,openLandmark,ascend,getState:()=>({...state}),getUniverse:()=>universe,getGraph:()=>({nodes:universe.constellations.map(c=>({id:c.id,type:c.unmapped?'unmapped':'roadmap',unmapped:!!c.unmapped,group:groups.get(c.galaxyId)?.label,progress:c.progress,progressLabel:c.progressLabel})),edges:universe.constellationEdges.map(e=>({source:e.source,target:e.target,kind:'stage_supported',stageCount:e.count}))}),landmarks:landmarkList,presentation,references,stageTitle,stageSummary,isMathematicalStage,landmarkTitle,lazy,version:'2026-09-15-universe'};
+// The graph is read through a getter: the page may come to swap the renderer behind it.
+window.TauExplorer={data:DATA,get graph(){return graph;},get renderer(){return {asked:RENDERER||'svg',drawing:window.TauGraphGL&&graph instanceof TauGraphGL?'gl':'svg',note:rendererNote};},progress,navigate,openItem,openStage,openReader,openLandmark,ascend,getState:()=>({...state}),getUniverse:()=>universe,getGraph:()=>({nodes:universe.constellations.map(c=>({id:c.id,type:c.unmapped?'unmapped':'roadmap',unmapped:!!c.unmapped,group:groups.get(c.galaxyId)?.label,progress:c.progress,progressLabel:c.progressLabel})),edges:universe.constellationEdges.map(e=>({source:e.source,target:e.target,kind:'stage_supported',stageCount:e.count}))}),landmarks:landmarkList,presentation,references,stageTitle,stageSummary,isMathematicalStage,landmarkTitle,lazy,version:'2026-09-15-universe'};
 })();

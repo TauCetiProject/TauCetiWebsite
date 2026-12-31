@@ -119,6 +119,7 @@ The builder packages the checked-in snapshot. To update the published mathematic
 
 - `src/`: interface, graph, Markdown reader, progress state, and styles.
 - `src/camera.js`: mouse, touch and button navigation between the three spatial levels.
+- `src/gl/`: a WebGL2 renderer of the same map, chosen by adding `#renderer=gl` to the address; the SVG renderer stays the default, and takes over where WebGL2 is not available or the GL renderer cannot go on.
 - `vendor/`: bundled D3, KaTeX, and their licences.
 - `data/atlas.json`: roadmap text, stage hierarchy, and graph relationships.
 - `data/status.json`: explicitly mapped source-status evidence.

@@ -109,10 +109,14 @@ class Checker(unittest.TestCase):
         self.assertEqual((status, report['status']), (3, 3), said)
 
     # ----- the audit of a sequence played back
-    def audit(self, throws):
-        """A clean sequence played back, then run live (--svg-refs-check 1) with these page errors."""
+    def audit(self, throws=None, *args, missed=None, load=None, live_steps=3):
+        """A clean sequence played back, then run live (--svg-refs-check 1) with these page errors. missed: why the record
+        does not answer; load: called with what the record is asked for; live_steps: how many steps the live run takes."""
+        throws = throws or {}
+
         class Tape:
-            missed, pos, entries, on_error = None, 0, [], None
+            pos, entries, on_error = 0, [], None
+            def __init__(self): self.missed = missed
             def close(self): pass
 
         class Replay(FakeSide):
@@ -124,12 +128,13 @@ class Checker(unittest.TestCase):
 
         def run(sides, *rest):
             FakeSide.throws = {} if isinstance(sides[0], Replay) else throws
-            return real(sides, *rest)
+            result = real(sides, *rest)
+            return result if isinstance(sides[0], Replay) else (min(result[0], live_steps), *result[1:])
         real, browser = checker.run, mock.MagicMock()
         browser.return_value.__enter__.return_value.chromium.executable_path = 'none'
         with mock.patch.object(checker, 'ReplaySide', Replay), mock.patch.object(checker, 'run', run), mock.patch.object(checker, 'sync_playwright', browser), \
-                mock.patch.object(checker.svg_tape.Tape, 'load', lambda *a, **k: (Tape(), None)):
-            return self.main('--renderers', 'svg,gl', '--svg-refs', 'use', '--svg-refs-check', '1', '--only', 'overview')
+                mock.patch.object(checker.svg_tape.Tape, 'load', lambda *a, **k: (load and load(*a, **k), (Tape(), None))[1]):
+            return self.main('--renderers', 'svg,gl', '--svg-refs', 'use', '--svg-refs-check', '1', '--only', 'overview', *args)
 
     def test_an_audit_that_agrees_passes(self):
         status, said, report = self.audit({})
@@ -165,6 +170,33 @@ class Checker(unittest.TestCase):
                 self.audit({})
         self.assertEqual(keys[0], keys[1])
         self.assertNotEqual(keys[0], keys[2])
+
+    def test_a_record_is_kept_apart_by_scope_and_page_and_checked_against_the_site(self):
+        asked = []
+        load = lambda where, **options: asked.append((where, options['resolve']('atlas/data.json')))
+        self.audit(load=load)
+        self.audit(None, '--scope', 'links', load=load)
+        (self.site / 'atlas' / 'index.html').write_text('<!doctype html><p>')
+        checker.svg_tape._HASHES.clear()
+        self.audit(load=load)
+        self.assertEqual(len({where for where, _ in asked}), 3, asked)
+        self.assertEqual({file for _, file in asked}, {self.site / 'atlas' / 'data.json'})
+
+    def test_a_record_that_does_not_answer_is_no_result(self):
+        status, said, report = self.audit(missed='another call')
+        self.assertEqual((status, report['sequences'][0]['svg_refs'], report['svg_refs_audit']['done']), (0, 'live', 0), said)
+        self.assertEqual(self.audit({'head': ['Error: x']}, missed='another call')[0], 1)
+
+    def test_an_audit_that_takes_too_few_steps_stops_the_check(self):
+        status, said, report = self.audit(live_steps=2)
+        self.assertEqual((status, report['sequences'][0]['svg_refs_check']['same']), (3, False), said)
+
+    def test_names_placed_again_at_over_a_tenth_of_the_steps_fail_the_run(self):
+        for again, expected in ((2, 0), (3, 1)):
+            def snap(run, *_, again=again): run.count += 1; run.reseeded = again
+            with self.subTest(again=again), mock.patch.object(checker.Run, 'snap_neutral', snap):
+                status, said, _ = self.main('--renderers', 'svg,gl', '--scope', 'links', '--only', 'overview', steps=20)
+                self.assertEqual(status, expected, said)
 
     def test_an_audit_with_nothing_played_back_is_refused(self):
         status, said, report = self.main('--renderers', 'svg,gl', '--svg-refs-check', '1', '--only', 'overview')
@@ -380,6 +412,11 @@ class TapeRoundTrip(unittest.TestCase):
             page = self.play().open(['/atlas/'], None)[1]
             with self.assertRaises(svg_tape.TapeMiss): other(page)
         with self.assertRaises(svg_tape.TapeMiss): self.play().open(['/atlas/tauceti/'], None)
+
+    def test_a_record_of_what_cannot_be_played_back_is_refused(self):
+        tape = svg_tape.Tape('record', self.at)
+        tape.cannot('a CDP session'); tape.save()
+        self.assertEqual(self.load(), (None, 'not replayable: a CDP session'))
 
     def test_a_changed_file_of_the_site_makes_the_record_stale(self):
         (self.site / 'data.json').write_text('2')

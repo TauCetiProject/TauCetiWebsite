@@ -1393,7 +1393,9 @@ class Run:
                 left = [f'{len(wrong)} of {len(own)} name lines measured over {WIDTH_TOL} px apart, the most: ' + ', '.join(f'{k.split("|", 1)[1]!r} base {o:.2f} / head {w:.2f} px' for k, w, o in wrong[:3])]
                 problems = problems + left
             else:
-                one(self.base, FORGET, [k for k, _, o in own if o is None])
+                unknown = [k for k, _, o in own if o is None]  # names neither page shows: nothing to check, nothing kept
+                one(self.base, FORGET, unknown)
+                extra.append(f'{len(own) - len(unknown)} of {len(own)} name lines measured within {WIDTH_TOL} px' + (f'; {len(unknown)} the SVG page never drew' if unknown else ''))
         # Passed: the SVG page keeps the GL page's widths for the rest of the sequence, so that what follows (a probe for
         # a name, a hover on it) meets the names placed as the GL page placed them, as this step has just shown they are
         # with equal widths; lines first drawn later are measured by the SVG page itself, as ever. Else its own widths

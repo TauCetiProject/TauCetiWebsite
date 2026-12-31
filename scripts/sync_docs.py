@@ -13,8 +13,8 @@ import re
 import urllib.request
 
 DOCS = 'https://taucetiproject.github.io/TauCeti/docs/'
-COMPRESSED_LIMIT = 64 * 1024 * 1024
-EXPANDED_LIMIT = 512 * 1024 * 1024
+COMPRESSED_LIMIT = 256 * 1024 * 1024
+EXPANDED_LIMIT = 2 * 1024 * 1024 * 1024
 
 
 def sync(out):

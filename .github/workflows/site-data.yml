@@ -140,7 +140,9 @@ jobs:
             || echo "::warning::the library ecosystem could not be read; the previous file is kept"
 
       - name: Mirror the API documentation facts for existing reporters
-        run: python3 scripts/sync_docs.py --out data/docs
+        run: |
+          python3 scripts/sync_docs.py --out data/docs \
+            || echo "::warning::the documentation facts could not be read; the previous ones are kept"
 
       - name: Save the data for the site and the next run
         if: always()

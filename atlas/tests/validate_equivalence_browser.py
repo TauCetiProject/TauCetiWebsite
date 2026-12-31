@@ -143,6 +143,11 @@ SETTLE = """async () => { const frame = () => new Promise(r => requestAnimationF
   for (let i = 0; i < 120; i++) { await frame(); const g = TauExplorer.graph; if (!g.renderScheduled) { await frame(); if (!TauExplorer.graph.renderScheduled) return i; } }
   return -1; }"""
 
+# After a map drag the page keeps the wide scene it slid until it has been idle for half a second (graph.js, releasePan), then
+# draws the narrow one in the next frame. A record read in that one frame has the wide scene's DOM on one page only, so a
+# step waits for the end of it (SETTLE then waits for the frame).
+SLID = """async () => { for (let i = 0; i < 240 && TauExplorer.graph.wide && TauExplorer.graph.released; i++) await new Promise(r => requestAnimationFrame(r)); }"""
+
 # The chart's DOM, one line per element (its attributes sorted by name) or text, indented by depth. Attribute order and
 # whitespace-only text between elements change nothing that is drawn, so they are left out; everything else is exact.
 DOM = """() => { const out = [];
@@ -1273,6 +1278,7 @@ class Run:
                 side.page.wait_for_timeout(150)
             else:
                 side.page.wait_for_timeout(max(wait, 150))
+            side.page.evaluate(SLID)
             if side.page.evaluate(SETTLE) == -1:
                 raise Precondition('the page did not settle: a frame was still pending after 120 frames')
         self.where = f'at step {self.count + 1}, "{name}"'

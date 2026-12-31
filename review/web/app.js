@@ -140,19 +140,33 @@
   }
   /* A review carried to this version (S3's carry, by the store's carrier): made on an earlier version, whose
      declaration reads the same and differs only where Mathlib rewrote definitions that bridges prove equal to
-     their old versions. `defeq`: the old and new versions are definitionally equal; `eq`: proved equal. */
+     their old versions. `defeq`: the old and new versions are definitionally equal; `eq`: proved equal; `up-to`:
+     through a structure's bridge, a structure rewritten with the same data and equivalent axioms (re-bundled, say),
+     which is weaker than an equation. The site counts an `up-to` carry only when its settings say so
+     (`carries.up_to`); otherwise a review such a carry would make current says so (`upTo`) and stays as it was. */
+  function bridgesWhat(c) {
+    const bridges = ((c.via || {}).bridges || []).map(b => b.split('.bridge.').pop());
+    const theorem = (c.via || {}).theorem;
+    return theorem ? `the bridge ${theorem.split('.bridge.').pop()}`
+      : `${plural(bridges.length, 'bridge')} (${bridges.slice(0, 3).join(', ')}${bridges.length > 3 ? ', …' : ''})`;
+  }
+  const UP_TO_WORDS = 'a structure Mathlib rewrote underneath has the same data as its old version and equivalent axioms';
   function carriedNote(v) {
     const c = v.carried;
     if (!c) return '';
-    const bridges = ((c.via || {}).bridges || []).map(b => b.split('.bridge.').pop());
-    const theorem = (c.via || {}).theorem;
-    const what = theorem ? `the bridge ${theorem.split('.bridge.').pop()}`
-      : `${plural(bridges.length, 'bridge')} (${bridges.slice(0, 3).join(', ')}${bridges.length > 3 ? ', …' : ''})`;
+    if (c.relation === 'up-to')
+      return `Made on an earlier version and carried to this one up to a repackaging: ${UP_TO_WORDS}, as ` +
+             `${bridgesWhat(c)} proves. That is weaker than an equation.`;
     return `Made on an earlier version and carried to this one: what Mathlib rewrote underneath is proved ` +
-           `${c.relation === 'defeq' ? 'definitionally equal' : 'equal'} to its old version by ${what}.`;
+           `${c.relation === 'defeq' ? 'definitionally equal' : 'equal'} to its old version by ${bridgesWhat(c)}.`;
+  }
+  function upToNote(v) {
+    return `A structure bridge would carry it to this version up to a repackaging: ${UP_TO_WORDS}, as ` +
+           `${bridgesWhat(v.upTo)} proves. The site does not count such carries.`;
   }
   function statusNote(v) {
     if (v.carried && v.status === 'current') return carriedNote(v);
+    if (v.upTo && v.status === 'stale-underneath') return `Something it rests on has changed since. ${upToNote(v)}`;
     return ({'stale-underneath': 'Something it rests on has changed since.', stale: 'The declaration has changed since.',
              renamed: `Written about ${v.renamedFrom}, renamed since.`, unavailable: 'Its module did not build at this commit.',
              orphaned: 'The declaration is gone.', incomparable: 'Made with another hasher: cannot be compared.'})[v.status] || '';
@@ -1072,9 +1086,10 @@
     m.append(sign(answer), markWho(v.by));
     const note = !v.inForce && v.state === 'withdrawn' ? 'withdrawn'
       : v.verdict === 'problem' && v.state !== 'open' ? (STATE_WORDS[v.state] || v.state).toLowerCase()
-      : !v.inForce ? 'superseded' : v.carried && v.status === 'current' ? 'carried'
+      : !v.inForce ? 'superseded' : v.carried && v.status === 'current' ? (v.carried.relation === 'up-to' ? 'carried up to' : 'carried')
       : MARK_NOTE[v.status] && MARK_NOTE[v.status](v);
     if (note) m.append(el('span', 'note', note));
+    if (v.upTo && v.inForce && v.status === 'stale-underneath') m.append(el('span', 'note', 'up to: not counted'));
     if (v.source) m.append(el('span', 'note', `from the ${v.source.name} store`));
     if ((v.replies || []).length) m.append(el('span', 'note', plural(v.replies.length, 'reply', 'replies')));
     m.title = [settled ? `Answered no; ${(STATE_WORDS[v.state] || v.state).toLowerCase()} since.`

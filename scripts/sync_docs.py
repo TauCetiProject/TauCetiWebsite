@@ -13,12 +13,14 @@ import re
 import urllib.request
 
 DOCS = 'https://taucetiproject.github.io/TauCeti/docs/'
+PUBLISHED = 'https://taucetiproject.org/docs/'
+FILES = ('facts.json.gz', 'SOURCE_SHA')
 COMPRESSED_LIMIT = 256 * 1024 * 1024
 EXPANDED_LIMIT = 2 * 1024 * 1024 * 1024
 
 
-def sync(out):
-    request = urllib.request.Request(DOCS + 'facts.json.gz', headers={'User-Agent': 'TauCetiWebsite/1.0'})
+def fetch(base):
+    request = urllib.request.Request(base + 'facts.json.gz', headers={'User-Agent': 'TauCetiWebsite/1.0'})
     with urllib.request.urlopen(request, timeout=120) as response:
         raw = response.read(COMPRESSED_LIMIT + 1)
     if len(raw) > COMPRESSED_LIMIT:
@@ -32,12 +34,29 @@ def sync(out):
     if (bundle.get('schema_version') != 1 or not re.fullmatch('[0-9a-f]{40}', source)
             or not isinstance(bundle.get('modules'), dict) or not bundle['modules']):
         raise ValueError('Invalid documentation facts bundle')
+    return raw, source
+
+
+def retained(out):
+    return all((out / name).is_file() for name in FILES)
+
+
+def sync(out):
+    try:
+        raw, source = fetch(DOCS)
+    except Exception as error:
+        if retained(out):
+            raise
+        # The workflows' cache can be evicted, and the next deploy would drop the bundle the site serves now.
+        raw, source = fetch(PUBLISHED)
+        print(f'::warning::{error}; the bundle the site serves now is used again')
     out.mkdir(parents=True, exist_ok=True)
-    # Validate before replacing either retained file. The build runs after this step.
-    for name, data in [('facts.json.gz', raw), ('SOURCE_SHA', (source + '\n').encode())]:
-        temporary = out / (name + '.tmp')
-        temporary.write_bytes(data)
-        temporary.replace(out / name)
+    for name, data in zip(FILES, (raw, (source + '\n').encode())):
+        (out / (name + '.tmp')).write_bytes(data)
+    # The marker goes first and comes back last, so an interrupted update does not count as retained.
+    (out / 'SOURCE_SHA').unlink(missing_ok=True)
+    for name in FILES:
+        (out / (name + '.tmp')).replace(out / name)
     print(f'Mirrored documentation facts from {source} ({len(raw)} bytes)')
 
 

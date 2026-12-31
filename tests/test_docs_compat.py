@@ -45,7 +45,63 @@ class DocsCompatibilityTests(unittest.TestCase):
     def test_bounded_compressed_and_expanded_downloads(self):
         for limit in ['COMPRESSED_LIMIT', 'EXPANDED_LIMIT']:
             with tempfile.TemporaryDirectory() as directory, patch.object(sync_docs, limit, 8), patch.object(
-                    sync_docs.urllib.request, 'urlopen', return_value=io.BytesIO(self.bundle())):
+                    sync_docs.urllib.request, 'urlopen', side_effect=lambda *a, **k: io.BytesIO(self.bundle())):
                 with self.assertRaisesRegex(ValueError, 'size limit'):
                     sync_docs.sync(Path(directory))
                 self.assertFalse((Path(directory) / 'facts.json.gz').exists())
+
+    def urlopen(self, published):
+        """TauCeti's Pages site is down; this site serves `published`."""
+        def answer(request, timeout):
+            if request.full_url.startswith(sync_docs.PUBLISHED) and published:
+                return io.BytesIO(published)
+            raise OSError('unreachable')
+        return patch.object(sync_docs.urllib.request, 'urlopen', side_effect=answer)
+
+    def test_empty_cache_recovers_the_published_bundle(self):
+        raw = self.bundle('b' * 40)
+        with tempfile.TemporaryDirectory() as directory, self.urlopen(raw):
+            out = Path(directory) / 'docs'
+            sync_docs.sync(out)
+            self.assertEqual((out / 'facts.json.gz').read_bytes(), raw)
+            self.assertEqual((out / 'SOURCE_SHA').read_text(), 'b' * 40 + '\n')
+
+    def test_interrupted_update_is_not_kept_or_published(self):
+        old, new = self.bundle('a' * 40), self.bundle('b' * 40)
+        with tempfile.TemporaryDirectory() as directory:
+            data = Path(directory) / 'data'
+            out = data / 'docs'
+            with patch.object(sync_docs.urllib.request, 'urlopen', return_value=io.BytesIO(old)):
+                sync_docs.sync(out)
+            replace = Path.replace
+
+            def fail_on_marker(path, target):
+                if target.name == 'SOURCE_SHA':
+                    raise OSError('rename failed')
+                return replace(path, target)
+            with patch.object(sync_docs.urllib.request, 'urlopen', return_value=io.BytesIO(new)), patch.object(
+                    Path, 'replace', fail_on_marker), self.assertRaisesRegex(OSError, 'rename failed'):
+                sync_docs.sync(out)
+            build_site.compatibility_pages(Path(directory) / 'site', data)
+            self.assertEqual([p.name for p in (Path(directory) / 'site/docs').iterdir()], ['index.html'])
+            with self.urlopen(old):
+                sync_docs.sync(out)
+            self.assertEqual((out / 'facts.json.gz').read_bytes(), old)
+            self.assertEqual((out / 'SOURCE_SHA').read_text(), 'a' * 40 + '\n')
+
+    def test_failed_write_keeps_the_previous_pair(self):
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory)
+            with patch.object(sync_docs.urllib.request, 'urlopen', return_value=io.BytesIO(self.bundle())):
+                sync_docs.sync(out)
+            before = {name: (out / name).read_bytes() for name in sync_docs.FILES}
+            write = Path.write_bytes
+
+            def disk_full(path, data):
+                if path.name == 'SOURCE_SHA.tmp':
+                    raise OSError('disk full')
+                return write(path, data)
+            with patch.object(sync_docs.urllib.request, 'urlopen', return_value=io.BytesIO(self.bundle('b' * 40))), \
+                    patch.object(Path, 'write_bytes', disk_full), self.assertRaisesRegex(OSError, 'disk full'):
+                sync_docs.sync(out)
+            self.assertEqual({name: (out / name).read_bytes() for name in sync_docs.FILES}, before)

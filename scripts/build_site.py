@@ -207,10 +207,12 @@ def compatibility_pages(out: Path, data: Path) -> None:
             f'<meta http-equiv="refresh" content="0;url={html.escape(target, quote=True)}">'
             f'<script>location.replace({json.dumps(target)} + location.search + location.hash)</script>'
             f'<p>This page has moved. <a href="{html.escape(target, quote=True)}">Continue to the page</a>.</p></html>')
-    docs = data / 'docs'
-    if docs.exists():
-        for name in ['facts.json.gz', 'SOURCE_SHA']:
-            shutil.copyfile(docs / name, out / 'docs' / name)
+    facts = [data / 'docs' / name for name in ['facts.json.gz', 'SOURCE_SHA']]
+    if all(path.is_file() for path in facts):
+        for path in facts:
+            shutil.copyfile(path, out / 'docs' / path.name)
+    else:
+        print("::warning::no documentation facts; docs/facts.json.gz is not published", file=sys.stderr)
 
 
 def main() -> None:

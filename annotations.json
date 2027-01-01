@@ -66,6 +66,11 @@
       "scope": "What TauCetiCI's reports leave out or blur about builds and the Fleet runners they use: uncounted jobs, waits by queue, losses by host."
     },
     {
+      "id": "review-costs",
+      "title": "Review costs are recorded or reported at the wrong price",
+      "scope": "The price table for reviewer models and the cost report: missing models, wrong rates, and long-context tiers missing or misapplied."
+    },
+    {
       "id": "review-quality",
       "title": "Review quality and reviewers",
       "scope": "What AI reviewers are asked and which reviewers exist: rubrics, models, review inputs."
@@ -192,9 +197,20 @@
       "note": "Each sync's checkout refreshed about 255k files per worker clone on tauchonki",
       "rank": 7
     },
-    "TauCetiReview#302": {
-      "group": "agent-logins",
-      "note": "The Codex reviewer always used ~/.codex, so a review could run on another account's login"
+    "TauCetiReview#299": {
+      "group": "review-costs",
+      "note": "Adds OpenRouter's higher rates for prompts past 200K tokens and corrects grok-4.3's cache-read rate from $1.25 to $0.20",
+      "rank": 2
+    },
+    "TauCetiReview#304": {
+      "group": "review-costs",
+      "note": "The long-context threshold is per request, but the report applied it to a run's sum: one reuse run read $0.44 instead of $0.23",
+      "rank": 3
+    },
+    "TauCetiReview#305": {
+      "group": "review-costs",
+      "note": "Astra runs are billed at the default $3 / $15 rates: 22 archived runs were recorded at $9.29 and cost $6.36 at OpenAI's rates",
+      "rank": 1
     },
     "TauCetiReviewSite#1246": {
       "group": "reviewsite-bulk",
@@ -258,6 +274,10 @@
       "group": "pr-status",
       "note": "34 of 863 PR header changes in an hour were only this, and each made PR status check the PR again",
       "rank": 2
+    },
+    "TauCetiTools#548": {
+      "group": "speed",
+      "note": "155 of 807 verify runs that got through the library build then stopped at a line over 100 characters; a run's median is 12.6 min"
     },
     "TauCetiWebsite#63": {
       "group": "carried-up-to",
@@ -423,10 +443,6 @@
       "group": "slow-machine-tests",
       "note": "The forge lease and dashboard tests; each false failure costs another run of about 20 minutes"
     },
-    "TauCetiWorker#1466": {
-      "group": "slow-machine-tests",
-      "note": "The test could look while the manager's socket was bound but not yet listening"
-    },
     "TauCetiWorker#1467": {
       "group": "targets",
       "note": "Lets another eligible item on the list run instead of assigning the same one again"
@@ -435,20 +451,14 @@
       "group": "speed",
       "note": "Merge queue: a replay of 25-30 Dec cuts median insertion-to-landing time from 7.7 h to 6.75 h; off by default"
     },
-    "TauCetiWorker#1469": {
-      "group": "survey-misses",
-      "note": "An author's reply contesting a finding got no reviewer; a replay of one day's survey offers four such PRs",
-      "rank": 3
-    },
     "TauCetiWorker#1470": {
       "group": "goals",
       "note": "Puts the worker's report writer on the version the roadmap's gates run; it also reads audits of fingerprint rule 2",
       "rank": 1
     },
-    "TauCetiWorker#1471": {
-      "group": "worker-records",
-      "note": "The round's log named files from commits not yet replayed as committed in that round",
-      "rank": 4
+    "TauCetiWorker#1474": {
+      "group": "targets",
+      "note": "A single roadmap often runs out of available work; a comma-separated list draws one of its areas at random each round"
     },
     "TauCetiWorker#673": {
       "group": "repair",

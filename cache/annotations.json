@@ -1,0 +1,510 @@
+{
+  "groups": [
+    {
+      "id": "merge-gate",
+      "title": "Merge gate counts only signers' scoreboards",
+      "scope": "The change that makes the merge gate count only scoreboards posted by the reviewers team, in each repository that reads the gate."
+    },
+    {
+      "id": "repair",
+      "title": "Wasted repair rounds, stuck PRs and disk",
+      "scope": "Worker rounds spent on pull requests that cannot land, pull requests left open after their budget is spent, and what those rounds leave on disk."
+    },
+    {
+      "id": "hosts",
+      "title": "Hosts and macOS",
+      "scope": "Setting up and running worker hosts: where their data lives, what doctor checks, and macOS as a host."
+    },
+    {
+      "id": "memory-stalls",
+      "title": "Lean builds and workers stall waiting for memory that is not freed",
+      "scope": "Memory checks and CI guest sizes that leave a host's workers or Lean compilers waiting for hours on memory nothing will free."
+    },
+    {
+      "id": "agent-logins",
+      "title": "Isolated agent homes get no login or the wrong one",
+      "scope": "Worker and reviewer clean-room homes that are seeded with no agent login, or keep following one that is no longer selected."
+    },
+    {
+      "id": "bubble-incus",
+      "title": "Bubble on Linux Incus hosts: containers cannot start or reach GitHub",
+      "scope": "Rounds run in Bubble that fail on a Linux host with native or restricted Incus."
+    },
+    {
+      "id": "speed",
+      "title": "Speed and scale",
+      "scope": "Things that are slow or do not scale: long passes, repeated reads, prompts and reports that grow with the project."
+    },
+    {
+      "id": "quota",
+      "title": "Quota",
+      "scope": "Pacing agents under provider quotas, and recovering when a quota or usage read fails."
+    },
+    {
+      "id": "targets",
+      "title": "Target lists",
+      "scope": "Target lists: how a worker is given items to formalise and falls back when a list has none."
+    },
+    {
+      "id": "goals",
+      "title": "Goals: public section-level work lists, with checked completion",
+      "scope": "The goals work of TauCetiRoadmap#3727: section-level work lists computed across roadmaps, workers pointed at them, and completion recorded and checked."
+    },
+    {
+      "id": "fleet-config",
+      "title": "Fleet configuration",
+      "scope": "What a fleet profile can say about its workers: billing, agents, slot groups, forges, and what status reports."
+    },
+    {
+      "id": "worker-records",
+      "title": "Worker activity and status records misreport what a round did",
+      "scope": "What a worker's activity store, status and wait messages tell an operator about a round that is not what happened."
+    },
+    {
+      "id": "ci-reports",
+      "title": "CI reports miss failed builds, lost runners and uneven waits",
+      "scope": "What TauCetiCI's reports leave out or blur about builds and the Fleet runners they use: uncounted jobs, waits by queue, losses by host."
+    },
+    {
+      "id": "review-costs",
+      "title": "Review costs are recorded or reported at the wrong price",
+      "scope": "The price table for reviewer models and the cost report: missing models, wrong rates, and long-context tiers missing or misapplied."
+    },
+    {
+      "id": "review-quality",
+      "title": "Review quality and reviewers",
+      "scope": "What AI reviewers are asked and which reviewers exist: rubrics, models, review inputs."
+    },
+    {
+      "id": "review-rounds",
+      "title": "Pull requests take many review rounds to land",
+      "scope": "Changes to what reviewers and authoring workers are asked that aim to cut the number of review and repair rounds a pull request goes through."
+    },
+    {
+      "id": "authoring-agents",
+      "title": "Which agents and models a worker authors with",
+      "scope": "The agent CLIs and models a worker can author with: new agents, default models, fallback when a model is unavailable to the account, and how pull requests name the model."
+    },
+    {
+      "id": "reviewsite-bulk",
+      "title": "Review site: bulk AI review runs outgrow the intake rules",
+      "scope": "Tau Ceti Review's intake rules and instructions after bulk AI review runs."
+    },
+    {
+      "id": "carried-up-to",
+      "title": "Review site: reviews carried through a structure Mathlib rewrote",
+      "scope": "Carrying reviews through a structure's bridge (up-to), in the review site's data and in both copies of the review app."
+    },
+    {
+      "id": "roadmap-process",
+      "title": "Roadmap process",
+      "scope": "How roadmaps are proposed, claimed, checked and reported on, apart from the goals work."
+    },
+    {
+      "id": "unlabelled",
+      "title": "PRs merged without a roadmap label are in no progress report",
+      "scope": "Pull requests that merged with no roadmap label after the labeller outage of 2-3 Dec."
+    },
+    {
+      "id": "pr-status",
+      "title": "PR-status labels are slow to follow a review or push",
+      "scope": "The PR-status job that sets readiness labels: how long a change waits for its label, batches deferred or spent re-reading, and labels that flip."
+    },
+    {
+      "id": "survey-misses",
+      "title": "Worker surveys pass over pull requests that need work",
+      "scope": "Open pull requests waiting for a worker that its survey never offers, because the shared mirror's answer is incomplete, stale or asked for under the wrong name."
+    },
+    {
+      "id": "main-moves",
+      "title": "Pull requests broken by what lands on main are caught late",
+      "scope": "Open or approved pull requests that stop building or merging because main changed: imports of moved modules, conflicts met in the merge queue, and their repair."
+    },
+    {
+      "id": "docs",
+      "title": "Website and docs",
+      "scope": "The website's own pages and data, and documentation of how to build and contribute."
+    },
+    {
+      "id": "docstring-lines",
+      "title": "Docstring lines Verso cannot wrap fail the line-length check",
+      "scope": "Long docstring lines holding a single role or formula, which Verso cannot wrap: the line-length checks and the docstring guide."
+    },
+    {
+      "id": "slow-machine-tests",
+      "title": "Worker tests that fail on a slow machine though nothing is broken",
+      "scope": "Tests of TauCetiWorker that look at a state before it has arrived, so that CI fails and has to be run again."
+    }
+  ],
+  "prs": {
+    "TauCeti#74076": {
+      "group": "main-moves",
+      "note": "Workflow side of TauCetiTools#533: restores the import index for the sweep and reruns PR status when a repair is requested",
+      "rank": 2
+    },
+    "TauCetiCI#110": {
+      "group": "ci-reports",
+      "note": "Grouping by host alone hides whether ordinary builds still start while the priority queue drains; adds waits past 1, 4 and 6 h",
+      "rank": 2
+    },
+    "TauCetiCI#111": {
+      "group": "ci-reports",
+      "note": "Queries matched only sandboxed-build, so jobs named pr-build / sandboxed-build were left out of build counts and failure rates",
+      "rank": 1
+    },
+    "TauCetiCI#112": {
+      "group": "ci-reports",
+      "note": "One host accounted for 124 of the 140 Fleet jobs that lost contact on 21-29 Dec, in nine bursts",
+      "rank": 3
+    },
+    "TauCetiCI#113": {
+      "group": "ci-reports",
+      "note": "The old collector does not know pr-build's split steps, so it classes failed audits and lints without reading their logs",
+      "rank": 4
+    },
+    "TauCetiFleet#316": {
+      "group": "fleet-config",
+      "note": "Per-host ci_busy_max_workers: admission was open for only 5 of 32 samples during a nightly on tauchonki"
+    },
+    "TauCetiFleet#338": {
+      "group": "fleet-config",
+      "note": "Per-host ci_priority_max: 13 of chungus5's 15 PR slots were priority-only and ordinary PR builds waited over 6 hours"
+    },
+    "TauCetiFleet#343": {
+      "group": "memory-stalls",
+      "note": "Relief held back for workers that could not start either: a CI guest's build and all 60 workers on tauchonki stalled for hours",
+      "rank": 1
+    },
+    "TauCetiFleet#344": {
+      "group": "memory-stalls",
+      "note": "A 112 GiB PR guest kept free memory under the worker reserve for its 5 h job, so 0 of 60 workers were admitted",
+      "rank": 2
+    },
+    "TauCetiReview#163": {
+      "group": "review-quality",
+      "rank": 1
+    },
+    "TauCetiReview#164": {
+      "group": "review-quality",
+      "rank": 2
+    },
+    "TauCetiReview#213": {
+      "group": "review-quality",
+      "rank": 4
+    },
+    "TauCetiReview#277": {
+      "group": "speed",
+      "note": "Each sync's checkout refreshed about 255k files per worker clone on tauchonki",
+      "rank": 7
+    },
+    "TauCetiReview#299": {
+      "group": "review-costs",
+      "note": "Adds OpenRouter's higher rates for prompts past 200K tokens and corrects grok-4.3's cache-read rate from $1.25 to $0.20",
+      "rank": 2
+    },
+    "TauCetiReview#304": {
+      "group": "review-costs",
+      "note": "The long-context threshold is per request, but the report applied it to a run's sum: one reuse run read $0.44 instead of $0.23",
+      "rank": 3
+    },
+    "TauCetiReview#305": {
+      "group": "review-costs",
+      "note": "Astra runs are billed at the default $3 / $15 rates: 22 archived runs were recorded at $9.29 and cost $6.36 at OpenAI's rates",
+      "rank": 1
+    },
+    "TauCetiReviewSite#1246": {
+      "group": "reviewsite-bulk",
+      "note": "A bulk run of about 1,200 actions exposed intake gaps: reviews of one's own declarations, link-only edits",
+      "rank": 1
+    },
+    "TauCetiReviewSite#1342": {
+      "group": "carried-up-to",
+      "note": "Moves to upstream extractor 0.20 and evidence-core 0.22, which read up-to bridges; carries.up_to is set to skip, so none count yet",
+      "rank": 1
+    },
+    "TauCetiRoadmap#10320": {
+      "group": "goals",
+      "note": "Such links made no need, so a section could be offered before what it rests on; adds 5,303 edges"
+    },
+    "TauCetiRoadmap#10324": {
+      "group": "goals",
+      "note": "One conventions edit changed every section's fingerprint: 7,488 of 9,532 changes in a week came only from shared text",
+      "rank": 3
+    },
+    "TauCetiRoadmap#4788": {
+      "group": "roadmap-process",
+      "note": "Dividing a README anew renumbers its sections and every roadmap citing them has to follow; adds the tool and its check"
+    },
+    "TauCetiRoadmap#6810": {
+      "hidden": true,
+      "why": "Roadmaps (topological quantum computation, circuit fault tolerance); its branch also carries main's own commits, hence the script files"
+    },
+    "TauCetiRoadmap#7618": {
+      "group": "roadmap-process",
+      "note": "Extends TauCetiRoadmap#7540's PENDING pass to supplier PRs that revise a roadmap already on main",
+      "rank": 9.5
+    },
+    "TauCetiRoadmap#7637": {
+      "hidden": true,
+      "why": "Roadmaps (FiniteStratifications, RegularCellComplexes); the branch also commits compiled .pyc files of the scripts"
+    },
+    "TauCetiRoadmapWorker#190": {
+      "group": "roadmap-process",
+      "note": "Worker side of TauCetiRoadmap#7540: passes declared depends-on suppliers' heads to the section check",
+      "rank": 10
+    },
+    "TauCetiRoadmapWorker#216": {
+      "group": "roadmap-process",
+      "note": "Roadmap PRs were labelled ai-found-no-errors with a red sections check, and repairs could not fix the fingerprint record behind it"
+    },
+    "TauCetiTools#447": {
+      "group": "review-quality",
+      "rank": 3
+    },
+    "TauCetiTools#540": {
+      "group": "speed",
+      "note": "TauCeti#75129 only adds definitions, yet its dot-notation scan read every file: 22 minutes, nothing new found"
+    },
+    "TauCetiTools#542": {
+      "group": "pr-status",
+      "note": "Background checks took 42% of checking time over 64 runs; 3,844 of them changed 5 labels",
+      "rank": 1
+    },
+    "TauCetiTools#547": {
+      "group": "pr-status",
+      "note": "34 of 863 PR header changes in an hour were only this, and each made PR status check the PR again",
+      "rank": 2
+    },
+    "TauCetiTools#548": {
+      "group": "speed",
+      "note": "155 of 807 verify runs that got through the library build then stopped at a line over 100 characters; a run's median is 12.6 min"
+    },
+    "TauCetiWebsite#63": {
+      "group": "carried-up-to",
+      "note": "This site's copy of the review app, mirrored from TauCetiReviewSite#1342: up-to carries read as \"carried up to\" or \"not counted\"",
+      "rank": 2
+    },
+    "TauCetiWebsite#7": {
+      "group": "docs"
+    },
+    "TauCetiWebsite#87": {
+      "group": "docs",
+      "note": "Second in the WebGL series: stars, rings, sector rules and area tints; without the fragment the SVG map is unchanged",
+      "rank": 1
+    },
+    "TauCetiWebsite#88": {
+      "group": "docs",
+      "note": "Third in the WebGL series, tests only: checks that the SVG and WebGL maps respond alike to the same input",
+      "rank": 2
+    },
+    "TauCetiWorker#1071": {
+      "group": "hosts",
+      "rank": 6
+    },
+    "TauCetiWorker#1097": {
+      "group": "quota",
+      "rank": 1
+    },
+    "TauCetiWorker#1206": {
+      "group": "speed",
+      "rank": 5
+    },
+    "TauCetiWorker#1210": {
+      "group": "repair",
+      "note": "Environment variables for the 12 h private-store reclaim cooldown and the 24 h snapshot prune age"
+    },
+    "TauCetiWorker#1213": {
+      "group": "repair",
+      "note": "Two finished rounds, 2 to 3 h of quota each, were discarded when the sources guard rejected a line already on main"
+    },
+    "TauCetiWorker#1218": {
+      "group": "speed",
+      "note": "Worker side of TauCetiReview#277: workers run without a TauCetiData working tree",
+      "rank": 8
+    },
+    "TauCetiWorker#1236": {
+      "group": "repair",
+      "note": "Worker side of TauCetiTools#467: fix, rebase and backpressure count consumer-roadmap matches",
+      "rank": 11
+    },
+    "TauCetiWorker#1237": {
+      "group": "targets",
+      "note": "A roadmap_only worker with no target left reran every 2 to 5 s, about 1M input tokens a round, masked by other people's new PRs"
+    },
+    "TauCetiWorker#1296": {
+      "group": "speed",
+      "note": "About 45 fix rounds verifying at once on tauchonki evicted the olean page cache; at most 6 whole-library phases now run per host"
+    },
+    "TauCetiWorker#1299": {
+      "group": "authoring-agents",
+      "note": "Host-mode --agent pi for providers configured in the Pi CLI, including custom DeepSeek endpoints"
+    },
+    "TauCetiWorker#1311": {
+      "group": "worker-records",
+      "note": "SQLite kept 15 digits of the cutoff timestamp, so cleanup deleted the earliest round and it left the round totals",
+      "rank": 2
+    },
+    "TauCetiWorker#1312": {
+      "group": "speed",
+      "note": "The Contents API returns 1,000 of 1,191 area directories, so a valid --roadmap-only area was refused as unknown"
+    },
+    "TauCetiWorker#1316": {
+      "group": "worker-records",
+      "note": "A saved review that needs its publisher's credentials (engine exit 86) showed only in round logs; status said idle",
+      "rank": 3
+    },
+    "TauCetiWorker#1317": {
+      "group": "hosts",
+      "note": "A setsid or daemonised command outlives the loop on macOS and writes in the checkout the next loop starts in",
+      "rank": 9
+    },
+    "TauCetiWorker#1318": {
+      "group": "worker-records",
+      "note": "A round whose candidates all became unavailable was counted as a failed fix-ci round though no agent launched",
+      "rank": 1
+    },
+    "TauCetiWorker#1319": {
+      "group": "agent-logins",
+      "note": "A reused worker id or a removed Codex login kept the isolated copy of the old auth.json in use",
+      "rank": 3
+    },
+    "TauCetiWorker#1329": {
+      "group": "quota",
+      "note": "Documents how the worker decides when a round may start under usage windows, and proposes a surplus model"
+    },
+    "TauCetiWorker#1340": {
+      "group": "hosts",
+      "note": "Lake re-saved shared Mathlib into each worker's store: about three copies of Mathlib on one host"
+    },
+    "TauCetiWorker#1383": {
+      "group": "review-rounds",
+      "note": "1,673 reviewed roadmap PRs: mean reviews rise from 2.05 under 100 added lines to about 6.2 at 800 and more"
+    },
+    "TauCetiWorker#1396": {
+      "group": "repair",
+      "note": "Workers off the allowlist claimed fix, fix-ci and rebase rounds, then stopped about 30 s later before any agent ran"
+    },
+    "TauCetiWorker#1421": {
+      "group": "repair",
+      "note": "One cleanup run on chungus2 deleted every pool entry; refilling costs about 58 GiB on the next round",
+      "rank": 12
+    },
+    "TauCetiWorker#1422": {
+      "group": "repair",
+      "note": "Frees the pool of about 58 GiB that TauCetiWorker#1421 keeps while workers are stopped; refuses while a round runs",
+      "rank": 13
+    },
+    "TauCetiWorker#1427": {
+      "group": "speed",
+      "note": "Another round's archive fetch held rounds up for the full 30 minutes 21 times in one day on chungus5"
+    },
+    "TauCetiWorker#1428": {
+      "group": "fleet-config",
+      "note": "Lowered from 35 to free memory for the host's 15 PR CI slots during a backlog of 1,005 jobs"
+    },
+    "TauCetiWorker#1429": {
+      "group": "main-moves",
+      "note": "The queue sends such a PR back to its author and through review again, a median 5 h 21 min in 39 cases; off by default",
+      "rank": 3
+    },
+    "TauCetiWorker#1446": {
+      "group": "survey-misses",
+      "note": "Workers pinned to one of the 77 roadmaps with names over 42 characters got an empty survey and never saw their open PRs",
+      "rank": 1
+    },
+    "TauCetiWorker#1447": {
+      "group": "survey-misses",
+      "note": "PRs already labelled merge-conflict were skipped for rebase while the bulk survey still gave their mergeability as UNKNOWN",
+      "rank": 2
+    },
+    "TauCetiWorker#1451": {
+      "group": "goals",
+      "note": "The 200-row listing held about 7 hours of landings; older ones were never queued for audit unless an assessment cited them"
+    },
+    "TauCetiWorker#1452": {
+      "group": "goals",
+      "note": "Worker side of TauCetiRoadmap#10324: carries rule 1 credits, markers and assessments over to rule 2",
+      "rank": 2
+    },
+    "TauCetiWorker#1455": {
+      "group": "review-rounds",
+      "note": "The reader has only the diff and seven rubrics, to catch what the author's own audit does not see"
+    },
+    "TauCetiWorker#1459": {
+      "group": "repair",
+      "note": "Refused rounds used up the repair attempts and the worker closed the PR; the issue lists six closed that way",
+      "rank": 2
+    },
+    "TauCetiWorker#1461": {
+      "group": "quota",
+      "note": "An unused 5-hour window read as running and at budget, so the worker never sent the request that starts it"
+    },
+    "TauCetiWorker#1465": {
+      "group": "slow-machine-tests",
+      "note": "The forge lease and dashboard tests; each false failure costs another run of about 20 minutes"
+    },
+    "TauCetiWorker#1467": {
+      "group": "targets",
+      "note": "Lets another eligible item on the list run instead of assigning the same one again"
+    },
+    "TauCetiWorker#1468": {
+      "group": "speed",
+      "note": "Merge queue: a replay of 25-30 Dec cuts median insertion-to-landing time from 7.7 h to 6.75 h; off by default"
+    },
+    "TauCetiWorker#1470": {
+      "group": "goals",
+      "note": "Puts the worker's report writer on the version the roadmap's gates run; it also reads audits of fingerprint rule 2",
+      "rank": 1
+    },
+    "TauCetiWorker#1474": {
+      "group": "targets",
+      "note": "A single roadmap often runs out of available work; a comma-separated list draws one of its areas at random each round"
+    },
+    "TauCetiWorker#673": {
+      "group": "repair",
+      "rank": 1
+    },
+    "TauCetiWorker#877": {
+      "group": "repair",
+      "rank": 4
+    }
+  },
+  "chores": {
+    "progress-pins": {
+      "text": "Move the TauCetiRoadmap gate pin of TauCetiProgress first, then the fleets' Progress pin",
+      "after": [
+        "TauCetiProgress#77"
+      ],
+      "owner": "roed-math"
+    },
+    "label-backfill": {
+      "text": "Dispatch the label backfill for the 505 pull requests listed in the handoff",
+      "after": [
+        "TauCeti#55156"
+      ],
+      "owner": "roed-math"
+    },
+    "auto-bump": {
+      "text": "Push the auto-bump workflow bundle and open its pull request",
+      "after": [
+        "TauCetiRoadmap#3514"
+      ],
+      "owner": "roed-math"
+    },
+    "worker-ci-tools-pin": {
+      "text": "Bump Worker CI's TauCetiTools pin past TauCetiTools#455 so CI exercises the scoped module-system path of verify --lazy-build",
+      "after": [
+        "TauCetiTools#455",
+        "TauCetiWorker#1187"
+      ],
+      "owner": "roed-math"
+    },
+    "assess-gate-progress-pin": {
+      "text": "Move assess-merge.yml's uses: and progress_ref pins to TauCetiProgress#82's merge commit, then the Worker's Progress pin",
+      "after": [
+        "TauCetiRoadmap#7492",
+        "TauCetiProgress#82"
+      ]
+    }
+  }
+}
